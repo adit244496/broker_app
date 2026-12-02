@@ -229,7 +229,8 @@ class LeadRecord(Base):
     status: Mapped[str] = mapped_column(String(40), default="New")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # The site visit Salesforce scheduled ("2026-11-12", or with a time), from the lead-updated webhook.
+    # The one site visit date shown everywhere ("2026-11-12", or with a time): the latest of the date the broker
+    # entered and those Salesforce reported since (Lead, then the Opportunity). Changes: site_visit_events.
     site_visit_date: Mapped[str | None] = mapped_column(String(40))
     # The Opportunity the lead was converted to (Salesforce sends it once converted; later updates may use it).
     opportunity_id: Mapped[str | None] = mapped_column(String(18), index=True)
@@ -251,6 +252,24 @@ class LeadStatusEvent(Base):
     opportunity_stage: Mapped[str | None] = mapped_column(String(40))  # as of this change
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # Salesforce's time, else when we heard
     changed_by: Mapped[str | None] = mapped_column(String(255))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SiteVisitEvent(Base):
+    """
+    One change of a lead's site visit date: the date the broker entered on the lead form, then each new date
+    Salesforce reported (Lead, or the Opportunity once converted). `leads.site_visit_date` is the latest one.
+    """
+
+    __tablename__ = "site_visit_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    lead_id: Mapped[str] = mapped_column(String(18), ForeignKey("leads.id"), index=True)
+    site_visit_date: Mapped[str] = mapped_column(String(40))  # "2026-11-12", or with a time
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # Salesforce's time, else when we heard
+    changed_by: Mapped[str | None] = mapped_column(String(255))
+    # Where it came from: "app" (the broker, on the lead form), "lead" or "opportunity" (Salesforce).
+    source: Mapped[str] = mapped_column(String(20))
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

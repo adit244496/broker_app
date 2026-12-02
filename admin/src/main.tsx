@@ -40,7 +40,7 @@ function App() {
           <Route path="brokers/:id" element={<BrokerDetailPage />} />
           <Route path="enquiries" element={<EnquiriesPage />} />
           <Route path="projects" element={<ProjectsPage />} />
-          <Route path="settings" element={<SettingsPage />} />
+          <Route path="settings/:section?" element={<SettingsPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

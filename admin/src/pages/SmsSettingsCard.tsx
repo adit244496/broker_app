@@ -1,34 +1,33 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { settingsApi } from '@/api/services';
-import { Card, ErrorState, Loading } from '@/components/ui';
+import { MoreHelp, Notice, SettingsSection, type NoticeMessage, type SectionStatus } from '@/components/settings';
+import { ErrorState, Loading } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
 import type { SmsSettings } from '@/types';
 import { formatDate } from '@/utils/format';
 
+const TITLE = 'SMS';
+const DESCRIPTION = 'The Gupshup account that sends brokers their login code by SMS. It’s used unless WhatsApp is switched on.';
 const CODE = '{code}';
 const DLT_VAR = '{#var#}';
 
-/** The Gupshup account (and DLT registration) broker login codes are sent by SMS from. */
-export function SmsSettingsCard() {
-  const settings = useAsync(() => settingsApi.getSms());
-  if (settings.error && !settings.data) {
-    return (
-      <Card title="SMS (Gupshup)">
-        <ErrorState message={settings.error} onRetry={settings.reload} />
-      </Card>
-    );
-  }
-  if (!settings.data) {
-    return (
-      <Card title="SMS (Gupshup)">
-        <Loading />
-      </Card>
-    );
-  }
-  return <SmsForm initial={settings.data} />;
+function statusOf(s: SmsSettings): SectionStatus {
+  if (s.passwordUnreadable) return { label: 'Needs attention', tone: 'warning' };
+  return s.source === 'none' ? { label: 'Not set up', tone: 'warning' } : { label: 'Active', tone: 'success' };
 }
 
-function SmsForm({ initial }: { initial: SmsSettings }) {
+/** The Gupshup account (and DLT registration) broker login codes are sent by SMS from. */
+export function SmsSettingsCard({ onStatus }: { onStatus: (s: SectionStatus) => void }) {
+  const settings = useAsync(() => settingsApi.getSms());
+  if (settings.data) return <SmsForm initial={settings.data} onStatus={onStatus} />;
+  return (
+    <SettingsSection title={TITLE} description={DESCRIPTION}>
+      {settings.error ? <ErrorState message={settings.error} onRetry={settings.reload} /> : <Loading />}
+    </SettingsSection>
+  );
+}
+
+function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: SectionStatus) => void }) {
   const [current, setCurrent] = useState(initial);
   const [userid, setUserid] = useState(initial.userid ?? '');
   const [password, setPassword] = useState('');
@@ -39,7 +38,7 @@ function SmsForm({ initial }: { initial: SmsSettings }) {
   const [template, setTemplate] = useState(initial.template.replace(CODE, DLT_VAR));
   const [testMobile, setTestMobile] = useState('');
   const [busy, setBusy] = useState<'save' | 'test'>();
-  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string }>();
+  const [notice, setNotice] = useState<NoticeMessage>();
 
   /** Wraps a field setter so editing clears the last save/test message. */
   const edit =
@@ -48,6 +47,8 @@ function SmsForm({ initial }: { initial: SmsSettings }) {
       set(v);
       setNotice(undefined);
     };
+
+  useEffect(() => onStatus(statusOf(current)), [current, onStatus]);
 
   const needsPassword = !current.hasPassword || current.passwordUnreadable;
   const placeholders = template.split(DLT_VAR).length - 1 + template.split(CODE).length - 1;
@@ -98,23 +99,20 @@ function SmsForm({ initial }: { initial: SmsSettings }) {
   };
 
   return (
-    <Card title="SMS (Gupshup)" note={<SourceNote settings={current} />}>
+    <SettingsSection title={TITLE} description={DESCRIPTION} status={statusOf(current)} meta={savedNote(current)}>
       <form className="settings-form" onSubmit={save} noValidate>
-        <p className="field-help" style={{ margin: 0 }}>
-          Brokers get their login code by SMS. Take these from the Gupshup Enterprise account and the DLT registration (sender
-          ID, entity ID and the approved OTP template).
-        </p>
-        {notice ? (
-          <div className={`alert alert-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'} style={{ margin: 0 }}>
-            {notice.text}
-          </div>
-        ) : null}
+        <MoreHelp title="Where do I find these details?">
+          The user ID and password are from the Gupshup <strong>Enterprise SMS</strong> account. The sender ID, entity ID, template
+          ID and template text are from the company’s DLT registration.
+        </MoreHelp>
+        <Notice notice={notice} />
         {current.passwordUnreadable ? (
           <div className="alert alert-warning" role="status" style={{ margin: 0 }}>
             The saved Gupshup password can no longer be read (the server’s secret key changed). Enter it again.
           </div>
         ) : null}
 
+        <h3 className="settings-group">Gupshup account</h3>
         <div className="settings-row">
           <label className="field">
             Gupshup user ID
@@ -140,7 +138,8 @@ function SmsForm({ initial }: { initial: SmsSettings }) {
           </label>
         </div>
 
-        <div className="settings-row settings-row-3">
+        <h3 className="settings-group">DLT registration</h3>
+        <div className="settings-row settings-row-ids">
           <label className="field">
             Sender ID (DLT header)
             <input
@@ -184,8 +183,8 @@ function SmsForm({ initial }: { initial: SmsSettings }) {
           />
         </label>
         <p className="field-help">
-          Paste it exactly as approved on the DLT portal, with {DLT_VAR} where the code goes. Any difference in wording, spacing or
-          punctuation and operators block the SMS.
+          Paste it exactly as approved on the DLT portal, with {DLT_VAR} where the code goes. If anything differs, operators block
+          the SMS.
           {placeholders !== 1 ? <strong> The template must contain {DLT_VAR} exactly once.</strong> : null}
         </p>
 
@@ -220,19 +219,12 @@ function SmsForm({ initial }: { initial: SmsSettings }) {
           </div>
         </div>
       ) : null}
-    </Card>
+    </SettingsSection>
   );
 }
 
-function SourceNote({ settings: s }: { settings: SmsSettings }) {
-  if (s.source === 'admin') {
-    return (
-      <>
-        Active · saved{s.updatedBy ? ` by ${s.updatedBy}` : ''}
-        {s.updatedAt ? ` on ${formatDate(s.updatedAt)}` : ''}
-      </>
-    );
-  }
-  if (s.source === 'env') return <>Active · using the server’s .env settings</>;
-  return <>Not set up · login codes only appear in the server log</>;
+function savedNote(s: SmsSettings) {
+  if (s.source === 'admin') return `Saved${s.updatedBy ? ` by ${s.updatedBy}` : ''}${s.updatedAt ? ` on ${formatDate(s.updatedAt)}` : ''}`;
+  if (s.source === 'env') return 'Using the server’s own settings. Save an account here to replace them.';
+  return undefined;
 }

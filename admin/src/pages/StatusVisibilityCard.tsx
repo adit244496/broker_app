@@ -1,38 +1,31 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { settingsApi } from '@/api/services';
-import { Card, ErrorState, Loading } from '@/components/ui';
+import { MoreHelp, Notice, SettingsSection, type NoticeMessage, type SectionStatus } from '@/components/settings';
+import { ErrorState, Loading } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
 import type { StatusOption, StatusVisibility } from '@/types';
 import { formatDate } from '@/utils/format';
 
 const TITLE = 'Statuses shown to brokers';
+const DESCRIPTION = 'Choose which Salesforce statuses brokers see in the app. Untick the ones they shouldn’t.';
 
 /** Which Salesforce Lead statuses and Opportunity stages brokers see in the app. All are shown by default. */
-export function StatusVisibilityCard() {
+export function StatusVisibilityCard({ onStatus }: { onStatus: (s: SectionStatus) => void }) {
   const settings = useAsync(() => settingsApi.getStatusVisibility());
-  if (settings.error && !settings.data) {
-    return (
-      <Card title={TITLE}>
-        <ErrorState message={settings.error} onRetry={settings.reload} />
-      </Card>
-    );
-  }
-  if (!settings.data) {
-    return (
-      <Card title={TITLE}>
-        <Loading />
-      </Card>
-    );
-  }
-  return <StatusForm initial={settings.data} />;
+  if (settings.data) return <StatusForm initial={settings.data} onStatus={onStatus} />;
+  return (
+    <SettingsSection title={TITLE} description={DESCRIPTION}>
+      {settings.error ? <ErrorState message={settings.error} onRetry={settings.reload} /> : <Loading />}
+    </SettingsSection>
+  );
 }
 
-function StatusForm({ initial }: { initial: StatusVisibility }) {
+function StatusForm({ initial, onStatus }: { initial: StatusVisibility; onStatus: (s: SectionStatus) => void }) {
   const [current, setCurrent] = useState(initial);
   const [statuses, setStatuses] = useState<StatusOption[]>(initial.leadStatuses);
   const [stages, setStages] = useState<StatusOption[]>(initial.opportunityStages);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string }>();
+  const [notice, setNotice] = useState<NoticeMessage>();
 
   const hidden = (list: StatusOption[]) => list.filter((s) => !s.visible).map((s) => s.value);
   const changed =
@@ -58,23 +51,23 @@ function StatusForm({ initial }: { initial: StatusVisibility }) {
   const saved = `${current.updatedBy ? ` by ${current.updatedBy}` : ''}${current.updatedAt ? ` on ${formatDate(current.updatedAt)}` : ''}`;
   const hiddenCount = hidden(current.leadStatuses).length + hidden(current.opportunityStages).length;
 
+  const label = changed ? 'Unsaved' : hiddenCount ? `${hiddenCount} hidden` : 'All shown';
+  const tone = changed ? 'warning' : 'neutral';
+
+  useEffect(() => onStatus({ label, tone }), [label, tone, onStatus]);
+
   return (
-    <Card title={TITLE} note={hiddenCount ? <>{hiddenCount} hidden · saved{saved}</> : <>All shown</>}>
+    <SettingsSection title={TITLE} description={DESCRIPTION} status={{ label, tone }} meta={saved ? `Saved${saved}` : undefined}>
       <div className="settings-form" style={{ maxWidth: 'none' }}>
-        <p className="field-help" style={{ margin: 0 }}>
-          Untick the statuses brokers shouldn’t see. A lead in a hidden status keeps showing the last status it passed
-          through that is shown, hidden steps are left out of its history, and brokers get no notification for them.
-          Lead statuses appear under <strong>Leads</strong> in the app, Opportunity stages under <strong>Opportunities</strong>.
-        </p>
-        {notice ? (
-          <div className={`alert alert-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'} style={{ margin: 0 }}>
-            {notice.text}
-          </div>
-        ) : null}
+        <MoreHelp title="What happens to leads in a hidden status?">
+          The broker keeps seeing the last status that isn’t hidden. Hidden steps are left out of the lead’s history, and brokers get
+          no notification for them.
+        </MoreHelp>
+        <Notice notice={notice} />
 
         <div className="status-groups">
-          <StatusGroup title="Lead statuses" options={statuses} onChange={(v) => (setStatuses(v), setNotice(undefined))} />
-          <StatusGroup title="Opportunity stages" options={stages} onChange={(v) => (setStages(v), setNotice(undefined))} />
+          <StatusGroup title="Lead statuses" help="Under Leads in the app" options={statuses} onChange={(v) => (setStatuses(v), setNotice(undefined))} />
+          <StatusGroup title="Opportunity stages" help="Under Opportunities in the app" options={stages} onChange={(v) => (setStages(v), setNotice(undefined))} />
         </div>
 
         <div className="settings-actions">
@@ -83,19 +76,32 @@ function StatusForm({ initial }: { initial: StatusVisibility }) {
           </button>
         </div>
       </div>
-    </Card>
+    </SettingsSection>
   );
 }
 
-function StatusGroup({ title, options, onChange }: { title: string; options: StatusOption[]; onChange: (v: StatusOption[]) => void }) {
+function StatusGroup({
+  title,
+  help,
+  options,
+  onChange,
+}: {
+  title: string;
+  help: string;
+  options: StatusOption[];
+  onChange: (v: StatusOption[]) => void;
+}) {
   const shown = options.filter((o) => o.visible).length;
   const setAll = (visible: boolean) => onChange(options.map((o) => ({ ...o, visible })));
   return (
     <div className="status-group">
       <div className="status-group-head">
-        <h3>
-          {title} <small style={{ color: 'var(--text-muted)', fontWeight: 400 }}>({shown} of {options.length} shown)</small>
-        </h3>
+        <div>
+          <h3>{title}</h3>
+          <small className="muted">
+            {help} · {shown} of {options.length} shown
+          </small>
+        </div>
         <button type="button" onClick={() => setAll(shown !== options.length)}>
           {shown === options.length ? 'Hide all' : 'Show all'}
         </button>

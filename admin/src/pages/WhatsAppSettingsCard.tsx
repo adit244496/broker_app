@@ -1,33 +1,31 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { settingsApi } from '@/api/services';
-import { Card, ErrorState, Loading } from '@/components/ui';
+import { MoreHelp, Notice, SettingsSection, type NoticeMessage, type SectionStatus } from '@/components/settings';
+import { ErrorState, Loading } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
 import type { WhatsAppSettings } from '@/types';
 import { formatDate } from '@/utils/format';
 
-const TITLE = 'WhatsApp (Gupshup)';
+const TITLE = 'WhatsApp';
+const DESCRIPTION = 'Send brokers their login code on WhatsApp instead of SMS, through Gupshup. Email codes are not affected.';
 
-/** The Gupshup WhatsApp account broker login codes can be sent from, instead of SMS. */
-export function WhatsAppSettingsCard() {
-  const settings = useAsync(() => settingsApi.getWhatsapp());
-  if (settings.error && !settings.data) {
-    return (
-      <Card title={TITLE}>
-        <ErrorState message={settings.error} onRetry={settings.reload} />
-      </Card>
-    );
-  }
-  if (!settings.data) {
-    return (
-      <Card title={TITLE}>
-        <Loading />
-      </Card>
-    );
-  }
-  return <WhatsAppForm initial={settings.data} />;
+function statusOf(s: WhatsAppSettings): SectionStatus {
+  if (s.apiKeyUnreadable) return { label: 'Needs attention', tone: 'warning' };
+  return s.active ? { label: 'On', tone: 'success' } : { label: 'Off', tone: 'neutral' };
 }
 
-function WhatsAppForm({ initial }: { initial: WhatsAppSettings }) {
+/** The Gupshup WhatsApp account broker login codes can be sent from, instead of SMS. */
+export function WhatsAppSettingsCard({ onStatus }: { onStatus: (s: SectionStatus) => void }) {
+  const settings = useAsync(() => settingsApi.getWhatsapp());
+  if (settings.data) return <WhatsAppForm initial={settings.data} onStatus={onStatus} />;
+  return (
+    <SettingsSection title={TITLE} description={DESCRIPTION}>
+      {settings.error ? <ErrorState message={settings.error} onRetry={settings.reload} /> : <Loading />}
+    </SettingsSection>
+  );
+}
+
+function WhatsAppForm({ initial, onStatus }: { initial: WhatsAppSettings; onStatus: (s: SectionStatus) => void }) {
   const [current, setCurrent] = useState(initial);
   const [apiKey, setApiKey] = useState('');
   const [source, setSource] = useState(initial.source ?? '');
@@ -37,7 +35,7 @@ function WhatsAppForm({ initial }: { initial: WhatsAppSettings }) {
   const [enabled, setEnabled] = useState(initial.enabled);
   const [testMobile, setTestMobile] = useState('');
   const [busy, setBusy] = useState<'save' | 'test'>();
-  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string }>();
+  const [notice, setNotice] = useState<NoticeMessage>();
 
   /** Wraps a field setter so editing clears the last save/test message. */
   const edit =
@@ -46,6 +44,8 @@ function WhatsAppForm({ initial }: { initial: WhatsAppSettings }) {
       set(v);
       setNotice(undefined);
     };
+
+  useEffect(() => onStatus(statusOf(current)), [current, onStatus]);
 
   const needsKey = !current.hasApiKey || current.apiKeyUnreadable;
   const complete = source.replace(/\D/g, '').length >= 10 && !!appName.trim() && !!templateId.trim() && (!needsKey || !!apiKey.trim());
@@ -96,17 +96,14 @@ function WhatsAppForm({ initial }: { initial: WhatsAppSettings }) {
   };
 
   return (
-    <Card title={TITLE} note={<SourceNote settings={current} />}>
+    <SettingsSection title={TITLE} description={DESCRIPTION} status={statusOf(current)} meta={savedNote(current)}>
       <form className="settings-form" onSubmit={save} noValidate>
-        <p className="field-help" style={{ margin: 0 }}>
-          Send brokers their login code on WhatsApp instead of SMS. Use a Meta-approved <strong>Authentication</strong> template
-          from the Gupshup console (Conversation Cloud). While this is switched off, codes go by SMS as set above.
-        </p>
-        {notice ? (
-          <div className={`alert alert-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'} style={{ margin: 0 }}>
-            {notice.text}
-          </div>
-        ) : null}
+        <MoreHelp title="Where do I find these details?">
+          In the Gupshup console (Conversation Cloud), starting from <strong>Channels → WhatsApp</strong>. The template must be in
+          Meta’s <strong>Authentication</strong> category, approved, with one variable for the code. If you can’t see the API key,
+          ask the owner of the Gupshup account.
+        </MoreHelp>
+        <Notice notice={notice} />
         {current.apiKeyUnreadable ? (
           <div className="alert alert-warning" role="status" style={{ margin: 0 }}>
             The saved API key can no longer be read (the server’s secret key changed). Enter it again.
@@ -160,7 +157,7 @@ function WhatsAppForm({ initial }: { initial: WhatsAppSettings }) {
             />
           </label>
         </div>
-        <p className="field-help">Number with country code (91…). The template must be approved, with one variable for the code.</p>
+        <p className="field-help">Enter the number with its country code (91…).</p>
 
         <label className="settings-check">
           <input type="checkbox" checked={codeInButton} onChange={(e) => edit(setCodeInButton)(e.target.checked)} />
@@ -171,11 +168,11 @@ function WhatsAppForm({ initial }: { initial: WhatsAppSettings }) {
             <small>Meta’s standard Authentication template has one. Untick only if yours has no button.</small>
           </span>
         </label>
-        <label className="settings-check">
+        <label className="settings-check settings-switch">
           <input type="checkbox" checked={enabled} onChange={(e) => edit(setEnabled)(e.target.checked)} />
           <span>
             <span>Send mobile login codes on WhatsApp</span>
-            <small>Brokers then get their code on WhatsApp instead of SMS. Email codes are not affected.</small>
+            <small>Takes effect when you save. You can save and send a test message before switching this on.</small>
           </span>
         </label>
 
@@ -210,13 +207,11 @@ function WhatsAppForm({ initial }: { initial: WhatsAppSettings }) {
           </div>
         </div>
       ) : null}
-    </Card>
+    </SettingsSection>
   );
 }
 
-function SourceNote({ settings: s }: { settings: WhatsAppSettings }) {
-  const saved = `${s.updatedBy ? ` by ${s.updatedBy}` : ''}${s.updatedAt ? ` on ${formatDate(s.updatedAt)}` : ''}`;
-  if (s.active) return <>On · login codes go by WhatsApp · saved{saved}</>;
-  if (s.hasApiKey) return <>Off · login codes go by SMS · saved{saved}</>;
-  return <>Off · login codes go by SMS</>;
+function savedNote(s: WhatsAppSettings) {
+  const saved = `Saved${s.updatedBy ? ` by ${s.updatedBy}` : ''}${s.updatedAt ? ` on ${formatDate(s.updatedAt)}` : ''}`;
+  return `Mobile login codes now go by ${s.active ? 'WhatsApp' : 'SMS'}.${s.hasApiKey ? ` ${saved}.` : ''}`;
 }
