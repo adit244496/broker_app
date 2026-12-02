@@ -40,7 +40,7 @@ export default function EnquiryDetailScreen() {
       ? 3
       : (STAGE_OF[e.status] ?? 0);
   const closed = !converted && CLOSED_STATUSES.includes(e.status);
-  // Not in Salesforce yet (waiting for the sales manager) or rejected: no progress to track.
+  // Not in Salesforce yet (waiting for approval) or rejected: no progress to track.
   const approval = awaitingApproval(e) ? e.approvalStatus : undefined;
   // Only the steps an admin hasn't hidden from brokers (the server filters them).
   const steps = historySteps(history);
@@ -90,7 +90,7 @@ export default function EnquiryDetailScreen() {
           <View style={{ flex: 1 }}>
             <Text style={[styles.oppTitle, { color: colors.accentText }]}>Waiting for approval</Text>
             <Text style={[styles.oppText, { color: colors.accentText }]}>
-              {"The project's sales manager reviews new leads. It goes to Ambuja Neotia once approved."}
+              Ambuja Neotia reviews every new lead. It moves ahead once approved.
             </Text>
           </View>
         </View>
@@ -99,7 +99,7 @@ export default function EnquiryDetailScreen() {
           <Ionicons name="close-circle" size={22} color={colors.danger} />
           <View style={{ flex: 1 }}>
             <Text style={[styles.oppTitle, { color: colors.danger }]}>Not approved</Text>
-            <Text style={[styles.oppText, { color: colors.text }]}>{e.rejectionReason ?? 'The sales manager did not approve this lead.'}</Text>
+            <Text style={[styles.oppText, { color: colors.text }]}>{e.rejectionReason ?? 'Ambuja Neotia did not approve this lead.'}</Text>
           </View>
         </View>
       ) : null}

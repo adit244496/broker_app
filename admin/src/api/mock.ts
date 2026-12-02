@@ -735,15 +735,16 @@ export const mock = {
     return leadRequests.filter((r) => !status || r.approvalStatus === status).map((r) => ({ ...r }));
   },
 
-  async approveLeadRequest(id: string): Promise<{ request: LeadRequest; duplicate: boolean }> {
+  async approveLeadRequest(id: string, acceptDuplicate: boolean): Promise<LeadRequest> {
     await delay(500);
     requireAdmin();
     const r = pendingRequest(id);
+    if (r.isDuplicate && !acceptDuplicate) throw new Error('This customer is already registered.');
     r.approvalStatus = 'Approved';
     r.decidedBy = 'Portal Admin';
     r.leadId = `00Q${Date.now()}`;
     enquiries.unshift({ ...r, id: r.leadId, enquiryNumber: r.leadId });
-    return { request: { ...r }, duplicate: false };
+    return { ...r };
   },
 
   async rejectLeadRequest(id: string, reason: string): Promise<LeadRequest> {
@@ -759,7 +760,7 @@ export const mock = {
 
 const salesManagers = new Map<string, SalesManager[]>();
 
-// One lead waiting for approval, so the Leads page shows what it looks like.
+// A new lead and a duplicate waiting for approval, so the Leads page shows what they look like.
 const leadRequests: LeadRequest[] = [
   {
     id: 'LRQ0DEMO0000001',
@@ -774,6 +775,56 @@ const leadRequests: LeadRequest[] = [
     status: 'New',
     createdDate: daysAgo(0.2),
     approvalStatus: 'Pending',
+    isDuplicate: false,
+    earlier: [],
+    details: [
+      { label: 'First name', value: 'Ishita' },
+      { label: 'Last name', value: 'Bose' },
+      { label: 'Mobile', value: '9874400112' },
+      { label: 'Email', value: 'ishita.bose@example.com' },
+      { label: 'Project', value: projects[0]!.name },
+      { label: 'Address', value: 'Not provided' },
+      { label: 'Channel Partner', value: brokers[0]!.accountName },
+    ],
+  },
+  {
+    id: 'LRQ0DEMO0000002',
+    firstName: 'Rohan',
+    lastName: 'Dutta',
+    mobile: '9874400345',
+    projectId: projects[1]!.id,
+    projectName: projects[1]!.name,
+    brokerId: brokers[1]!.id,
+    brokerName: brokers[1]!.accountName,
+    status: 'New',
+    createdDate: daysAgo(0.1),
+    approvalStatus: 'Pending',
+    isDuplicate: true,
+    earlier: [
+      {
+        id: '00QDEMO00000345',
+        kind: 'lead',
+        active: true,
+        customer: 'Rohan Dutta',
+        project: projects[0]!.name,
+        broker: brokers[0]!.accountName,
+        submitted: daysAgo(40),
+        status: 'Visit confirmed',
+        siteVisit: daysAgo(12),
+        steps: [
+          { label: 'New', date: daysAgo(40), by: 'Channel Partner App' },
+          { label: 'Working', date: daysAgo(35), by: 'Salesforce' },
+          { label: 'Visit confirmed', date: daysAgo(15), by: 'Salesforce' },
+        ],
+      },
+    ],
+    details: [
+      { label: 'First name', value: 'Rohan' },
+      { label: 'Last name', value: 'Dutta' },
+      { label: 'Mobile', value: '9874400345' },
+      { label: 'Project', value: projects[1]!.name },
+      { label: 'Channel Partner', value: brokers[1]!.accountName },
+    ],
   },
 ];
 

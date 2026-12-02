@@ -89,11 +89,11 @@ export interface Enquiry {
   opportunityStage?: string;
   remarks?: string;
   /**
-   * Set while the lead waits for the project's sales manager to approve it (not in Salesforce yet), or once they
+   * Set while the lead waits for an admin or sales manager to approve it (not in Salesforce yet), or once they
    * rejected it. Undefined for leads in Salesforce.
    */
   approvalStatus?: 'Pending' | 'Rejected';
-  /** The sales manager's reason, when rejected. */
+  /** The reviewer's reason, when rejected. */
   rejectionReason?: string;
   brokerId: string;
   brokerName?: string;
@@ -122,7 +122,7 @@ export interface LeadField {
 /** Values typed into the lead form, by field key. Dates are YYYY-MM-DD. */
 export type LeadValues = Record<string, string>;
 
-/** Waiting for the sales manager, or rejected by them: not (yet) a Salesforce lead. */
+/** Waiting for approval, or rejected: not (yet) a Salesforce lead. */
 export const awaitingApproval = (e: Pick<Enquiry, 'approvalStatus'>): boolean => !!e.approvalStatus;
 
 export type NewEnquiryInput = Omit<

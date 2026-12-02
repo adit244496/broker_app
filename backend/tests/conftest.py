@@ -143,3 +143,12 @@ def broker_token(client, mail, email):
 def signed(payload: dict) -> tuple[bytes, dict]:
     body = json.dumps(payload).encode()
     return body, {"X-Signature": webhook_signature(body, "test-webhook-secret"), "Content-Type": "application/json"}
+
+
+def approved_lead(client, broker, fields: dict) -> str:
+    """A lead the broker submitted and an admin approved (as a duplicate if it is one): its Salesforce Lead Id."""
+    res = client.post("/enquiries", headers=broker, json={"fields": fields})
+    assert res.status_code == 201, res.text
+    done = client.post(f"/admin/lead-requests/{res.json()['id']}/approve", headers=bearer(admin_token(client)), json={"acceptDuplicate": True})
+    assert done.status_code == 200, done.text
+    return done.json()["record"]["Lead_Id"]

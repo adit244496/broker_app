@@ -120,6 +120,9 @@ class Settings(BaseSettings):
     # JSON key the leads endpoint takes the submitting broker's Salesforce Account Id under (saved to
     # Channel_Partner_Broker_Account__c). Empty = not sent.
     salesforce_lead_broker_key: str = "channelPartnerAccountId"
+    # JSON key sent as true when a reviewer approved a duplicate (same mobile as an existing lead) anyway. Salesforce's
+    # endpoint must honour it, or it keeps answering 409. Empty = not sent.
+    salesforce_lead_allow_duplicate_key: str = "allowDuplicate"
     # Sent as `status` on new leads; empty = Salesforce's default. Must be one of Salesforce's Lead Status values.
     salesforce_lead_status: str = ""
     # Shared secret Salesforce uses to sign webhook calls (HMAC-SHA256 of the raw body).

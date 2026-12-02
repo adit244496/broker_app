@@ -90,7 +90,7 @@ token — the app does not send it. There is no endpoint for listing other broke
 | List enquiries          | GET    | `/enquiries?search=`              | caller's enquiries only |
 | Enquiry details         | GET    | `/enquiries/{id}`                 | 404 unless the enquiry is the caller's |
 | Enquiry status history  | GET    | `/enquiries/{id}/status-history`  | 404 unless the enquiry is the caller's. From field history (NewValue, CreatedDate, CreatedBy.Name) |
-| Create lead             | POST   | `/enquiries`                      | body: see `enquiryToSf`; server sets `Channel_Partner__c` from the token. 409 `{ message }` if the customer (mobile or email) already has a lead for that project |
+| Create lead             | POST   | `/enquiries`                      | body: see `enquiryToSf`; server sets `Channel_Partner__c` from the token. The lead waits for approval (`pendingApproval: true`) before it goes to Salesforce |
 | List projects           | GET    | `/projects`                       | only projects whose visibility checkbox is ticked in Salesforce; include `Documents` and `Files` children |
 | Project details         | GET    | `/projects/{id}`                  | file `DownloadUrl` must be a public ContentDistribution link |
 | Current user            | GET    | `/me`                             | |

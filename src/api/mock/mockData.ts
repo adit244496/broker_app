@@ -444,22 +444,13 @@ export const mock = {
       remarks: [values.remarks, values.address && `Address: ${values.address}`].filter(Boolean).join(' · ') || undefined,
     };
     const broker = currentBroker();
-    // Same rule as the backend: duplicates are by mobile number only, in any project, across all brokers.
-    const existing = enquiries.find((x) => x.mobile === input.mobile);
-    if (existing) {
-      const project = projects.find((p) => p.id === existing.projectId)?.name;
-      throw new ApiError(
-        existing.brokerId === broker.id
-          ? `You have already submitted this customer${project ? ` for ${project}` : ''} (lead ${existing.enquiryNumber}).`
-          : "This customer is already registered with Ambuja Neotia, so a new lead can't be created.",
-        409,
-      );
-    }
     const now = new Date().toISOString();
     const e: Enquiry = {
       ...input,
-      id: newId('00Q'),
-      enquiryNumber: `LEAD-${1000 + enquirySeq++}`,
+      // As the backend: every lead, duplicates too, first waits for approval.
+      id: newId('LRQ'),
+      approvalStatus: 'Pending',
+      visibleStatus: 'Awaiting approval',
       projectName: projects.find((p) => p.id === input.projectId)?.name,
       brokerId: broker.id,
       brokerName: broker.accountName,

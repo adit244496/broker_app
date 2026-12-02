@@ -1,11 +1,11 @@
-"""Sales managers set per project approve brokers' leads before they reach Salesforce, and hear of duplicates."""
+"""Every lead waits for an admin or a project's sales manager; duplicates are flagged with their history."""
 
 import re
 from datetime import timedelta
 
 from app.db import SessionLocal, utcnow
-from app.models import LeadRecord, LeadRequest, LeadReviewLink
-from conftest import ABC_EMAIL, admin_token, bearer, broker_token
+from app.models import AdminUser, LeadRecord, LeadRequest, LeadReviewLink
+from conftest import ABC_EMAIL, ADMIN_EMAIL, admin_token, approved_lead, bearer, broker_token
 
 SKYLINE_EMAIL = "contact@skylinerealty.in"  # Skyline Realty, 001A2, active
 PROJECT = "a0P002"  # Ambuja Neotia Riverside
@@ -20,7 +20,12 @@ def set_managers(client, admin, managers=MANAGERS, project=PROJECT):
 
 
 def approval_emails(mail):
-    return [m for m in mail.sent if m["subject"].startswith("Lead approval needed")]
+    """The sales managers' emails; admins get the same one (admin_emails)."""
+    return [m for m in mail.sent if m["subject"].startswith("Lead approval needed") and m["to"] != ADMIN_EMAIL]
+
+
+def admin_emails(mail):
+    return [m for m in mail.sent if m["subject"].startswith("Lead approval needed") and m["to"] == ADMIN_EMAIL]
 
 
 def token_of(message, action="approve"):
@@ -31,11 +36,50 @@ def submit(client, broker, **changes):
     return client.post("/enquiries", headers=broker, json={"fields": {**LEAD, **changes}})
 
 
-def test_without_sales_managers_leads_go_straight_to_salesforce(client, mail):
+def test_without_sales_managers_the_admins_approve(client, mail, sf):
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
+    before = len(sf.list_enquiries())
     res = submit(client, broker)
-    assert res.status_code == 201 and res.json()["pendingApproval"] is False
-    assert res.json()["id"].startswith("00Q") and approval_emails(mail) == []
+    assert res.status_code == 201 and res.json()["pendingApproval"] is True
+    assert len(sf.list_enquiries()) == before and approval_emails(mail) == []
+    # The dashboard lists it under recent leads, but doesn't count it as a lead yet.
+    summary = client.get("/dashboard/summary", headers=broker).json()
+    assert summary["recentEnquiries"][0]["Id"] == res.json()["id"] and summary["totalEnquiries"] == len(sf.list_enquiries(partner_id="001A1"))
+
+    [email] = admin_emails(mail)
+    assert client.post("/lead-review", data={"token": token_of(email), "decision": "approve"}).status_code == 200
+    assert len(sf.list_enquiries()) == before + 1
+    with SessionLocal() as db:
+        assert db.get(LeadRequest, res.json()["id"]).decided_by == "Portal Admin"
+
+
+def test_email_has_every_detail(client, mail):
+    broker = bearer(broker_token(client, mail, ABC_EMAIL))
+    req_id = submit(client, broker, site_visit_date="2026-12-20", address="12 Lake Road, Kolkata").json()["id"]
+    [email] = admin_emails(mail)
+    assert email["subject"] == "Lead approval needed: Asha Roy (Ambuja Neotia Riverside)"
+    text = email["text"]
+    for part in ("Asha", "Roy", "9876501234", "asha.roy@example.com", "Ambuja Neotia Riverside", "20 Dec 2026", "12 Lake Road, Kolkata",
+                 "Channel Partner: ABC Broker", "Channel Partner mobile: 9830012345", f"Channel Partner email: {ABC_EMAIL}", "Submitted on: ",
+                 f"Request no.: {req_id}"):
+        assert part in text, part
+    assert "DUPLICATE" not in text
+    # Fields left empty are listed too.
+    submit(client, broker, mobile="9876501299")
+    assert "Not provided" in admin_emails(mail)[1]["text"]
+
+
+def test_one_email_per_person_and_removed_admins_links_stop_working(client, mail):
+    admin = bearer(admin_token(client))
+    set_managers(client, admin, [{"name": "Also Admin", "email": ADMIN_EMAIL}])
+    broker = bearer(broker_token(client, mail, ABC_EMAIL))
+    submit(client, broker)
+    [email] = admin_emails(mail)
+    with SessionLocal() as db:
+        db.query(AdminUser).filter(AdminUser.email == ADMIN_EMAIL).one().is_active = False
+        db.commit()
+    assert client.get(f"/lead-review?token={token_of(email)}").status_code == 404
+    assert client.post("/lead-review", data={"token": token_of(email), "decision": "approve"}).status_code == 404
 
 
 def test_admin_sets_sales_managers_per_project(client):
@@ -165,72 +209,113 @@ def test_bad_and_expired_links(client, mail):
     assert client.post("/lead-review", data={"token": token, "decision": "approve"}).status_code == 410
 
 
-def test_customer_waiting_for_approval_counts_as_a_duplicate(client, mail):
+def test_duplicate_is_flagged_with_its_history_and_can_be_accepted(client, mail, sf, push):
     admin = bearer(admin_token(client))
-    set_managers(client, admin)
-    abc = bearer(broker_token(client, mail, ABC_EMAIL))
-    assert submit(client, abc).status_code == 201
-    own = submit(client, abc, project="a0P001")
-    assert own.status_code == 409 and "waiting for approval" in own.json()["message"]
-    skyline = bearer(broker_token(client, mail, SKYLINE_EMAIL))
-    other = submit(client, skyline)
-    assert other.status_code == 409 and "already registered with Ambuja Neotia" in other.json()["message"]
-    assert "ABC Broker" not in other.json()["message"]  # never reveals who has the customer
-
-
-def test_sales_managers_are_told_of_duplicate_attempts(client, mail, sf):
-    admin = bearer(admin_token(client))
-    abc = bearer(broker_token(client, mail, ABC_EMAIL))
-    assert submit(client, abc).status_code == 201  # no managers yet: straight to Salesforce
     set_managers(client, admin, MANAGERS[:1])
-    skyline = bearer(broker_token(client, mail, SKYLINE_EMAIL))
-    assert submit(client, skyline, first_name="A.", last_name="Roy").status_code == 409
-
-    alerts = [m for m in mail.sent if m["subject"].startswith("Duplicate lead attempt")]
-    assert [m["to"] for m in alerts] == ["neha.ghosh@ambujaneotia.com"]
-    text = alerts[0]["text"]
-    assert "Skyline Realty tried to submit A. Roy (9876501234)" in text
-    assert "Channel Partner: ABC Broker" in text  # the managers do see who already has the customer
-
-    # A project without sales managers sends no alert.
+    abc = bearer(broker_token(client, mail, ABC_EMAIL))
+    original = approved_lead(client, abc, LEAD)
     mail.sent.clear()
-    assert submit(client, skyline, project="a0P001").status_code == 409
-    assert [m for m in mail.sent if m["subject"].startswith("Duplicate")] == []
+
+    skyline = bearer(broker_token(client, mail, SKYLINE_EMAIL))
+    res = submit(client, skyline, first_name="A.", project="a0P002")
+    assert res.status_code == 201
+    req_id = res.json()["id"]
+    [email] = approval_emails(mail)
+    assert email["subject"].startswith("Lead approval needed [DUPLICATE]: A. Roy")
+    assert "DUPLICATE LEAD" in email["text"] and f"Lead: {original}" in email["text"]
+    assert "Channel Partner: ABC Broker" in email["text"] and "Current status: New" in email["text"]
+    assert re.search(r"  - .* New · by Channel Partner App", email["text"])  # the existing lead's history
+
+    [row] = client.get("/admin/lead-requests", headers=admin).json()["records"]
+    assert row["Is_Duplicate"] is True and {d["label"] for d in row["Details"]} >= {"Channel Partner", "Submitted on"}
+    [earlier] = row["Earlier_Submissions"]
+    assert earlier["id"] == original and earlier["broker"] == "ABC Broker" and earlier["steps"][0]["label"] == "New"
+
+    # Approving without accepting the duplicate does nothing, in the portal and from the email.
+    before = len(sf.list_enquiries())
+    assert client.post(f"/admin/lead-requests/{req_id}/approve", headers=admin).status_code == 409
+    token = token_of(email)
+    page = client.get(f"/lead-review?token={token}&action=approve").text
+    assert "DUPLICATE LEAD" in page and "ABC Broker" in page and "Approve duplicate anyway" in page
+    plain = client.post("/lead-review", data={"token": token, "decision": "approve"})
+    assert plain.status_code == 409 and "already registered" in plain.text and "Approve duplicate anyway" in plain.text
+    assert len(sf.list_enquiries()) == before
+
+    done = client.post("/lead-review", data={"token": token, "decision": "approve", "accept_duplicate": "true"})
+    assert done.status_code == 200 and "Approved" in done.text
+    assert len(sf.list_enquiries()) == before + 1
+    with SessionLocal() as db:
+        req = db.get(LeadRequest, req_id)
+        assert req.status == "Approved" and req.duplicate_accepted and req.lead_id != original
+        assert db.get(LeadRecord, req.lead_id).partner_id == "001A2" and db.get(LeadRecord, original).partner_id == "001A1"
 
 
-def test_salesforce_duplicate_rule_alerts_and_rejects_on_approval(client, mail, sf, monkeypatch):
+def test_an_earlier_waiting_submission_is_a_duplicate_a_rejected_one_only_history(client, mail):
+    admin = bearer(admin_token(client))
+    abc = bearer(broker_token(client, mail, ABC_EMAIL))
+    skyline = bearer(broker_token(client, mail, SKYLINE_EMAIL))
+    first, second = submit(client, abc).json()["id"], submit(client, skyline).json()["id"]
+    rows = {r["Id"]: r for r in client.get("/admin/lead-requests", headers=admin).json()["records"]}
+    assert rows[first]["Is_Duplicate"] is False  # it was there first
+    assert rows[second]["Is_Duplicate"] is True and rows[second]["Earlier_Submissions"][0]["id"] == first
+
+    client.post(f"/admin/lead-requests/{first}/reject", json={"reason": "Wrong project"}, headers=admin)
+    [row] = client.get("/admin/lead-requests", headers=admin).json()["records"]
+    assert row["Is_Duplicate"] is False and row["Earlier_Submissions"][0]["steps"][-1]["note"] == "Wrong project"
+    assert client.post(f"/admin/lead-requests/{second}/approve", headers=admin).status_code == 200
+
+
+def test_duplicate_only_salesforce_knows_is_flagged_on_approval(client, mail, sf, monkeypatch):
     from app.salesforce.base import DuplicateLead
 
-    def taken(fields, customer_name=None, endpoint_keys=None):
-        raise DuplicateLead("Lead already exists", "00QC6000000XyZwVAK")
+    real, supported = sf.create_enquiry, []
 
-    monkeypatch.setattr(sf, "create_enquiry", taken)
+    def create(fields, customer_name=None, endpoint_keys=None, allow_duplicate=False):
+        if not (allow_duplicate and supported):
+            raise DuplicateLead("Lead already exists", "00QC6000000XyZwVAK")
+        return real(fields, customer_name, endpoint_keys, allow_duplicate)
+
+    monkeypatch.setattr(sf, "create_enquiry", create)
     admin = bearer(admin_token(client))
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
-    # Without sales managers Salesforce refuses it at once (a project with none sends no alert).
-    assert submit(client, broker, project="a0P001", mobile="9876508888").status_code == 409
-    # With them, the lead waits; approving finds Salesforce already has the customer.
-    set_managers(client, admin, MANAGERS[:1], project="a0P001")
-    req_id = submit(client, broker, project="a0P001", mobile="9876508889").json()["id"]
-    done = client.post("/lead-review", data={"token": token_of(approval_emails(mail)[0]), "decision": "approve"})
-    assert "Already registered" in done.text
-    lead = client.get(f"/enquiries/{req_id}", headers=broker).json()
-    assert lead["Approval_Status"] == "Rejected" and "already registered" in lead["Rejection_Reason"]
+    req_id = submit(client, broker, mobile="9876508888").json()["id"]
+    token = token_of(admin_emails(mail)[0])
+
+    first = client.post("/lead-review", data={"token": token, "decision": "approve"})
+    assert first.status_code == 409 and "00QC6000000XyZwVAK" in first.text and "Approve duplicate anyway" in first.text
+    [row] = client.get("/admin/lead-requests", headers=admin).json()["records"]
+    assert row["Is_Duplicate"] is True and row["Earlier_Submissions"][0]["kind"] == "salesforce"
+
+    # Accepted, but Salesforce's API doesn't support that yet: still waiting, with the reason.
+    blocked = client.post(f"/admin/lead-requests/{req_id}/approve", headers=admin, json={"acceptDuplicate": True})
+    assert blocked.status_code == 502 and "allowDuplicate" in blocked.json()["message"]
+    assert client.get(f"/enquiries/{req_id}", headers=broker).json()["Approval_Status"] == "Pending"
+
+    supported.append(True)
+    assert client.post("/lead-review", data={"token": token, "decision": "approve", "accept_duplicate": "true"}).status_code == 200
 
 
-def test_customer_registered_meanwhile_is_rejected_on_approval(client, mail, sf, push):
+def test_lead_created_although_the_answer_was_lost_is_not_created_twice(client, mail, sf, monkeypatch):
+    from app.salesforce.base import SalesforceError
+
     admin = bearer(admin_token(client))
-    set_managers(client, admin)
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
     req_id = submit(client, broker).json()["id"]
-    # Pending requests block it in the app, but it can still reach Salesforce another way.
-    sf.create_enquiry({**{"FirstName": "Asha", "LastName": "Roy", "MobilePhone": "9876501234", "Project__c": PROJECT},
-                       "Channel_Partner__c": "001A2"})
+    calls = []
+
+    def times_out(fields, customer_name=None, endpoint_keys=None, allow_duplicate=False):
+        calls.append(1)
+        raise SalesforceError("Salesforce request failed: timed out")
+
+    monkeypatch.setattr(sf, "create_enquiry", times_out)
+    assert client.post(f"/admin/lead-requests/{req_id}/approve", headers=admin).status_code == 502
+    later = (utcnow() + timedelta(seconds=5)).isoformat()
+    monkeypatch.setattr(sf, "broker_lead_statuses", lambda partner_id: [
+        {"leadId": "00QC100000OLD00MAB", "mobile": "9876501234", "status": "New", "createdDate": "2026-01-01T00:00:00.000Z"},
+        {"leadId": "00QC100000NEW00MAB", "mobile": "9876501234", "status": "New", "createdDate": later},
+    ], raising=False)
     res = client.post(f"/admin/lead-requests/{req_id}/approve", headers=admin)
-    assert res.status_code == 200 and res.json()["duplicate"] is True
-    assert res.json()["record"]["Approval_Status"] == "Rejected"
-    assert "already registered" in res.json()["record"]["Rejection_Reason"]
-    assert push.sent == [] or push.sent[-1]["title"] == "Lead not created"
+    assert res.status_code == 200 and res.json()["record"]["Lead_Id"] == "00QC100000NEW00MAB" and len(calls) == 1
 
 
 def test_salesforce_failure_on_approval_keeps_the_lead_waiting(client, mail, sf, monkeypatch):
@@ -244,7 +329,7 @@ def test_salesforce_failure_on_approval_keeps_the_lead_waiting(client, mail, sf,
 
     real = sf.create_enquiry
 
-    def down(fields, customer_name=None, endpoint_keys=None):
+    def down(fields, customer_name=None, endpoint_keys=None, allow_duplicate=False):
         raise SalesforceError("Salesforce is down")
 
     monkeypatch.setattr(sf, "create_enquiry", down)

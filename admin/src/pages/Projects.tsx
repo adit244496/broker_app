@@ -96,8 +96,8 @@ export function ProjectsPage() {
             setNotice({
               kind: 'success',
               text: managers.length
-                ? `${managersProject.name}: new leads now wait for approval by ${managers.map((m) => m.name).join(', ')}.`
-                : `${managersProject.name}: leads now go straight to Salesforce.`,
+                ? `${managersProject.name}: new leads are now emailed to ${managers.map((m) => m.name).join(', ')} and the admins for approval.`
+                : `${managersProject.name}: only admins approve its leads now.`,
             });
           }}
         />

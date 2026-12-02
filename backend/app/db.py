@@ -41,6 +41,9 @@ def add_missing_columns() -> None:
         ("lead_status_events", "opportunity_stage"): "VARCHAR(40)",
         ("leads", "last_changed_at"): timestamp,
         ("lead_status_events", "site_visit_date"): "VARCHAR(40)",
+        ("lead_requests", "duplicate_lead_id"): "VARCHAR(18)",
+        ("lead_requests", "duplicate_accepted"): "BOOLEAN NOT NULL DEFAULT FALSE",
+        ("lead_review_links", "admin_id"): "INTEGER",
     }
     with engine.begin() as conn:
         tables = inspect(conn).get_table_names()

@@ -123,12 +123,12 @@ def apply_salesforce_statuses(db: Session, leads: list[Record]) -> int:
 
 
 def _unconverted_by_mobile(db: Session, partner_id: str | None, mobile: str | None) -> LeadRecord | None:
+    """The broker's lead for this customer, if it's their only one with this mobile (accepted duplicates share it:
+    then there's no telling which lead the Opportunity belongs to) and not converted yet."""
     if not partner_id or not mobile:
         return None
-    q = (select(LeadRecord)
-         .where(LeadRecord.partner_id == partner_id, LeadRecord.mobile == mobile, LeadRecord.opportunity_id.is_(None))
-         .order_by(LeadRecord.created_at.desc()))
-    return db.scalar(q)
+    rows = db.scalars(select(LeadRecord).where(LeadRecord.partner_id == partner_id, LeadRecord.mobile == mobile).limit(2)).all()
+    return rows[0] if len(rows) == 1 and not rows[0].opportunity_id else None
 
 
 # What Salesforce may call the scheduled site visit in the leads GET (compared ignoring case and underscores).

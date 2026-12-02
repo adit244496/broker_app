@@ -338,7 +338,7 @@ def list_projects(ctx: Admin, db: Db, sf: Salesforce):
                 "Project_Type__c": p.get("Project_Type__c"),
                 "access": access.get(p["Id"], Access()).as_json(),
                 "media": {**media_json(media.get(p["Id"])), "salesforceImageUrl": p.get("Cover_Image_URL__c")},
-                # Empty = leads go straight to Salesforce; otherwise one of them approves each lead first.
+                # They approve the project's leads, as every admin can.
                 "salesManagers": [lead_approvals.manager_json(m) for m in managers.get(p["Id"], [])],
             }
             for p in sf.list_projects()
@@ -437,8 +437,8 @@ class SalesManagersIn(BaseModel):
 
 @router.put("/projects/{project_id}/sales-managers")
 def update_sales_managers(project_id: str, body: SalesManagersIn, ctx: Admin, db: Db, sf: Salesforce):
-    """Replaces the project's sales managers. With any, brokers' leads for it wait for one of them to approve;
-    none = leads go straight to Salesforce. Leads already waiting keep the links already emailed."""
+    """Replaces the project's sales managers, who approve its leads along with the admins (none = admins only).
+    Leads already waiting keep the links already emailed."""
     project = _project_or_404(sf, project_id)
     rows = lead_approvals.set_managers(db, project, [(m.name, str(m.email)) for m in body.managers], ctx.admin)
     db.commit()
@@ -446,9 +446,14 @@ def update_sales_managers(project_id: str, body: SalesManagersIn, ctx: Admin, db
 
 
 @router.get("/lead-requests")
-def list_lead_requests(ctx: Admin, db: Db, status: Annotated[str, Query(pattern="^(Pending|Approved|Rejected)?$")] = "Pending"):
-    """Leads waiting for (or decided by) a sales manager. `status` empty = all."""
-    return {"records": [lead_approvals.as_enquiry(r) for r in lead_approvals.list_requests(db, status or None)]}
+def list_lead_requests(ctx: Admin, db: Db, sf: Salesforce, status: Annotated[str, Query(pattern="^(Pending|Approved|Rejected)?$")] = "Pending"):
+    """Leads waiting for approval (duplicates flagged, with the customer's history) or decided. `status` empty = all."""
+    requests = lead_approvals.list_requests(db, status or None)
+    leads = sf.list_enquiries() if any(r.status == lead_approvals.PENDING for r in requests) else []
+    return {"records": [
+        lead_approvals.admin_record(db, r, lead_approvals.earlier_submissions(db, sf, r, leads) if r.status == lead_approvals.PENDING else None)
+        for r in requests
+    ]}
 
 
 def _request_or_404(db: Db, request_id: str):
@@ -458,18 +463,29 @@ def _request_or_404(db: Db, request_id: str):
     return req
 
 
+class ApproveLeadIn(BaseModel):
+    acceptDuplicate: bool = False
+
+
 @router.post("/lead-requests/{request_id}/approve")
-def approve_lead_request(request_id: str, ctx: Admin, db: Db, sf: Salesforce, push: Annotated[PushSender, Depends(get_push)]):
+def approve_lead_request(
+    request_id: str, ctx: Admin, db: Db, sf: Salesforce, push: Annotated[PushSender, Depends(get_push)], body: ApproveLeadIn | None = None,
+):
+    """Creates the lead in Salesforce. A duplicate needs acceptDuplicate: true (409 otherwise)."""
     req = _request_or_404(db, request_id)
     try:
-        result = lead_approvals.decide(db, sf, push, req, True, by=ctx.admin.name, admin_id=ctx.admin.id, reason=None, via="admin portal")
+        lead_approvals.decide(db, sf, push, req, True, by=ctx.admin.name, admin_id=ctx.admin.id, reason=None, via="admin portal",
+                              accept_duplicate=bool(body and body.acceptDuplicate))
     except lead_approvals.NotPending:
         raise HTTPException(409, f"This lead was already {req.status.lower()}.") from None
+    except lead_approvals.IsDuplicate:
+        db.commit()
+        raise HTTPException(409, "This customer is already registered. Check the history, then approve it as a duplicate or reject it.") from None
     except lead_approvals.NotSynced as e:
         db.commit()
         raise HTTPException(502, f"Salesforce didn't accept the lead: {e}") from None
     db.commit()
-    return {"record": lead_approvals.as_enquiry(req), "duplicate": result.duplicate}
+    return {"record": lead_approvals.admin_record(db, req)}
 
 
 @router.post("/lead-requests/{request_id}/reject")
@@ -480,4 +496,4 @@ def reject_lead_request(request_id: str, body: RejectIn, ctx: Admin, db: Db, sf:
     except lead_approvals.NotPending:
         raise HTTPException(409, f"This lead was already {req.status.lower()}.") from None
     db.commit()
-    return {"record": lead_approvals.as_enquiry(req), "duplicate": False}
+    return {"record": lead_approvals.admin_record(db, req)}

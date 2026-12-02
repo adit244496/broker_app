@@ -3,7 +3,7 @@
 from app.db import SessionLocal
 from app.models import AuditLog
 from app.status_visibility import Visibility, annotate, visible_history
-from conftest import ABC_EMAIL, admin_token, bearer, broker_token, signed
+from conftest import ABC_EMAIL, admin_token, approved_lead, bearer, broker_token, signed
 
 LEAD = {"first_name": "Asha", "last_name": "Roy", "mobile": "9876504444", "project": "a0P002"}
 
@@ -31,7 +31,7 @@ def test_hidden_status_shows_the_last_visible_one_and_leaves_the_history(client,
 
     client.post("/auth/check-email", json={"email": ABC_EMAIL, "pushToken": "ExponentPushToken[abc]"})
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
-    lead_id = client.post("/enquiries", headers=broker, json={"fields": LEAD}).json()["id"]
+    lead_id = approved_lead(client, broker, LEAD)
     lead_update(client, lead_id, status="Working", changedAt="2026-11-10T09:00:00Z")
     sent = len(push.sent)
     # Hidden: stored, but the broker isn't told and keeps seeing "Working".
@@ -51,7 +51,7 @@ def test_hidden_stage_falls_back_to_the_last_visible_stage(client, mail):
     from app.lead_store import LocalLeads
 
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
-    lead_id = client.post("/enquiries", headers=broker, json={"fields": {**LEAD, "mobile": "9876503333"}}).json()["id"]
+    lead_id = approved_lead(client, broker, {**LEAD, "mobile": "9876503333"})
     lead_update(client, lead_id, status="Qualified", opportunityId="006C1000000AAA01AA", opportunityStage="Visit Done", changedAt="2026-11-10T09:00:00Z")
     lead_update(client, lead_id, opportunityId="006C1000000AAA01AA", opportunityStage="Revisit", changedAt="2026-11-11T09:00:00Z")
     v = Visibility(hidden_stages=frozenset({"Revisit"}))
@@ -111,8 +111,8 @@ def test_salesforce_changes_to_leads_and_opportunities_reach_the_app(client, mai
     monkeypatch.setattr(sf, "get_enquiry", LocalLeads().get)
     monkeypatch.setattr(sf, "enquiry_status_history", LocalLeads().history)
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
-    lead_id = client.post("/enquiries", headers=broker, json={"fields": {
-        "first_name": "Asha", "last_name": "Roy", "mobile": "9876507777", "email": "asha@example.com", "project": "a0P002"}}).json()["id"]
+    lead_id = approved_lead(client, broker, {
+        "first_name": "Asha", "last_name": "Roy", "mobile": "9876507777", "email": "asha@example.com", "project": "a0P002"})
     salesforce = {"status": "New", "opportunityId": None, "stage": None}
 
     def leads_get(partner_id):

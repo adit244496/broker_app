@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base, utcnow
@@ -256,9 +256,8 @@ class LeadStatusEvent(Base):
 
 class ProjectSalesManager(Base):
     """
-    A sales manager an admin set for a project. Once a project has any, a lead brokers submit for it waits for one
-    of them to approve it (emailed Approve/Reject links) before it goes to Salesforce, and they are emailed when a
-    broker tries to submit a customer who is already registered. Not a portal login.
+    A sales manager an admin set for a project: emailed every lead brokers submit for it, to approve or reject (as
+    the admins are). Not a portal login.
     """
 
     __tablename__ = "project_sales_managers"
@@ -272,9 +271,9 @@ class ProjectSalesManager(Base):
 
 class LeadRequest(Base):
     """
-    A lead a broker submitted for a project with sales managers, held here until a sales manager (or an admin)
-    decides. Approving creates it in Salesforce (then it's a LeadRecord like any other); a rejected one never
-    reaches Salesforce, and the broker sees the reason.
+    A lead a broker submitted, held here until an admin or one of the project's sales managers decides. Approving
+    creates it in Salesforce (then it's a LeadRecord like any other); a rejected one never reaches Salesforce, and
+    the broker sees the reason.
     """
 
     __tablename__ = "lead_requests"
@@ -298,11 +297,16 @@ class LeadRequest(Base):
     lead_id: Mapped[str | None] = mapped_column(String(18))  # the Salesforce Lead, once approved
     # Why Salesforce didn't take an approved lead yet (it stays pending, to try again).
     sync_error: Mapped[str | None] = mapped_column(Text)
+    # The lead Salesforce refused this one over (409, same mobile), or "unknown". Duplicates we know of ourselves are
+    # looked up when needed.
+    duplicate_lead_id: Mapped[str | None] = mapped_column(String(18))
+    # Approved although the customer was already registered.
+    duplicate_accepted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class LeadReviewLink(Base):
-    """An Approve/Reject link emailed to one sales manager for one lead request. Hash only; works once, expires."""
+    """An Approve/Reject link emailed to one admin or sales manager for one lead request. Hash only; works once, expires."""
 
     __tablename__ = "lead_review_links"
 
@@ -311,6 +315,7 @@ class LeadReviewLink(Base):
     request_id: Mapped[str] = mapped_column(String(18), ForeignKey("lead_requests.id"), index=True)
     manager_name: Mapped[str] = mapped_column(String(200))
     manager_email: Mapped[str] = mapped_column(String(254))
+    admin_id: Mapped[int | None] = mapped_column(Integer)  # set when the reviewer is an admin
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

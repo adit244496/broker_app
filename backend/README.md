@@ -60,7 +60,7 @@ Errors are always `{ "message": "..." }`. Bearer tokens come from the login endp
 | broker | `POST /auth/password` | `{ newPassword, currentPassword? }`; set after a code login, or change it (current password needed from a password session); logs out other devices |
 | broker | `POST /auth/logout` | |
 | broker | `GET /me`, `GET /dashboard/summary` | |
-| broker | `GET /enquiries`, `GET /enquiries/{id}`, `GET /enquiries/{id}/status-history`, `POST /enquiries` | Leads (the paths keep their old name). Always the caller's own; another broker's id → 404; `Channel_Partner__c` set from the session. `POST` → 409 if the customer already has a lead for that project (see below) |
+| broker | `GET /enquiries`, `GET /enquiries/{id}`, `GET /enquiries/{id}/status-history`, `POST /enquiries` | Leads (the paths keep their old name). Always the caller's own; another broker's id → 404; `Channel_Partner__c` set from the session. `POST` → `pendingApproval: true`: the lead waits for approval (see below), duplicates included |
 | broker | `GET /projects`, `GET /projects/{id}` | |
 | public | `POST /admin/auth/login` | `{ email, password }` → `{ token, user }`; 5 failures lock for 15 min |
 | admin | `POST /admin/auth/logout` | |
@@ -187,26 +187,20 @@ time counts as done the day after). Salesforce has no "visit done" status, so a 
 changes. **Qualified** (Salesforce's converted Lead Status) is the conversion figure, and **Booked** counts converted
 leads whose Opportunity stage is Booked or Closed Won (Booking Cancelled doesn't count).
 
-**3. Leads.** When a broker submits a lead we first look for an existing one, then create it with the
-standard REST API (no custom endpoint on either side):
+**3. Leads.** Nothing a broker submits goes to Salesforce until it's approved (`app/lead_approvals.py`):
 
-1. `SELECT … FROM Lead WHERE Project__c = '<project>' AND (MobilePhone LIKE … OR Phone LIKE … OR Email = '<email>')`,
-   comparing phone digits only. A match from **any** source or broker → 409 and nothing is created. The broker is
-   told if the lead is their own; otherwise only that the customer is already registered (never whose).
-2. Otherwise:
-
-```http
-POST /services/data/v68.0/sobjects/Lead
-{ "FirstName": "Asha", "LastName": "Roy", "Company": "Asha Roy", "MobilePhone": "9876501234",
-  "Email": "asha@example.com", "LeadSource": "Channel Partner App",
-  "Project__c": "a0P…", "Channel_Partner__c": "001…",
-  "Configuration__c": "3 BHK", "Budget__c": "₹1 Cr – ₹1.5 Cr", "Preferred_Site_Visit_Date__c": "2026-11-20", "Remarks__c": "…" }
-```
-
-Optional fields the Lead object doesn't have are skipped. If Salesforce's own duplicate rules reject the lead
-(`DUPLICATES_DETECTED`), the broker also gets the 409. Keep a duplicate rule on Lead (mobile + project) as a
-backstop for two brokers submitting the same customer at the same moment. The lead number shown in the
-apps is the Lead's auto-number field, if it has one.
+1. `POST /enquiries` keeps the lead in our `lead_requests` table ("LRQ…" Id, shown to the broker as "Awaiting approval")
+   and emails every active admin and the project's sales managers (portal: Projects → Sales managers) all its details
+   with Approve/Reject links (`/lead-review`). Admins can also decide on the portal's Leads page. The first decision
+   counts. Without working SMTP no emails go out, and only the portal works.
+2. A customer who is already registered (same mobile number, any project or broker) is accepted too, but the email, the
+   review page and the portal flag it as a **duplicate** with the history of the existing leads and submissions.
+   Approving it needs an explicit "Approve duplicate anyway". The broker never sees who has the customer.
+3. Approving creates the lead in Salesforce. If Salesforce refuses it as a duplicate we didn't know of (409), the request
+   is flagged and waits for that confirmation. An accepted duplicate is sent with `"allowDuplicate": true`
+   (`SALESFORCE_LEAD_ALLOW_DUPLICATE_KEY`), or the `Sforce-Duplicate-Rule-Header` with the standard REST API.
+   **Salesforce's leads endpoint has to honour `allowDuplicate`**; until it does, the lead stays waiting with that reason.
+4. Rejecting needs a reason, which the broker sees. The lead never reaches Salesforce.
 
 ## Lead form
 
@@ -234,11 +228,12 @@ backend uses only the Salesforce team's endpoints, with one token from the clien
 Leads: every lead carries the submitting broker's Salesforce Account Id (the `accountId` returned when their
 account was created; it's also the Id their login session holds) under `SALESFORCE_LEAD_BROKER_KEY`
 (`channelPartnerAccountId`), which Salesforce saves to `Channel_Partner_Broker_Account__c`. The endpoint can't
-report status changes, and refuses (409) any lead whose mobile already exists on any lead, in any project. So every
+report status changes, and refuses (409) any lead whose mobile already exists on any lead, in any project, unless a
+reviewer accepted the duplicate (`allowDuplicate`). So every
 lead created through the app is also kept in our `leads` table (`app/lead_store.py`) with the submitting broker:
 "my leads", lead details, the dashboards and the portal's lead list come from there, and statuses stay "New" until
-Salesforce offers a way to read them. A 409 is shown as "already registered with Ambuja Neotia"; failed POSTs are
-never retried (a retry after a timeout would only get the 409). Fields the endpoint doesn't accept yet (site visit
+Salesforce offers a way to read them. Failed POSTs are
+never retried on their own; approving again first checks whether the lead was created after all. Fields the endpoint doesn't accept yet (site visit
 date, address, configuration, remarks) have no endpoint key and are kept only in our copy.
 
 What their API doesn't return comes from our database (`app/partner_store.py`): email → mobile for email login,

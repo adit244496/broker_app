@@ -12,7 +12,7 @@ from typing import Annotated, Any
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, Response
 
 from app import account_form, lead_approvals, lead_form, lead_store, status_visibility
 from app.deps import Broker, Db, Salesforce
@@ -24,7 +24,7 @@ from app.project_access import can_see, visible_to
 from app.project_media import media_by_project, with_media, with_media_all
 from app.routers.auth import broker_profile
 from app.config import get_settings
-from app.salesforce.base import DuplicateLead, Record, SalesforceError
+from app.salesforce.base import Record, SalesforceError
 from app.security import file_link_signature
 
 router = APIRouter(tags=["Broker"])
@@ -94,7 +94,8 @@ def dashboard(ctx: Broker, db: Db, sf: Salesforce):
         # ...and converted ones, by the Opportunity stage the broker sees.
         "opportunityPipeline": status_visibility.opportunity_pipeline(mine, shown),
         "opportunities": sum(1 for e in mine if status_visibility.is_converted(e)),
-        "recentEnquiries": sorted(mine, key=lambda e: e["CreatedDate"], reverse=True)[:4],
+        # With the ones waiting for approval, so a broker sees what they just submitted (not counted above).
+        "recentEnquiries": sorted(mine + lead_approvals.for_broker(db, ctx.account_id), key=lambda e: e["CreatedDate"], reverse=True)[:4],
     }
 
 
@@ -124,10 +125,6 @@ def status_history(enquiry_id: str, ctx: Broker, db: Db, sf: Salesforce):
     return {"records": status_visibility.visible_history(sf.enquiry_status_history(enquiry_id), status_visibility.load(db))}
 
 
-# Duplicates are by mobile number only, in any project (as Salesforce checks).
-LEAD_EXISTS_ANYWHERE = "This customer is already registered with Ambuja Neotia, so a new lead can't be created."
-
-
 @router.get("/lead-form")
 def lead_form_fields(ctx: Broker, db: Db):
     """The fields the app shows on "create lead", in order. Admins manage them in the portal."""
@@ -143,10 +140,12 @@ def create_enquiry(
     tasks: BackgroundTasks,
     body: Annotated[dict[str, Any], Body(description="Field values by form key: {\"fields\": {...}}")],
 ):
-    """Creates a Salesforce Lead from the admin-defined lead form, unless a lead with this mobile number
-    already exists (in any project; the project's sales managers are then emailed). For a project with sales
-    managers the lead waits for one of them to approve it first ("pendingApproval": true). The broker's Salesforce
-    Account Id is added here, never taken from the app."""
+    """
+    Submits a lead from the admin-defined lead form. It waits for an admin or one of the project's sales managers to
+    approve it; only then is it created in Salesforce. A customer who is already registered (same mobile) can be
+    submitted too: the reviewers see it flagged with the history, the broker isn't told who has the customer. The
+    broker's Salesforce Account Id is added here, never taken from the app.
+    """
     values = body.get("fields") if isinstance(body.get("fields"), dict) else body  # older apps send a flat object
     form = lead_form.load(db)
     # Only projects this broker can see (Salesforce's list, narrowed by the admin's per-project setting).
@@ -161,59 +160,19 @@ def create_enquiry(
     mobile = sf_values[by_key["mobile"].sfField]
 
     partner = db.get(PartnerRecord, ctx.account_id)
-    partner_name = partner.name if partner else None
     first, last = (sf_values.get(by_key[k].sfField) or None for k in ("first_name", "last_name"))
-    name = " ".join(str(x) for x in (first, last) if x).strip()
-
-    def duplicate(existing, message: str, existing_id: str | None = None) -> JSONResponse:
-        # The project's sales managers hear of every attempt to submit an already registered customer. Returned,
-        # not raised: background tasks (the email) only run with a returned response.
-        alert = lead_approvals.duplicate_alert(db, project=project, broker=partner_name or ctx.account_id,
-                                               customer=name or "A customer", mobile=mobile, existing=existing, existing_id=existing_id)
-        if alert:
-            tasks.add_task(lead_approvals.send_duplicate_alert, mailer, alert)
-        return JSONResponse({"message": message}, status_code=409, background=tasks)
-
-    existing = sf.find_duplicate_lead(mobile=mobile)
-    if existing:
-        if existing.get("Channel_Partner__c") == ctx.account_id:
-            number = existing.get("Enquiry_Number__c") or existing["Id"]
-            where = (existing.get("Project__r") or {}).get("Name")
-            project_part = f" for {where}" if where else ""
-            return duplicate(existing, f"You have already submitted this customer{project_part} (lead {number}).")
-        # Don't reveal which broker, project or other source owns the customer.
-        return duplicate(existing, LEAD_EXISTS_ANYWHERE)
-    waiting = lead_approvals.pending_with_mobile(db, mobile)
-    if waiting:
-        if waiting.partner_id == ctx.account_id:
-            return duplicate(waiting, f"You have already submitted this customer for {waiting.project_name}; it's waiting for approval.")
-        return duplicate(waiting, LEAD_EXISTS_ANYWHERE)
-
-    if lead_approvals.managers_for(db, project_id):
-        # Held until one of the project's sales managers approves it; only then does it go to Salesforce.
-        email_field = by_key.get("email")
-        req = lead_approvals.create(db, partner_id=ctx.account_id, partner_name=partner_name, project=project, values=sf_values,
-                                    endpoint_keys=lead_form.endpoint_keys(form), customer=(first, last or ""), mobile=mobile,
-                                    email=sf_values.get(email_field.sfField) if email_field else None)
-        emails = lead_approvals.create_links(db, req)
-        rows = lead_approvals.display_rows(db, req)
-        db.commit()
-        tasks.add_task(lead_approvals.send_review_emails, mailer, name or "New lead", req.project_name, rows, emails)
-        return {"id": req.id, "success": True, "pendingApproval": True, "record": lead_approvals.as_enquiry(req)}
-
-    try:
-        record = sf.create_enquiry(
-            {**sf_values, "Channel_Partner__c": ctx.account_id, "LeadSource": "Channel Partner App"},
-            customer_name=name or None,
-            endpoint_keys=lead_form.endpoint_keys(form),
-        )
-    except DuplicateLead as e:
-        # Salesforce checks every lead with this mobile, in any project and from any source.
-        return duplicate(None, LEAD_EXISTS_ANYWHERE, e.existing_id)
-    # Salesforce doesn't link the lead to the broker yet, and can't list leads: our copy keeps both.
-    lead_store.save(db, record, partner_id=ctx.account_id, partner_name=partner_name, project=project, values=sf_values)
+    email_field = by_key.get("email")
+    req = lead_approvals.create(
+        db, partner_id=ctx.account_id, partner_name=partner.name if partner else None, project=project, values=sf_values,
+        endpoint_keys=lead_form.endpoint_keys(form), customer=(first, last or ""), mobile=mobile,
+        email=sf_values.get(email_field.sfField) if email_field else None,
+    )
+    earlier = lead_approvals.earlier_submissions(db, sf, req)
+    emails = lead_approvals.create_links(db, req)
+    rows = lead_approvals.display_rows(db, req)
     db.commit()
-    return {"id": record["Id"], "success": True, "pendingApproval": False, "record": record}
+    tasks.add_task(lead_approvals.send_review_emails, mailer, lead_approvals.customer_name(req), req.project_name, rows, earlier, emails)
+    return {"id": req.id, "success": True, "pendingApproval": True, "record": lead_approvals.as_enquiry(req)}
 
 
 @router.get("/projects")

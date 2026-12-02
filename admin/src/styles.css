@@ -379,3 +379,18 @@ td .sub { display: block; color: var(--text-muted); font-size: 12px; }
 .reject-inline { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .reject-inline .input { min-width: 220px; }
 .danger-text { color: var(--danger); }
+
+.lead-requests { margin-bottom: 16px; }
+.lead-request { border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; margin-top: 10px; }
+.lead-request > header { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; }
+.lead-request.is-duplicate { border: 2px solid var(--danger); }
+.duplicate-badge { background: var(--danger); color: #fff; text-transform: uppercase; }
+.lead-request details { margin-top: 10px; }
+.lead-request summary { cursor: pointer; }
+.lead-details { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 16px; margin: 10px 0 0; }
+.lead-details dt { font-size: 12px; opacity: 0.7; }
+.lead-details dd { margin: 0; overflow-wrap: anywhere; }
+.earlier { margin-top: 12px; padding: 12px 14px; border-radius: 8px; background: var(--accent-soft); }
+.earlier-duplicate { background: var(--danger-soft); }
+.earlier-item { margin-top: 10px; }
+.earlier-item ul { margin: 4px 0 0; padding-left: 18px; font-size: 13px; }

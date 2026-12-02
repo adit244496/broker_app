@@ -108,6 +108,9 @@ export const overviewFromSf = (r: SfRecord): Overview => ({
 export const leadRequestFromApi = (r: SfRecord): LeadRequest => ({
   ...enquiryFromSf(r),
   enquiryNumber: undefined,
+  details: r.Details ?? [],
+  isDuplicate: r.Is_Duplicate === true,
+  earlier: r.Earlier_Submissions ?? [],
   approvalStatus: r.Approval_Status ?? 'Pending',
   rejectionReason: r.Rejection_Reason ?? undefined,
   decidedBy: r.Approval_Decided_By ?? undefined,

@@ -77,8 +77,11 @@ class SalesforceGateway(Protocol):
     ) -> list[Record]: ...
     def get_enquiry(self, enquiry_id: str) -> Record | None: ...
     def enquiry_status_history(self, enquiry_id: str) -> list[Record]: ...
-    def create_enquiry(self, fields: Record, customer_name: str | None = None, endpoint_keys: dict[str, str] | None = None) -> Record:
-        """`endpoint_keys`: {Lead field: JSON key} for Salesforce's leads endpoint (from the admin's lead form)."""
+    def create_enquiry(
+        self, fields: Record, customer_name: str | None = None, endpoint_keys: dict[str, str] | None = None, allow_duplicate: bool = False,
+    ) -> Record:
+        """`endpoint_keys`: {Lead field: JSON key} for Salesforce's leads endpoint (from the admin's lead form).
+        `allow_duplicate`: a reviewer accepted that a lead with this mobile already exists. Raises DuplicateLead."""
         ...
     def find_duplicate_lead(self, *, mobile: str) -> Record | None:
         """An existing lead with the same mobile number: any project, any source or broker."""

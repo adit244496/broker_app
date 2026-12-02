@@ -193,13 +193,13 @@ class LiveSalesforce:
             self._token_expires = time.monotonic() + 50 * 60
             return self._token, self._instance_url
 
-    def _call(self, method: str, path: str, *, params: dict | None = None, json: Any = None) -> httpx.Response:
+    def _call(self, method: str, path: str, *, params: dict | None = None, json: Any = None, headers: dict | None = None) -> httpx.Response:
         """`path` is relative to /services/data/<version>, or absolute from /services/... (nextRecordsUrl)."""
         for attempt in (1, 2):
             token, instance = self._login(force=attempt == 2)
             url = instance + (path if path.startswith("/services/") else f"/services/data/{self._s.salesforce_api_version}{path}")
             try:
-                res = self._client.request(method, url, params=params, json=json, headers={"Authorization": f"Bearer {token}"})
+                res = self._client.request(method, url, params=params, json=json, headers={**(headers or {}), "Authorization": f"Bearer {token}"})
             except httpx.HTTPError as e:
                 raise SalesforceError(f"Salesforce request failed: {e}") from e
             if res.status_code == 401 and attempt == 1:
@@ -773,11 +773,13 @@ class LiveSalesforce:
                 return self._to_lead(raw)
         return None
 
-    def create_enquiry(self, fields: Record, customer_name: str | None = None, endpoint_keys: dict[str, str] | None = None) -> Record:
+    def create_enquiry(
+        self, fields: Record, customer_name: str | None = None, endpoint_keys: dict[str, str] | None = None, allow_duplicate: bool = False,
+    ) -> Record:
         """`fields` use Salesforce Lead field names (from the admin-managed lead form), plus
         Channel_Partner__c: the submitting broker's Salesforce Account Id."""
         if self._leads_endpoint:
-            return self._create_lead_via_endpoint(fields, customer_name, endpoint_keys)
+            return self._create_lead_via_endpoint(fields, customer_name, endpoint_keys, allow_duplicate)
         obj = self._lead_object()
         meta = self._lead_meta()
         _, partner_field = self._lead_lookups()
@@ -793,7 +795,8 @@ class LiveSalesforce:
             log.info("Lead fields not on %s, skipped: %s", obj, ", ".join(dropped))
         body = {k: v for k, v in body.items() if v is not None and k in allowed}
 
-        res = self._call("POST", f"/sobjects/{obj}", json=body)
+        headers = {"Sforce-Duplicate-Rule-Header": "allowSave=true"} if allow_duplicate else None
+        res = self._call("POST", f"/sobjects/{obj}", json=body, headers=headers)
         if res.status_code == 400 and "DUPLICATES_DETECTED" in res.text:
             raise DuplicateLead(_error_message(res))
         created = self._check(res)
@@ -804,7 +807,9 @@ class LiveSalesforce:
 
     # ---------- Projects (Project__c) ----------
 
-    def _create_lead_via_endpoint(self, fields: Record, customer_name: str | None, endpoint_keys: dict[str, str] | None) -> Record:
+    def _create_lead_via_endpoint(
+        self, fields: Record, customer_name: str | None, endpoint_keys: dict[str, str] | None, allow_duplicate: bool = False,
+    ) -> Record:
         """
         Salesforce's leads endpoint (SALESFORCE_LEADS_ENDPOINT, spec 7 Nov 2026): a body keyed by their JSON keys,
         lastName / mobile / company required. 201 {success, leadId}; 409 = a lead with this mobile already exists
@@ -828,6 +833,9 @@ class LiveSalesforce:
             body[broker_key] = _require_id(fields["Channel_Partner__c"])
         if self._s.salesforce_lead_status and not body.get("status"):
             body["status"] = self._s.salesforce_lead_status
+
+        if allow_duplicate and self._s.salesforce_lead_allow_duplicate_key:
+            body[self._s.salesforce_lead_allow_duplicate_key] = True
 
         res = self._call("POST", self._leads_endpoint, json=body)
         try:

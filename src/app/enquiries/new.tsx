@@ -67,7 +67,7 @@ export default function CreateLeadScreen() {
       const lead = await enquiryApi.create(payload);
       const [title, message] =
         lead.approvalStatus === 'Pending'
-          ? ['Lead submitted', `${lead.projectName ?? 'This project'}'s sales manager will review it. It goes to Ambuja Neotia once approved; you can follow it under Leads.`]
+          ? ['Lead submitted', 'Ambuja Neotia will review it. You can follow it under Leads, and it moves ahead once approved.']
           : ['Lead created', `${lead.enquiryNumber ?? 'Your lead'} has been submitted to Ambuja Neotia.`];
       Alert.alert(title, message, [{ text: 'OK', onPress: () => router.back() }]);
     } catch (e) {

@@ -1,6 +1,6 @@
 """Admin-managed lead form: what brokers fill in and which Salesforce Lead fields it goes to."""
 
-from conftest import ABC_EMAIL, admin_token, bearer, broker_token
+from conftest import ABC_EMAIL, admin_token, approved_lead, bearer, broker_token
 
 LEAD = {
     "first_name": "Asha",
@@ -33,9 +33,7 @@ def test_default_form_has_what_salesforce_asked_for(client, mail):
 
 def test_lead_goes_to_salesforce_with_the_brokers_account_id(client, mail, sf):
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
-    res = client.post("/enquiries", headers=broker, json={"fields": {**LEAD, "Channel_Partner__c": "001A2"}})
-    assert res.status_code == 201, res.text
-    record = res.json()["record"]
+    record = sf.get_enquiry(approved_lead(client, broker, {**LEAD, "Channel_Partner__c": "001A2"}))
     assert record["Channel_Partner__c"] == "001A1"  # from the login, not from the request
     assert record["Street"] == "12 Lake Road, Kolkata" and record["Preferred_Site_Visit_Date__c"] == "2026-12-01"
     assert record["LeadSource"] == "Channel Partner App" and record["MobilePhone"] == "9876501234"
@@ -123,23 +121,10 @@ def test_created_lead_is_kept_with_the_broker_link(client, mail, sf):
     from app.models import LeadRecord
 
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
-    res = client.post("/enquiries", headers=broker, json={"fields": {**LEAD, "mobile": "9876509999"}})
-    assert res.status_code == 201, res.text
+    lead_id = approved_lead(client, broker, {**LEAD, "mobile": "9876509999"})
     with SessionLocal() as db:
-        row = db.get(LeadRecord, res.json()["id"])
+        row = db.get(LeadRecord, lead_id)
         assert row.partner_id == "001A1" and row.project_id == "a0P002" and row.mobile == "9876509999"
-
-
-def test_salesforce_409_says_the_customer_is_already_registered(client, mail, sf, monkeypatch):
-    from app.salesforce.base import DuplicateLead
-
-    def taken(fields, customer_name=None, endpoint_keys=None):
-        raise DuplicateLead("Lead already exists", "00QC6000000XyZwVAK")
-
-    monkeypatch.setattr(sf, "create_enquiry", taken)
-    broker = bearer(broker_token(client, mail, ABC_EMAIL))
-    res = client.post("/enquiries", headers=broker, json={"fields": {**LEAD, "mobile": "9876508888"}})
-    assert res.status_code == 409 and "already registered with Ambuja Neotia" in res.json()["message"]
 
 
 def test_default_fields_carry_the_leads_endpoint_keys(client):
@@ -158,7 +143,7 @@ def test_salesforce_reports_a_lead_status_change(client, mail, push):
     # The broker's push token is stored when the app checks their email.
     client.post("/auth/check-email", json={"email": ABC_EMAIL, "pushToken": "ExponentPushToken[abc]"})
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
-    lead_id = client.post("/enquiries", headers=broker, json={"fields": {**LEAD, "mobile": "9876507777"}}).json()["id"]
+    lead_id = approved_lead(client, broker, {**LEAD, "mobile": "9876507777"})
 
     body, headers = signed({"leadId": lead_id, "status": "Visit confirmed", "siteVisitDate": "2026-11-12",
                             "changedAt": "2026-11-10T09:30:00Z", "changedBy": "Priya (Presales)"})
@@ -212,7 +197,7 @@ def test_converted_lead_is_found_by_its_opportunity_and_the_newest_update_wins(c
     from app.lead_store import LocalLeads
 
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
-    lead_id = client.post("/enquiries", headers=broker, json={"fields": {**LEAD, "mobile": "9876506666"}}).json()["id"]
+    lead_id = approved_lead(client, broker, {**LEAD, "mobile": "9876506666"})
 
     def send(**body):
         b, h = signed(body)
@@ -246,7 +231,7 @@ def test_opportunity_stage_is_kept_apart_from_the_lead_status(client, mail, push
 
     client.post("/auth/check-email", json={"email": ABC_EMAIL, "pushToken": "ExponentPushToken[abc]"})
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
-    lead_id = client.post("/enquiries", headers=broker, json={"fields": {**LEAD, "mobile": "9876505555"}}).json()["id"]
+    lead_id = approved_lead(client, broker, {**LEAD, "mobile": "9876505555"})
 
     def send(**body):
         b, h = signed(body)
@@ -278,7 +263,7 @@ def test_after_conversion_lead_fields_are_optional(client, mail):
     from app.metrics import broker_stats
 
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
-    lead_id = client.post("/enquiries", headers=broker, json={"fields": {**LEAD, "mobile": "9876504444"}}).json()["id"]
+    lead_id = approved_lead(client, broker, {**LEAD, "mobile": "9876504444"})
 
     def send(body):
         b, h = signed(body)
@@ -307,7 +292,7 @@ def test_lead_webhook_field_names_are_not_case_sensitive(client, mail):
     from conftest import signed
 
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
-    lead_id = client.post("/enquiries", headers=broker, json={"fields": {**LEAD, "mobile": "9876503333"}}).json()["id"]
+    lead_id = approved_lead(client, broker, {**LEAD, "mobile": "9876503333"})
     # Salesforce's test body: "Status" with a capital S, empty opportunity fields.
     b, h = signed({"changedAt": "2026-11-10T09:30:00Z", "siteVisitDate": "2026-11-12T11:00:00+05:30", "opportunityStage": "",
                    "Status": "Working", "opportunityId": "", "leadId": lead_id})
@@ -322,7 +307,7 @@ def test_lead_statuses_are_refreshed_from_salesforce_when_the_broker_looks(clien
     from app.salesforce.base import SalesforceError
 
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
-    lead_id = client.post("/enquiries", headers=broker, json={"fields": {**LEAD, "mobile": "9876506666"}}).json()["id"]
+    lead_id = approved_lead(client, broker, {**LEAD, "mobile": "9876506666"})
     asked = []
 
     def statuses(partner_id):
@@ -360,7 +345,7 @@ def test_site_visit_and_opportunity_stage_from_the_leads_endpoint(client, mail, 
     from app.routers import broker as broker_router
 
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
-    lead_id = client.post("/enquiries", headers=broker, json={"fields": {**LEAD, "mobile": "9876505555"}}).json()["id"]
+    lead_id = approved_lead(client, broker, {**LEAD, "mobile": "9876505555"})
     reply = {"leadId": lead_id, "status": "Visit confirmed", "siteVisitDate": "2026-11-20"}
     monkeypatch.setattr(sf, "broker_lead_statuses", lambda partner_id: [dict(reply)], raising=False)
 
@@ -399,7 +384,7 @@ def test_conversion_after_the_site_visit_is_kept_even_without_a_stage(client, ma
     from app.routers import broker as broker_router
 
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
-    lead_id = client.post("/enquiries", headers=broker, json={"fields": {**LEAD, "mobile": "9876504444"}}).json()["id"]
+    lead_id = approved_lead(client, broker, {**LEAD, "mobile": "9876504444"})
     visit = {"leadId": lead_id, "status": "Qualified", "siteVisitDate": "2026-11-26T06:30:00.000Z", "isConverted": False}
     monkeypatch.setattr(sf, "broker_lead_statuses", lambda partner_id: [visit], raising=False)
     monkeypatch.setattr(broker_router, "_lead_refreshed", {})
@@ -420,8 +405,8 @@ def test_opportunity_created_without_converting_the_lead_is_matched_by_mobile(cl
     from app.routers import broker as broker_router
 
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
-    lead_id = client.post("/enquiries", headers=broker, json={"fields": {**LEAD, "mobile": "8585858585"}}).json()["id"]
-    other = client.post("/enquiries", headers=broker, json={"fields": {**LEAD, "mobile": "8585858586"}}).json()["id"]
+    lead_id = approved_lead(client, broker, {**LEAD, "mobile": "8585858585"})
+    other = approved_lead(client, broker, {**LEAD, "mobile": "8585858586"})
     stage = {"value": "Site Visit"}
 
     def statuses(partner_id):

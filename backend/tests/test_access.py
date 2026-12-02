@@ -39,27 +39,16 @@ def _new_lead(**overrides):
     return {"FirstName": "Asha", "LastName": "Roy", "MobilePhone": "9876501234", "Project__c": "a0P001", **overrides}
 
 
-def test_duplicate_lead_is_refused(client, sf, mail):
+def test_broker_can_submit_a_registered_customer_without_learning_whose(client, sf, mail):
     token = bearer(broker_token(client, mail, ABC_EMAIL))
-    assert client.post("/enquiries", headers=token, json=_new_lead()).status_code == 201
-
-    # Same customer, same project, from the same broker: told it's theirs.
-    again = client.post("/enquiries", headers=token, json=_new_lead(FirstName="A."))
-    assert again.status_code == 409
-    assert "already submitted" in again.json()["message"]
-
-    # Duplicates are by mobile only: the same mobile for another project is refused too...
-    other = client.post("/enquiries", headers=token, json=_new_lead(Project__c="a0P002"))
-    assert other.status_code == 409 and "already submitted" in other.json()["message"]
-    # ...while the same name with a different mobile is a new lead.
-    assert client.post("/enquiries", headers=token, json=_new_lead(MobilePhone="9876501299")).status_code == 201
-
-    # Another broker's customer, in any project: refused without saying whose or where.
     theirs = sf.list_enquiries(partner_id="001A2")[0]
+    before = len(sf.list_enquiries())
     res = client.post("/enquiries", headers=token, json=_new_lead(MobilePhone=theirs["MobilePhone"], Project__c="a0P002"))
-    assert res.status_code == 409
-    assert "already registered" in res.json()["message"] and "Skyline" not in res.json()["message"]
-    assert len(sf.list_enquiries(partner_id="001A1", search="Asha")) == 2
+    assert res.status_code == 201 and res.json()["pendingApproval"] is True
+    req_id = res.json()["id"]
+    for shown in (res, client.get(f"/enquiries/{req_id}", headers=token), client.get(f"/enquiries/{req_id}/status-history", headers=token)):
+        assert "Skyline" not in shown.text and theirs["Id"] not in shown.text and "uplicate" not in shown.text
+    assert len(sf.list_enquiries()) == before
 
 
 def test_same_email_with_another_mobile_is_not_a_duplicate(client, mail):

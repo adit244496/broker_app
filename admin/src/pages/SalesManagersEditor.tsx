@@ -6,10 +6,10 @@ import type { ProjectWithAccess, SalesManager } from '@/types';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX = 20;
 
-/** "No approval needed", "Neha Ghosh", "Neha Ghosh + 1". */
+/** "Admins only", "Neha Ghosh", "Neha Ghosh + 1". */
 export function managersLabel(managers: SalesManager[]) {
   const [first, ...rest] = managers;
-  if (!first) return 'No approval needed';
+  if (!first) return 'Admins only';
   return rest.length ? `${first.name} + ${rest.length}` : first.name;
 }
 
@@ -38,7 +38,7 @@ export function SalesManagersEditor({
       setError('Each sales manager needs a name and a valid email address.');
       return;
     }
-    if (!filled.length && project.salesManagers.length && !window.confirm(`Remove every sales manager? Leads for ${project.name} will then go straight to Salesforce.`)) return;
+    if (!filled.length && project.salesManagers.length && !window.confirm(`Remove every sales manager? Only admins can then approve leads for ${project.name}.`)) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -54,9 +54,8 @@ export function SalesManagersEditor({
     <Card title={`Sales managers for ${project.name}`} className="access-editor">
       <div className="settings-form">
         <p className="field-help" style={{ margin: 0 }}>
-          With sales managers set, every lead a broker submits for this project waits for one of them to approve it before it goes to
-          Salesforce. Each is emailed Approve and Reject buttons, and the first to decide settles it. They are also emailed whenever a broker
-          tries to submit a customer who is already registered. With none, leads go straight to Salesforce.
+          Every lead waits for approval before it goes to Salesforce. Admins and this project's sales managers are emailed all its details with
+          Approve and Reject buttons, and the first to decide settles it. Duplicate customers are flagged in the email with their history.
         </p>
         {error ? (
           <div className="alert alert-error" role="alert" style={{ margin: 0 }}>
@@ -93,7 +92,7 @@ export function SalesManagersEditor({
           </ul>
         ) : (
           <p className="muted" style={{ margin: 0 }}>
-            No sales managers: leads go straight to Salesforce.
+            No sales managers: only admins approve this project's leads.
           </p>
         )}
         <div>

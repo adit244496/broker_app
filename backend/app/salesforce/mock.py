@@ -242,7 +242,8 @@ class MockSalesforce:
     def find_duplicate_lead(self, *, mobile: str) -> Record | None:
         return next((deepcopy(e) for e in self._enquiries if e["MobilePhone"] == mobile), None)
 
-    def create_enquiry(self, fields: Record, customer_name: str | None = None, endpoint_keys: dict[str, str] | None = None) -> Record:
+    def create_enquiry(self, fields: Record, customer_name: str | None = None, endpoint_keys: dict[str, str] | None = None,
+                       allow_duplicate: bool = False) -> Record:
         project = self.get_project(fields.get("Project__c") or "")
         partner = self._partners[fields["Channel_Partner__c"]]
         self._seq += 1

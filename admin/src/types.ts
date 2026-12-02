@@ -124,7 +124,7 @@ export interface ProjectMedia {
 
 export type MediaKind = 'icon' | 'cover';
 
-/** Approves brokers' leads for a project (emailed links) and hears of duplicate submissions. Not a portal login. */
+/** Emailed every lead for a project, to approve or reject it (as admins are). Not a portal login. */
 export interface SalesManager {
   id?: number;
   name: string;
@@ -137,14 +137,35 @@ export interface ProjectWithAccess extends ProjectRef {
   projectType?: string;
   access: ProjectAccess;
   media: ProjectMedia;
-  /** Empty: leads go straight to Salesforce. Otherwise one of them approves each lead first. */
+  /** Who approves its leads besides the admins. */
   salesManagers: SalesManager[];
 }
 
 export type LeadRequestStatus = 'Pending' | 'Approved' | 'Rejected';
 
-/** A broker's lead waiting for a sales manager's approval (not in Salesforce yet), or decided. */
+/** A lead or submission already there for the same mobile number. */
+export interface EarlierSubmission {
+  id?: string;
+  /** lead: in Salesforce, from the app; request: submitted for approval; salesforce: only Salesforce knows it. */
+  kind: 'lead' | 'request' | 'salesforce';
+  /** Makes the new one a duplicate (a rejected submission doesn't). */
+  active: boolean;
+  customer?: string;
+  project?: string;
+  broker?: string;
+  submitted?: string;
+  status?: string;
+  siteVisit?: string;
+  steps: { label?: string; date?: string; by?: string; note?: string }[];
+}
+
+/** A broker's lead waiting for an admin's or sales manager's approval (not in Salesforce yet), or decided. */
 export interface LeadRequest extends Enquiry {
+  /** Everything the broker entered, by lead form label. */
+  details: { label: string; value: string }[];
+  /** The customer is already registered: approving needs an explicit "approve anyway". */
+  isDuplicate: boolean;
+  earlier: EarlierSubmission[];
   approvalStatus: LeadRequestStatus;
   rejectionReason?: string;
   decidedBy?: string;

@@ -160,7 +160,7 @@ class FakeSalesforce:
             self.lead_posts.append(body)
             if not body.get("lastName"):
                 return httpx.Response(400, json={"success": False, "message": "Last Name is required", "leadId": None})
-            if body.get("mobile") in self.existing_lead_mobiles:
+            if body.get("mobile") in self.existing_lead_mobiles and body.get("allowDuplicate") is not True:
                 return httpx.Response(409, json={"success": False, "message": "Lead already exists", "leadId": "00QC6000000XyZwVAK"})
             return httpx.Response(201, json={"success": True, "message": "Lead created successfully", "leadId": "00QC6000001AbCdEAK"})
         if request.method == "GET" and path == "/services/apexrest/v1/broker-accounts/list":
@@ -636,9 +636,13 @@ def test_lead_duplicate_and_errors(fake):
     with pytest.raises(DuplicateLead) as dup:
         sf.create_enquiry({"LastName": "X", "MobilePhone": "9830099999", "Project__c": "a01"}, endpoint_keys=LEAD_KEYS)
     assert dup.value.existing_id == "00QC6000000XyZwVAK" and fake.lead_posts[-1]["status"] == "Open"
+    assert "allowDuplicate" not in fake.lead_posts[-1]
+    # A reviewer accepted the duplicate: Salesforce is told so.
+    sf.create_enquiry({"LastName": "X", "MobilePhone": "9830099999", "Project__c": "a01"}, endpoint_keys=LEAD_KEYS, allow_duplicate=True)
+    assert fake.lead_posts[-1]["allowDuplicate"] is True
     with pytest.raises(SalesforceError, match="Last Name is required"):
         sf.create_enquiry({"MobilePhone": "9830011111", "Project__c": "a01"}, endpoint_keys=LEAD_KEYS)
-    assert len(fake.lead_posts) == 2  # never retried
+    assert len(fake.lead_posts) == 3  # never retried
 
 
 def test_leads_are_listed_from_our_copy(fake):
