@@ -7,16 +7,17 @@ project's HODs can also decide in the portal. The first decision counts: approvi
 then becomes a normal LeadRecord), rejecting keeps it out of Salesforce and the broker sees the reason. When approving,
 the reviewer can suggest another site visit date, which the broker is told.
 
-Duplicates are by mobile number. For LEAD_LOCK_DAYS (30) after a lead is created nobody can submit the customer again
-(a submission still waiting locks them too, a rejected one doesn't); the project's sales managers are told of the
-attempt. After that a duplicate is accepted from the broker but flagged to the reviewers with the history of what's
-already there, and approving it needs an explicit "approve anyway". A duplicate only Salesforce knows about shows up
-when it refuses the lead (409): the request is then flagged and stays waiting for that same confirmation.
+Duplicates are by mobile number and are always accepted from the broker (unless LEAD_LOCK_DAYS is set). Reviewers see
+every lead and submission of that customer side by side (customer_leads), with the one that had the first site visit
+marked, and settle them in one go: pick a waiting one (it's created in Salesforce, the other waiting ones are rejected),
+or keep one that's already there (the waiting ones are rejected). They can also decide just one. A duplicate only
+Salesforce knows about shows up when it refuses the lead (409): the request is then flagged and stays waiting.
 """
 
 import json
 import logging
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from html import escape
@@ -27,6 +28,7 @@ from sqlalchemy.orm import Session
 from app import lead_form, lead_store
 from app.config import get_settings
 from app.db import as_utc, utcnow
+from app.metrics import OPPORTUNITY_VISIT_DONE, visit_stage
 from app.models import ADMIN, HOD, AdminUser, AuditLog, LeadRecord, LeadRequest, LeadReviewLink, PartnerRecord, ProjectHod, ProjectSalesManager
 from app.notify import EmailError, EmailSender, PushSender
 from app.salesforce.base import DuplicateLead, Record, SalesforceError, SalesforceGateway
@@ -241,61 +243,107 @@ def _digits(value) -> str:
     return "".join(c for c in str(value or "") if c.isdigit())[-10:]
 
 
-def customer_history(db: Session, sf: SalesforceGateway, mobile: str, leads: list[Record] | None = None, req: LeadRequest | None = None) -> list[dict]:
+def _when(value: str | None) -> datetime | None:
+    """A date (midnight in India) or a time, to compare visits."""
+    try:
+        if not value:
+            return None
+        if len(value) == 10:
+            return datetime.combine(date.fromisoformat(value), datetime.min.time(), IST)
+        return as_utc(datetime.fromisoformat(value.replace("Z", "+00:00")))
+    except ValueError:
+        return None
+
+
+def _lead_visit(e: Record, history: list[Record], visit_field: str) -> dict:
     """
-    What's already there for a customer's mobile, for the reviewers only (it names other brokers): leads, submissions
-    still waiting, and rejected ones, newest first, each with its history. `active` ones make a new one a duplicate; a
-    rejected submission is only shown. `leads`: every lead, when the caller already has them. `req`: a submission to
-    look back from (itself, its lead and later submissions are left out).
+    Where an existing lead's site visit stands: {"state", "date"}.
+    - done: its Opportunity reached Visit Done or later (also if it was lost since). The date is that of the first time,
+      so a later revisit doesn't move it.
+    - passed: only the date has passed; Salesforce doesn't say the customer came.
+    - planned: scheduled in Salesforce. requested: only the date asked for on the lead form.
     """
+    done_stages = {s.lower() for s in OPPORTUNITY_VISIT_DONE}
+    first_done = next((h for h in history if (h.get("OpportunityStage") or "").strip().lower() in done_stages), None)
+    scheduled = e.get("Site_Visit_Date__c")
+    if first_done:
+        noted, planned = _when(first_done.get("CreatedDate")), _when(first_done.get("SiteVisitDate"))
+        # The date it was planned for, unless that already points past the visit (a revisit).
+        return {"state": "done", "date": first_done["SiteVisitDate"] if planned and noted and planned <= noted else first_done.get("CreatedDate")}
+    if (e.get("Opportunity_Stage") or "").strip().lower() in done_stages:
+        return {"state": "done", "date": scheduled}
+    if scheduled:
+        return {"state": "passed" if visit_stage(e) == "done" or (_when(scheduled) or utcnow()) < utcnow() - timedelta(days=1) else "planned",
+                "date": scheduled}
+    asked = e.get("Suggested_Site_Visit_Date__c") or e.get(visit_field)
+    return {"state": "requested" if asked else None, "date": asked}
+
+
+def customer_leads(db: Session, sf: SalesforceGateway, mobile: str, leads: list[Record] | None = None, req: LeadRequest | None = None) -> list[dict]:
+    """
+    Every lead and submission for a customer's mobile, for the reviewers only (it names the brokers), each with its site
+    visit and history. `active` ones are in play: leads, and submissions still waiting; rejected ones are only shown.
+    `first`: "done" on the one whose site visit was done first, or, when no visit is done, "date" on the one with the
+    earliest visit date. That one is listed first, then by visit date. `req`: the submission being looked at
+    (`current`). `leads`: every lead, when the caller already has them.
+    """
+    visit_field = _visit_field(db)
     found = {e["Id"]: e for e in (leads if leads is not None else sf.list_enquiries()) if _digits(e.get("MobilePhone")) == mobile}
     other = sf.find_duplicate_lead(mobile=mobile)  # may also know leads that didn't come from a broker
     if other:
         found.setdefault(other["Id"], other)
-    if req:
-        found.pop(req.lead_id or "", None)
 
     result = []
     for e in found.values():
+        history = sf.enquiry_status_history(e["Id"])
         steps = [
             {"label": h.get("OpportunityStage") or h.get("NewValue"), "date": h.get("CreatedDate"),
              "by": (h.get("CreatedBy") or {}).get("Name"), "note": None}
-            for h in sf.enquiry_status_history(e["Id"])
+            for h in history
         ]
         result.append({
-            "id": e["Id"], "kind": "lead", "active": True, "partnerId": e.get("Channel_Partner__c"),
-            "customer": " ".join(x for x in (e.get("FirstName"), e.get("LastName")) if x),
+            "id": e["Id"], "kind": "lead", "active": True, "current": False, "partnerId": e.get("Channel_Partner__c"),
+            "projectId": e.get("Project__c"), "customer": " ".join(x for x in (e.get("FirstName"), e.get("LastName")) if x),
             "project": (e.get("Project__r") or {}).get("Name"), "broker": (e.get("Channel_Partner__r") or {}).get("Name"),
             "submitted": e.get("CreatedDate"), "status": e.get("Opportunity_Stage") or e.get("Status"),
-            "siteVisit": e.get("Site_Visit_Date__c"), "steps": steps,
+            "visit": _lead_visit(e, history, visit_field), "steps": steps,
         })
-    others = select(LeadRequest).where(LeadRequest.mobile == mobile, LeadRequest.status != APPROVED)
-    if req:
-        others = others.where(LeadRequest.id != req.id, LeadRequest.created_at < req.created_at)
-    for r in db.scalars(others):
+    for r in db.scalars(select(LeadRequest).where(LeadRequest.mobile == mobile, LeadRequest.status != APPROVED)):
         created = as_utc(r.created_at).isoformat()
         steps = [{"label": "Submitted for approval", "date": created, "by": r.partner_name, "note": None}]
         if r.status == REJECTED and r.decided_at:
             steps.append({"label": "Rejected", "date": as_utc(r.decided_at).isoformat(), "by": r.decided_by, "note": r.rejection_reason})
+        asked = json.loads(r.fields).get(visit_field)
         result.append({
-            "id": r.id, "kind": "request", "active": r.status == PENDING, "partnerId": r.partner_id, "customer": customer_name(r),
-            "project": r.project_name, "broker": r.partner_name, "submitted": created,
-            "status": SHOWN_PENDING if r.status == PENDING else "Rejected", "siteVisit": None, "steps": steps,
+            "id": r.id, "kind": "request", "active": r.status == PENDING, "current": bool(req and r.id == req.id), "partnerId": r.partner_id,
+            "projectId": r.project_id, "customer": customer_name(r), "project": r.project_name, "broker": r.partner_name,
+            "submitted": created, "status": SHOWN_PENDING if r.status == PENDING else "Rejected",
+            "visit": {"state": "requested" if asked else None, "date": asked}, "steps": steps,
         })
-    result.sort(key=lambda d: d["submitted"] or "", reverse=True)
-    if req and req.duplicate_lead_id and req.duplicate_lead_id not in found and req.duplicate_lead_id != req.lead_id:
+    if req and req.duplicate_lead_id and req.duplicate_lead_id not in found:
         # Salesforce refused the lead over one that didn't come through the app, so we have no history for it.
         known = req.duplicate_lead_id != UNKNOWN_LEAD
-        result.insert(0, {
-            "id": req.duplicate_lead_id if known else None, "kind": "salesforce", "active": True, "partnerId": None, "customer": None,
-            "project": None, "broker": None, "submitted": None, "status": "Already in Salesforce (not submitted through the app)",
-            "siteVisit": None, "steps": [],
+        result.append({
+            "id": req.duplicate_lead_id if known else None, "kind": "salesforce", "active": True, "current": False, "partnerId": None,
+            "projectId": None, "customer": None, "project": None, "broker": None, "submitted": None,
+            "status": "Already in Salesforce (not submitted through the app)", "visit": {"state": None, "date": None}, "steps": [],
         })
-    return result
+    return _in_visit_order(result)
 
 
-def earlier_submissions(db: Session, sf: SalesforceGateway, req: LeadRequest, leads: list[Record] | None = None) -> list[dict]:
-    return customer_history(db, sf, req.mobile, leads, req)
+def _in_visit_order(items: list[dict]) -> list[dict]:
+    far = datetime.max.replace(tzinfo=timezone.utc)
+
+    def order(d: dict):
+        return (_when(d["visit"]["date"]) or far, _when(d["submitted"]) or far)
+
+    active = [d for d in items if d["active"]]
+    done = [d for d in active if d["visit"]["state"] == "done" and d["visit"]["date"]]
+    dated = [d for d in active if d["visit"]["date"]]
+    first = min(done or dated, key=order) if len(active) > 1 and (done or dated) else None
+    for d in items:
+        d["first"] = ("done" if done else "date") if d is first else None
+    return sorted(items, key=lambda d: (not d["first"], not d["active"], d["visit"]["state"] != "done", order(d)))
 
 
 def lock(history: list[dict]) -> tuple[dict, datetime] | None:
@@ -309,12 +357,13 @@ def lock(history: list[dict]) -> tuple[dict, datetime] | None:
     return (newest, until) if until > utcnow() else None
 
 
-def is_duplicate(earlier: list[dict]) -> bool:
-    return any(d["active"] for d in earlier)
+def is_duplicate(linked: list[dict]) -> bool:
+    """`linked`: customer_leads for a submission."""
+    return any(d["active"] and not d["current"] for d in linked)
 
 
-def admin_record(db: Session, req: LeadRequest, earlier: list[dict] | None = None) -> Record:
-    """as_enquiry plus what only reviewers may see. `earlier`: earlier_submissions (left out once decided)."""
+def admin_record(db: Session, req: LeadRequest, linked: list[dict] | None = None) -> Record:
+    """as_enquiry plus what only reviewers may see. `linked`: customer_leads (left out once decided)."""
     return {
         **as_enquiry(req),
         "Approval_Decided_By": req.decided_by,
@@ -323,8 +372,9 @@ def admin_record(db: Session, req: LeadRequest, earlier: list[dict] | None = Non
         "Duplicate_Accepted": bool(req.duplicate_accepted),
         "Requested_Visit_Date": json.loads(req.fields).get(_visit_field(db)),
         "Suggested_Visit_Date": req.suggested_visit_date,
-        "Is_Duplicate": is_duplicate(earlier or []),
-        "Earlier_Submissions": earlier or [],
+        "Is_Duplicate": is_duplicate(linked or []),
+        # Every lead and submission of this customer, this one included; empty when there's no other.
+        "Linked_Leads": linked if linked and any(not d["current"] for d in linked) else [],
         "Details": [{"label": k, "value": v} for k, v in display_rows(db, req)],
     }
 
@@ -374,7 +424,7 @@ def decide(
     values = json.loads(req.fields)
     visit_field = _visit_field(db)
     suggested = _check_visit_date(visit_date, values.get(visit_field))
-    duplicate = is_duplicate(earlier_submissions(db, sf, req))
+    duplicate = is_duplicate(customer_leads(db, sf, req.mobile, req=req))
     if duplicate and not accept_duplicate:
         raise IsDuplicate
     # Salesforce gets the suggested date as the visit date; our copy keeps the broker's date next to it.
@@ -410,6 +460,26 @@ def decide(
     visit = f" Suggested site visit: {show_date(suggested)}, instead of {show_date(values.get(visit_field)) or 'your date'}." if suggested else ""
     _push(db, push, req, "Lead approved", f"{customer_name(req)} ({req.project_name}) was approved and sent to Ambuja Neotia.{visit}",
           record["Id"])
+
+
+def reject_others(
+    db: Session, sf: SalesforceGateway, push: PushSender, req: LeadRequest, may_decide: Callable[[LeadRequest], bool], *,
+    by: str, admin_id: int | None, via: str,
+) -> int:
+    """Rejects the customer's other waiting submissions once one was picked or kept, where this reviewer may decide
+    them (another project's stay with its reviewers). Returns how many. Caller commits."""
+    others = db.scalars(select(LeadRequest).where(LeadRequest.mobile == req.mobile, LeadRequest.status == PENDING, LeadRequest.id != req.id)
+                        .order_by(LeadRequest.id)).all()
+    count = 0
+    for r in others:
+        if not may_decide(r):
+            continue
+        try:
+            decide(db, sf, push, r, False, by=by, admin_id=admin_id, reason=ALREADY_REGISTERED, via=via)
+            count += 1
+        except NotPending:
+            pass  # someone else just decided it
+    return count
 
 
 def _created_after_all(db: Session, sf: SalesforceGateway, req: LeadRequest) -> Record | None:
@@ -507,12 +577,38 @@ def display_rows(db: Session, req: LeadRequest) -> list[tuple[str, str]]:
     return [(k, v) for k, v in rows if v]
 
 
-def earlier_rows(d: dict) -> list[tuple[str, str]]:
-    """One earlier submission as (label, value), for the email and the review page."""
+def visit_text(d: dict) -> str:
+    state, day = d["visit"]["state"], show_date(d["visit"]["date"])
+    return {
+        "done": f"Done on {day}" if day else "Done",
+        "passed": f"{day} (date passed, not confirmed as done in Salesforce)",
+        "planned": f"Planned for {day}",
+        "requested": f"{day} (requested by the channel partner)",
+    }.get(state or "", "No date")
+
+
+def first_text(d: dict) -> str:
+    return {"done": "FIRST SITE VISIT", "date": "EARLIEST VISIT DATE"}.get(d["first"] or "", "")
+
+
+def linked_rows(d: dict) -> list[tuple[str, str]]:
+    """One of the customer's leads as (label, value), what decides between them first."""
     number = "Lead" if d["kind"] != "request" else "Request no."
-    rows = [(number, d["id"] or "Not given by Salesforce"), ("Customer", d["customer"]), ("Project", d["project"]), ("Channel Partner", d["broker"]),
-            ("Submitted on", show_date(d["submitted"])), ("Current status", d["status"]), ("Site visit", show_date(d["siteVisit"]))]
+    rows = [("Channel Partner", d["broker"]), ("Site visit", visit_text(d)), ("Project", d["project"]), ("Status", d["status"]),
+            ("Submitted on", show_date(d["submitted"])), ("Customer", d["customer"]), (number, d["id"] or "Not given by Salesforce")]
     return [(k, v) for k, v in rows if v]
+
+
+def summary_text(linked: list[dict]) -> str:
+    """"3 leads for this customer. ABC Broker had the first site visit (Done on 12 Nov 2026)." """
+    active = [d for d in linked if d["active"]]
+    first = next((d for d in linked if d["first"]), None)
+    text = f"{len(active)} leads for this customer."
+    if first:
+        who = first["broker"] or first["id"] or "One of them"
+        text += (f" {who} had the first site visit ({visit_text(first)})." if first["first"] == "done"
+                 else f" No site visit is marked done yet; {who} has the earliest visit date ({visit_text(first)}).")
+    return text
 
 
 def step_text(step: dict) -> str:
@@ -520,15 +616,17 @@ def step_text(step: dict) -> str:
     return " · ".join(x for x in parts if x)
 
 
-def history_html(earlier: list[dict]) -> str:
-    """The duplicate warning and the customer's history (empty when there's none): the email and the review page."""
-    if not earlier:
+def history_html(linked: list[dict], actions: Callable[[dict], str] | None = None) -> str:
+    """
+    The customer's leads side by side, the one with the first site visit on top (empty when there's only this one): the
+    email and the review page. `actions`: HTML for the buttons under one of them (review page only).
+    """
+    if not any(not d["current"] for d in linked):
         return ""
-    if is_duplicate(earlier):
+    if is_duplicate(linked):
         head = (
             '<div style="background:#B91C1C;color:#fff;padding:12px 16px;font-weight:bold;font-size:16px">&#9888; DUPLICATE LEAD</div>'
-            '<div style="padding:12px 16px 0">A customer with this mobile number is already registered. '
-            "Check the history below.</div>"
+            f'<div style="padding:12px 16px 0"><strong>{escape(summary_text(linked))}</strong></div>'
         )
         colour = "#B91C1C"
     else:
@@ -536,18 +634,26 @@ def history_html(earlier: list[dict]) -> str:
                 "This customer isn't registered, but was rejected earlier.</div>")
         colour = "#F7941D"
     items = ""
-    for d in earlier:
+    for d in linked:
+        badge = lambda text, bg: (f'<span style="display:inline-block;background:{bg};color:#fff;border-radius:99px;padding:3px 10px;'  # noqa: E731
+                                  f'font-size:12px;font-weight:bold;margin:0 6px 0 0">{text}</span>')
+        badges = (badge(first_text(d), "#15803D" if d["first"] == "done" else "#A35500") if d["first"] else "") + (badge("THIS LEAD", "#1C4F78") if d["current"] else "")
         steps = "".join(f'<li style="margin:3px 0">{escape(step_text(s))}</li>' for s in d["steps"])
         timeline = f'<div style="color:#5B6B7C;font-size:13px">History</div><ul style="margin:4px 0 0;padding-left:18px;font-size:13px">{steps}</ul>' if steps else ""
-        items += f'<div style="padding:4px 16px 14px;border-top:1px solid #F0D5D5;margin-top:12px">{_table(earlier_rows(d))}{timeline}</div>'
+        background = "#F0FDF4" if d["first"] == "done" else "#FFFBEB" if d["first"] else "#FFFFFF" if d["active"] else "#F5F7FA"
+        items += (f'<div style="padding:14px 16px;border-top:1px solid #F0D5D5;margin-top:12px;background:{background}">{badges}'
+                  f"{_table(linked_rows(d))}{timeline}{actions(d) if actions else ''}</div>")
     return f'<div style="border:2px solid {colour};border-radius:8px;overflow:hidden;margin:18px 0">{head}{items}</div>'
 
 
-def history_text(earlier: list[dict]) -> str:
-    if not earlier:
+def history_text(linked: list[dict]) -> str:
+    if not any(not d["current"] for d in linked):
         return ""
-    title = "*** DUPLICATE LEAD: a customer with this mobile number is already registered ***" if is_duplicate(earlier) else "Submitted before and rejected"
-    blocks = ["\n".join([f"{k}: {v}" for k, v in earlier_rows(d)] + [f"  - {step_text(s)}" for s in d["steps"]]) for d in earlier]
+    title = f"*** DUPLICATE LEAD: {summary_text(linked)} ***" if is_duplicate(linked) else "Submitted before and rejected"
+    blocks = []
+    for d in linked:
+        marks = " / ".join(x for x in (first_text(d), "THIS LEAD" if d["current"] else "") if x)
+        blocks.append("\n".join(([f"[{marks}]"] if marks else []) + [f"{k}: {v}" for k, v in linked_rows(d)] + [f"  - {step_text(s)}" for s in d["steps"]]))
     return "\n\n".join([title, *blocks]) + "\n\n"
 
 
@@ -570,22 +676,22 @@ def _table(rows: list[tuple[str, str]]) -> str:
 
 
 def send_review_emails(
-    mailer: EmailSender, customer: str, project: str | None, rows: list[tuple[str, str]], earlier: list[dict], emails: list[ReviewEmail],
+    mailer: EmailSender, customer: str, project: str | None, rows: list[tuple[str, str]], linked: list[dict], emails: list[ReviewEmail],
 ) -> None:
     """Background task: a mail problem must not fail the broker's submission (admins can decide in the portal)."""
     days = get_settings().review_link_days
-    duplicate = is_duplicate(earlier)
+    duplicate = is_duplicate(linked)
     # One line: a customer name can't break the header.
     subject = " ".join(f"Lead approval needed{' [DUPLICATE]' if duplicate else ''}: {customer} ({project})".split())
     intro = f"A channel partner has submitted a lead for {project}. It only goes to Salesforce if you approve it."
     button = ("display:inline-block;padding:12px 28px;border-radius:8px;color:#fff;font-weight:bold;"
               "text-decoration:none;font-size:15px;margin:0 10px 8px 0")
-    approve = "Review duplicate" if duplicate else "Approve"
+    approve = "Compare and pick" if duplicate else "Approve"
     for e in emails:
-        text = (f"Hello {e.name},\n\n{intro}\n\n{history_text(earlier)}Lead details\n" + "\n".join(f"{k}: {v}" for k, v in rows)
+        text = (f"Hello {e.name},\n\n{intro}\n\n{history_text(linked)}Lead details\n" + "\n".join(f"{k}: {v}" for k, v in rows)
                 + f"\n\n{approve}: {e.approve_url}\nReject: {e.reject_url}\n\nThese links work once and expire in {days} days.\n")
         html = _shell(
-            f"<p>Hello {escape(e.name)},</p><p>{escape(intro)}</p>{history_html(earlier)}<p><strong>Lead details</strong></p>{_table(rows)}"
+            f"<p>Hello {escape(e.name)},</p><p>{escape(intro)}</p>{history_html(linked)}<p><strong>Lead details</strong></p>{_table(rows)}"
             f'<p style="margin:24px 0"><a href="{escape(e.approve_url)}" style="{button};background:{"#A35500" if duplicate else "#15803D"}">{approve}</a>'
             f'<a href="{escape(e.reject_url)}" style="{button};background:#B91C1C">Reject</a></p>'
             f'<p style="color:#5B6B7C;font-size:13px">Each button opens a page to confirm your decision. The links work once '

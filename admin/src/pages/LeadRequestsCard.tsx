@@ -4,15 +4,17 @@ import { leadRequestApi } from '@/api/services';
 import { useAuth } from '@/auth';
 import { Card, ErrorState } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
-import type { EarlierSubmission, LeadRequest } from '@/types';
+import type { LeadRequest, LinkedLead } from '@/types';
 import { formatDate, toDateKey } from '@/utils/format';
+import { DuplicateGroup, LeadDetails, type Settle } from './DuplicateGroup';
 
 const DUPLICATE_REASON = 'This customer is already registered with Ambuja Neotia.';
 const name = (r: LeadRequest) => `${r.firstName ?? ''} ${r.lastName}`.trim();
 
 /**
  * Every lead brokers submitted that nobody has approved or rejected yet (admins and HODs here,
- * or they and the project's sales managers from their email). Approving creates it in Salesforce. Hidden when nothing is waiting.
+ * or they and the project's sales managers from their email). Approving creates it in Salesforce. A customer
+ * submitted more than once is one entry, to pick which lead stays. Hidden when nothing is waiting.
  */
 export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
   const { user } = useAuth();
@@ -34,12 +36,18 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
   }
   if (!rows.length && !notice) return null;
 
-  const run = async (r: LeadRequest, action: () => Promise<unknown>, success: string) => {
-    setBusy(r.id);
+  // A customer with several leads is decided as one; those come first. The rest one by one, as they came.
+  const groups = new Map<string, LeadRequest[]>();
+  for (const r of rows) if (r.isDuplicate) groups.set(r.mobile, [...(groups.get(r.mobile) ?? []), r]);
+  const singles = rows.filter((r) => !r.isDuplicate);
+
+  /** `action` returns the message to show. */
+  const run = async (id: string, action: () => Promise<string>) => {
+    setBusy(id);
     setNotice(undefined);
     try {
-      await action();
-      setNotice({ kind: 'success', text: success });
+      const text = await action();
+      setNotice({ kind: 'success', text });
       setRejecting(undefined);
       onDecided();
     } catch (e) {
@@ -50,23 +58,59 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
       requests.reload();
     }
   };
+  const newDate = (d?: string) => (d ? ` The broker is told of the new site visit date, ${formatDate(d)}.` : '');
+  const rejected = (n: number) => (n ? ` ${n} other${n === 1 ? '' : 's'} waiting for this customer ${n === 1 ? 'was' : 'were'} rejected.` : '');
 
-  const approve = (r: LeadRequest) => {
-    if (r.isDuplicate && !window.confirm(`${name(r)} (${r.mobile}) is already registered. Create a second lead in Salesforce anyway?`)) return;
-    void run(
-      r,
-      () => leadRequestApi.approve(r.id, r.isDuplicate, visits[r.id]),
-      `${name(r)}'s lead was approved and sent to Salesforce.${visits[r.id] ? ` The broker is told of the new site visit date, ${formatDate(visits[r.id])}.` : ''}`,
-    );
-  };
+  const approve = (r: LeadRequest) =>
+    void run(r.id, async () => {
+      await leadRequestApi.approve(r.id, { acceptDuplicate: false, visitDate: visits[r.id] });
+      return `${name(r)}'s lead was approved and sent to Salesforce.${newDate(visits[r.id])}`;
+    });
+
+  const settle = (group: LeadRequest[], s: Settle) =>
+    void run(group[0]!.id, async () => {
+      if (s.kind === 'pick') {
+        const n = await leadRequestApi.approve(s.request.id, { acceptDuplicate: true, visitDate: s.visitDate, rejectOthers: s.rejectOthers });
+        return `${s.request.brokerName}'s lead for ${name(s.request)} was sent to Salesforce.${newDate(s.visitDate)}${rejected(n)}`;
+      }
+      const n = await leadRequestApi.reject(group[0]!.id, DUPLICATE_REASON, { leadId: s.lead.id });
+      return `${s.lead.broker ?? 'The existing'} lead for ${name(group[0]!)} stays. ${n + 1} waiting ${n ? 'were' : 'was'} rejected.`;
+    });
 
   const reject = (r: LeadRequest) => {
     if (reason.trim().length < 3) {
       setNotice({ kind: 'error', text: 'Please enter a reason (the broker sees it).' });
       return;
     }
-    void run(r, () => leadRequestApi.reject(r.id, reason.trim()), `${name(r)}'s lead was rejected.`);
+    void run(r.id, async () => {
+      await leadRequestApi.reject(r.id, reason.trim());
+      return `${r.brokerName ?? 'The broker'}'s lead for ${name(r)} was rejected.`;
+    });
   };
+
+  const startReject = (r: LeadRequest) => {
+    setRejecting(r.id);
+    setReason(r.isDuplicate ? DUPLICATE_REASON : '');
+  };
+  const rejectForm = (r: LeadRequest) => (
+    <div className="reject-inline">
+      <input
+        className="input"
+        placeholder="Reason (shown to the broker)"
+        aria-label={`Reason for rejecting ${r.brokerName ?? ''}'s lead for ${name(r)}`}
+        value={reason}
+        maxLength={500}
+        autoFocus
+        onChange={(e) => setReason(e.target.value)}
+      />
+      <button className="btn btn-danger" disabled={!!busy} onClick={() => reject(r)}>
+        Reject{r.isDuplicate ? ` ${r.brokerName ?? ''}` : ''}
+      </button>
+      <button className="btn btn-ghost" disabled={!!busy} onClick={() => setRejecting(undefined)}>
+        Cancel
+      </button>
+    </div>
+  );
 
   return (
     <Card
@@ -79,34 +123,27 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
           {notice.text}
         </div>
       ) : null}
-      {rows.map((r) => (
-        <article key={r.id} className={`lead-request ${r.isDuplicate ? 'is-duplicate' : ''}`}>
+      {[...groups.values()].map((group) => {
+        const inGroup = group.find((r) => r.id === rejecting);
+        return (
+          <div key={group[0]!.mobile}>
+            <DuplicateGroup requests={group} hod={user?.role === 'hod'} busy={!!busy} onSettle={(s) => settle(group, s)} onReject={startReject} />
+            {inGroup ? rejectForm(inGroup) : null}
+          </div>
+        );
+      })}
+      {singles.map((r) => (
+        <article key={r.id} className="lead-request">
           <header>
             <div>
-              <strong>{name(r)}</strong> {r.isDuplicate ? <span className="badge duplicate-badge">Duplicate</span> : null}
+              <strong>{name(r)}</strong>
               <span className="sub">
                 {r.mobile} · {r.projectName} · {user?.role === 'hod' ? r.brokerName : <Link to={`/brokers/${r.brokerId}`}>{r.brokerName}</Link>} · {formatDate(r.createdDate)}
               </span>
               {r.requestedVisit ? <span className="sub">Site visit requested: {formatDate(r.requestedVisit)}</span> : null}
             </div>
             {rejecting === r.id ? (
-              <div className="reject-inline">
-                <input
-                  className="input"
-                  placeholder="Reason (shown to the broker)"
-                  aria-label={`Reason for rejecting ${name(r)}`}
-                  value={reason}
-                  maxLength={500}
-                  autoFocus
-                  onChange={(e) => setReason(e.target.value)}
-                />
-                <button className="btn btn-danger" disabled={!!busy} onClick={() => reject(r)}>
-                  Reject
-                </button>
-                <button className="btn btn-ghost" disabled={!!busy} onClick={() => setRejecting(undefined)}>
-                  Cancel
-                </button>
-              </div>
+              rejectForm(r)
             ) : (
               <div className="row-actions">
                 <label className="visit-date">
@@ -119,34 +156,20 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
                     onChange={(e) => setVisits((v) => ({ ...v, [r.id]: e.target.value }))}
                   />
                 </label>
-                <button className={`btn ${r.isDuplicate ? 'btn-secondary' : 'btn-primary'}`} disabled={!!busy} onClick={() => approve(r)}>
-                  {busy === r.id ? 'Approving…' : r.isDuplicate ? 'Approve duplicate anyway' : 'Approve'}
+                <button className="btn btn-primary" disabled={!!busy} onClick={() => approve(r)}>
+                  {busy === r.id ? 'Approving…' : 'Approve'}
                 </button>
-                <button
-                  className={`btn ${r.isDuplicate ? 'btn-danger' : 'btn-secondary'}`}
-                  disabled={!!busy}
-                  onClick={() => {
-                    setRejecting(r.id);
-                    setReason(r.isDuplicate ? DUPLICATE_REASON : '');
-                  }}
-                >
+                <button className="btn btn-secondary" disabled={!!busy} onClick={() => startReject(r)}>
                   Reject
                 </button>
               </div>
             )}
           </header>
           {r.syncError ? <p className="danger-text">Not sent last time: {r.syncError}</p> : null}
-          {r.earlier.length ? <Earlier items={r.earlier} duplicate={r.isDuplicate} /> : null}
+          {r.linked.length ? <RejectedBefore items={r.linked.filter((d) => !d.current)} /> : null}
           <details>
             <summary>All details</summary>
-            <dl className="lead-details">
-              {r.details.map((d) => (
-                <div key={d.label}>
-                  <dt>{d.label}</dt>
-                  <dd>{d.value}</dd>
-                </div>
-              ))}
-            </dl>
+            <LeadDetails request={r} />
           </details>
         </article>
       ))}
@@ -159,30 +182,14 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
   );
 }
 
-/** What's already there for this customer's mobile number, with each one's history. */
-function Earlier({ items, duplicate }: { items: EarlierSubmission[]; duplicate: boolean }) {
+/** The customer isn't registered, but a lead for them was rejected earlier. */
+function RejectedBefore({ items }: { items: LinkedLead[] }) {
   return (
-    <div className={`earlier ${duplicate ? 'earlier-duplicate' : ''}`}>
-      <strong>
-        {duplicate ? 'This mobile number is already registered. Check the history before deciding:' : 'Submitted before and rejected:'}
-      </strong>
+    <div className="earlier">
+      <strong>Submitted before and rejected:</strong>
       {items.map((d, i) => (
         <div key={d.id ?? i} className="earlier-item">
-          <div>
-            <strong>{d.status}</strong>
-            {[d.customer, d.project, d.broker && `by ${d.broker}`, d.submitted && `submitted ${formatDate(d.submitted)}`, d.siteVisit && `site visit ${formatDate(d.siteVisit)}`]
-              .filter(Boolean)
-              .map((x) => ` · ${x}`)
-              .join('')}
-            {d.id ? <span className="sub">{d.id}</span> : null}
-          </div>
-          {d.steps.length ? (
-            <ul>
-              {d.steps.map((s, j) => (
-                <li key={j}>{[formatDate(s.date), s.label, s.by && `by ${s.by}`, s.note].filter(Boolean).join(' · ')}</li>
-              ))}
-            </ul>
-          ) : null}
+          {[d.broker, d.project, d.submitted && `submitted ${formatDate(d.submitted)}`, d.steps.at(-1)?.note].filter(Boolean).join(' · ')}
         </div>
       ))}
     </div>

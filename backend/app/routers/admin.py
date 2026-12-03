@@ -10,6 +10,7 @@ from sqlalchemy import func, select, update
 from app.config import get_settings
 from app.db import as_utc, utcnow
 from app.deps import Admin, Db, Reviewer, Salesforce
+from app.lead_refresh import refresh_customers
 from app.metrics import broker_stats, monthly, pipeline
 from app.models import ADMIN, HOD, AdminUser, AuditLog, AuthSession
 from app.notify import PushSender, get_push
@@ -492,11 +493,20 @@ def list_lead_requests(ctx: Reviewer, db: Db, sf: Salesforce, status: Annotated[
     """Leads waiting for approval (duplicates flagged, with the customer's history) or decided. `status` empty = all.
     HODs get those of their projects."""
     requests = [r for r in lead_approvals.list_requests(db, status or None) if lead_approvals.may_review(db, ctx.admin, r)]
-    leads = sf.list_enquiries() if any(r.status == lead_approvals.PENDING for r in requests) else []
-    return {"records": [
-        lead_approvals.admin_record(db, r, lead_approvals.earlier_submissions(db, sf, r, leads) if r.status == lead_approvals.PENDING else None)
-        for r in requests
-    ]}
+    waiting = {r.mobile for r in requests if r.status == lead_approvals.PENDING}
+    refresh_customers(db, sf, waiting)
+    leads = sf.list_enquiries() if waiting else []
+
+    def linked(r) -> list[dict] | None:
+        if r.status != lead_approvals.PENDING:
+            return None
+        items = lead_approvals.customer_leads(db, sf, r.mobile, leads, r)
+        for d in items:
+            # Waiting ones in a project this HOD doesn't cover are shown, but not theirs to decide.
+            d["canDecide"] = d["kind"] == "request" and d["active"] and lead_approvals.may_review(db, ctx.admin, lead_approvals.get(db, d["id"]))
+        return items
+
+    return {"records": [lead_approvals.admin_record(db, r, linked(r)) for r in requests]}
 
 
 def _request_or_404(db: Db, ctx: Reviewer, request_id: str):
@@ -510,6 +520,14 @@ class ApproveLeadIn(BaseModel):
     acceptDuplicate: bool = False
     # Another site visit date, suggested to the broker.
     visitDate: str | None = Field(default=None, max_length=10)
+    # Picked over the customer's other leads: reject the others still waiting (those this reviewer may decide).
+    rejectOthers: bool = False
+
+
+class RejectLeadIn(RejectIn):
+    # The customer's existing lead stays: reject every one waiting. `keptLeadId` goes into the audit log.
+    rejectOthers: bool = False
+    keptLeadId: str | None = Field(default=None, max_length=18)
 
 
 @router.post("/lead-requests/{request_id}/approve")
@@ -531,16 +549,26 @@ def approve_lead_request(
     except lead_approvals.NotSynced as e:
         db.commit()
         raise HTTPException(502, f"Salesforce didn't accept the lead: {e}") from None
+    db.commit()  # it's in Salesforce: kept even if rejecting the others fails
+    others = _reject_others(db, sf, push, ctx, req, _via(ctx)) if body and body.rejectOthers else 0
+    return {"record": lead_approvals.admin_record(db, req), "othersRejected": others}
+
+
+def _reject_others(db: Db, sf: Salesforce, push: PushSender, ctx: Reviewer, req, via: str) -> int:
+    count = lead_approvals.reject_others(db, sf, push, req, lambda r: lead_approvals.may_review(db, ctx.admin, r),
+                                         by=ctx.admin.name, admin_id=ctx.admin.id, via=via)
     db.commit()
-    return {"record": lead_approvals.admin_record(db, req)}
+    return count
 
 
 @router.post("/lead-requests/{request_id}/reject")
-def reject_lead_request(request_id: str, body: RejectIn, ctx: Reviewer, db: Db, sf: Salesforce, push: Annotated[PushSender, Depends(get_push)]):
+def reject_lead_request(request_id: str, body: RejectLeadIn, ctx: Reviewer, db: Db, sf: Salesforce, push: Annotated[PushSender, Depends(get_push)]):
     req = _request_or_404(db, ctx, request_id)
+    via = _via(ctx) + (f", kept {body.keptLeadId}" if body.keptLeadId else "")
     try:
-        lead_approvals.decide(db, sf, push, req, False, by=ctx.admin.name, admin_id=ctx.admin.id, reason=body.reason.strip(), via=_via(ctx))
+        lead_approvals.decide(db, sf, push, req, False, by=ctx.admin.name, admin_id=ctx.admin.id, reason=body.reason.strip(), via=via)
     except lead_approvals.NotPending:
         raise HTTPException(409, f"This lead was already {req.status.lower()}.") from None
     db.commit()
-    return {"record": lead_approvals.admin_record(db, req)}
+    others = _reject_others(db, sf, push, ctx, req, via) if body.rejectOthers else 0
+    return {"record": lead_approvals.admin_record(db, req), "othersRejected": others}

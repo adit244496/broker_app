@@ -160,31 +160,40 @@ export interface ProjectWithAccess extends ProjectRef {
 
 export type LeadRequestStatus = 'Pending' | 'Approved' | 'Rejected';
 
-/** A lead or submission already there for the same mobile number. */
-export interface EarlierSubmission {
-  id?: string;
+/** One of a customer's leads and submissions (same mobile number), to compare when there are several. */
+export interface LinkedLead {
+  id?: string | null;
   /** lead: in Salesforce, from the app; request: submitted for approval; salesforce: only Salesforce knows it. */
   kind: 'lead' | 'request' | 'salesforce';
-  /** Makes the new one a duplicate (a rejected submission doesn't). */
+  /** In play: a lead, or a submission still waiting (a rejected one is only shown). */
   active: boolean;
-  customer?: string;
-  project?: string;
-  broker?: string;
-  submitted?: string;
-  status?: string;
-  siteVisit?: string;
-  steps: { label?: string; date?: string; by?: string; note?: string }[];
+  /** The submission this list came with. */
+  current: boolean;
+  /** Waiting, and this reviewer may decide it. */
+  canDecide?: boolean;
+  partnerId?: string | null;
+  customer?: string | null;
+  project?: string | null;
+  broker?: string | null;
+  submitted?: string | null;
+  status?: string | null;
+  /** done: Salesforce says the customer came; passed: only the date has passed; requested: the lead form's date. */
+  visit: { state: 'done' | 'passed' | 'planned' | 'requested' | null; date?: string | null };
+  /** done: their site visit was the first; date: none is done, theirs has the earliest date. */
+  first: 'done' | 'date' | null;
+  steps: { label?: string | null; date?: string | null; by?: string | null; note?: string | null }[];
 }
 
 /** A broker's lead waiting for an admin's or sales manager's approval (not in Salesforce yet), or decided. */
 export interface LeadRequest extends Enquiry {
   /** Everything the broker entered, by lead form label. */
   details: { label: string; value: string }[];
-  /** The customer is already registered: approving needs an explicit "approve anyway". */
+  /** The customer has another lead or waiting submission: approving needs an explicit choice. */
   isDuplicate: boolean;
   /** The site visit date the broker asked for, YYYY-MM-DD. */
   requestedVisit?: string;
-  earlier: EarlierSubmission[];
+  /** Every lead and submission of this customer, this one included; empty when it's the only one. */
+  linked: LinkedLead[];
   approvalStatus: LeadRequestStatus;
   rejectionReason?: string;
   decidedBy?: string;

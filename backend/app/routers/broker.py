@@ -14,9 +14,10 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from app import account_form, lead_approvals, lead_form, lead_store, rera, status_visibility
+from app import account_form, lead_approvals, lead_form, rera, status_visibility
 from app.deps import Broker, Db, Salesforce
 from app.email_settings import get_email
+from app.lead_refresh import refresh_customers, refresh_partner
 from app.notify import EmailSender
 from app.models import BrokerCredential, PartnerRecord
 from app.metrics import broker_stats
@@ -29,27 +30,6 @@ from app.security import file_link_signature
 
 router = APIRouter(tags=["Broker"])
 log = logging.getLogger("broker_app.broker")
-
-
-# How often one broker's lead statuses are re-read from Salesforce (the app asks for leads on every screen).
-LEAD_REFRESH_SECONDS = 15
-_lead_refreshed: dict[str, float] = {}
-
-
-def _refresh_lead_statuses(db: Db, sf: Salesforce, partner_id: str) -> None:
-    """Copies the broker's current lead statuses from Salesforce into our leads. Failures only get logged."""
-    fetch = getattr(sf, "broker_lead_statuses", None)
-    now = time.monotonic()
-    if not fetch or now - _lead_refreshed.get(partner_id, float("-inf")) < LEAD_REFRESH_SECONDS:
-        return
-    _lead_refreshed[partner_id] = now
-    try:
-        leads = fetch(partner_id)
-    except SalesforceError as e:
-        log.warning("Lead statuses not refreshed for %s: %s", partner_id, e)
-        return
-    if leads and lead_store.apply_salesforce_statuses(db, leads):
-        db.commit()
 
 
 def _own_request(db: Db, ctx: Broker, enquiry_id: str):
@@ -78,7 +58,7 @@ def me(ctx: Broker, db: Db, sf: Salesforce):
 
 @router.get("/dashboard/summary")
 def dashboard(ctx: Broker, db: Db, sf: Salesforce):
-    _refresh_lead_statuses(db, sf, ctx.account_id)
+    refresh_partner(db, sf, ctx.account_id)
     shown = status_visibility.load(db)
     mine = status_visibility.annotate(db, sf.list_enquiries(partner_id=ctx.account_id), shown)
     stats = broker_stats(mine)
@@ -103,7 +83,7 @@ def dashboard(ctx: Broker, db: Db, sf: Salesforce):
 
 @router.get("/enquiries")
 def list_enquiries(ctx: Broker, db: Db, sf: Salesforce, search: str | None = None):
-    _refresh_lead_statuses(db, sf, ctx.account_id)
+    refresh_partner(db, sf, ctx.account_id)
     records = status_visibility.annotate(db, sf.list_enquiries(partner_id=ctx.account_id, search=search))
     # Plus the ones waiting for a sales manager's approval, or rejected (not in Salesforce).
     records += lead_approvals.for_broker(db, ctx.account_id, search)
@@ -114,7 +94,7 @@ def list_enquiries(ctx: Broker, db: Db, sf: Salesforce, search: str | None = Non
 def get_enquiry(enquiry_id: str, ctx: Broker, db: Db, sf: Salesforce):
     if lead_approvals.is_request_id(enquiry_id):
         return lead_approvals.as_enquiry(_own_request(db, ctx, enquiry_id))
-    _refresh_lead_statuses(db, sf, ctx.account_id)
+    refresh_partner(db, sf, ctx.account_id)
     return status_visibility.annotate(db, [_own_enquiry(sf, ctx, enquiry_id)])[0]
 
 
@@ -153,9 +133,10 @@ def create_enquiry(
 ):
     """
     Submits a lead from the admin-defined lead form. It waits for an admin or one of the project's sales managers to
-    approve it; only then is it created in Salesforce. A customer who is already registered (same mobile) is
-    locked for LEAD_LOCK_DAYS from the newest lead (409); after that they can be submitted, and the reviewers see it
-    flagged with the history. The broker isn't told who has the customer. The
+    approve it; only then is it created in Salesforce. A customer who is already registered (same mobile) can
+    be submitted too: the reviewers then see every lead for that customer side by side, and pick which to keep. (With
+    LEAD_LOCK_DAYS set, they're locked for that long after the newest lead: 409.) The broker isn't told who has the
+    customer. The
     broker's Salesforce Account Id is added here, never taken from the app.
     """
     _require_rera(db, sf, ctx)
@@ -174,7 +155,8 @@ def create_enquiry(
 
     partner = db.get(PartnerRecord, ctx.account_id)
     first, last = (sf_values.get(by_key[k].sfField) or None for k in ("first_name", "last_name"))
-    history = lead_approvals.customer_history(db, sf, mobile)
+    refresh_customers(db, sf, {mobile})  # reviewers compare the site visits on the other leads
+    history = lead_approvals.customer_leads(db, sf, mobile)
     locked = lead_approvals.lock(history)
     if locked:
         newest, until = locked
@@ -194,11 +176,11 @@ def create_enquiry(
         endpoint_keys=lead_form.endpoint_keys(form), customer=(first, last or ""), mobile=mobile,
         email=sf_values.get(email_field.sfField) if email_field else None,
     )
-    earlier = lead_approvals.earlier_submissions(db, sf, req)
+    linked = lead_approvals.customer_leads(db, sf, mobile, req=req)
     emails = lead_approvals.create_links(db, req)
     rows = lead_approvals.display_rows(db, req)
     db.commit()
-    tasks.add_task(lead_approvals.send_review_emails, mailer, lead_approvals.customer_name(req), req.project_name, rows, earlier, emails)
+    tasks.add_task(lead_approvals.send_review_emails, mailer, lead_approvals.customer_name(req), req.project_name, rows, linked, emails)
     return {"id": req.id, "success": True, "pendingApproval": True, "record": lead_approvals.as_enquiry(req)}
 
 

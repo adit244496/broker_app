@@ -193,13 +193,14 @@ leads whose Opportunity stage is Booked or Closed Won (Booking Cancelled doesn't
    and emails every active admin, and the project's HODs and sales managers (portal: Projects → Approvers), all its details
    with Approve/Reject links (`/lead-review`). Admins can also decide on the portal's Leads page. The first decision
    counts. Without working SMTP no emails go out, and only the portal works.
-2. **Lock:** for `LEAD_LOCK_DAYS` (30) after a customer's newest lead was created, nobody can submit the same mobile number
-   again (409, with the date it opens up; never whose lead it is). A submission still waiting locks them too, a rejected one
-   doesn't. The project's sales managers are emailed the attempt. Leads that only exist in Salesforce aren't known here, so
-   they can't lock.
-   After that, a duplicate (same mobile number, any project or broker) is accepted, but the email, the
-   review page and the portal flag it as a **duplicate** with the history of the existing leads and submissions.
-   Approving it needs an explicit "Approve duplicate anyway". The broker never sees who has the customer.
+2. **Duplicates** (same mobile number, any project or broker) are always accepted from the broker. The email, the review
+   page and the portal then show every lead and submission of that customer side by side: channel partner, project, site
+   visit, status and history, after re-reading them from Salesforce. The one whose site visit was **done** first (the
+   Opportunity reached Visit Done or later) is marked and on top; when none is done, the earliest visit date is. A date
+   that only passed doesn't count as done. In one click a reviewer picks a waiting lead (created in Salesforce, the other
+   waiting ones are rejected) or keeps an existing one (the waiting ones are rejected); they can also decide just one.
+   Another project's waiting leads stay with its reviewers. Brokers never see who has the customer.
+   `LEAD_LOCK_DAYS` (0 = off) can refuse a customer for that many days after their newest lead instead (409).
 3. Approving creates the lead in Salesforce. If Salesforce refuses it as a duplicate we didn't know of (409), the request
    is flagged and waits for that confirmation. An accepted duplicate is sent with `"allowDuplicate": true`
    (`SALESFORCE_LEAD_ALLOW_DUPLICATE_KEY`), or the `Sforce-Duplicate-Rule-Header` with the standard REST API.

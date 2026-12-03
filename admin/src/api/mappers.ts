@@ -110,7 +110,7 @@ export const leadRequestFromApi = (r: SfRecord): LeadRequest => ({
   details: r.Details ?? [],
   isDuplicate: r.Is_Duplicate === true,
   requestedVisit: r.Requested_Visit_Date ?? undefined,
-  earlier: r.Earlier_Submissions ?? [],
+  linked: r.Linked_Leads ?? [],
   approvalStatus: r.Approval_Status ?? 'Pending',
   rejectionReason: r.Rejection_Reason ?? undefined,
   decidedBy: r.Approval_Decided_By ?? undefined,

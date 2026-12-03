@@ -473,9 +473,7 @@ td .sub { display: block; color: var(--text-muted); font-size: 12px; }
 .lead-details dt { font-size: 12px; opacity: 0.7; }
 .lead-details dd { margin: 0; overflow-wrap: anywhere; }
 .earlier { margin-top: 12px; padding: 12px 14px; border-radius: 8px; background: var(--accent-soft); }
-.earlier-duplicate { background: var(--danger-soft); }
 .earlier-item { margin-top: 10px; }
-.earlier-item ul { margin: 4px 0 0; padding-left: 18px; font-size: 13px; }
 
 .broker-documents { margin-top: 14px; }
 .broker-documents h3 { margin: 0 0 6px; font-size: 14px; }
@@ -485,3 +483,21 @@ td .sub { display: block; color: var(--text-muted); font-size: 12px; }
 .approvers-title { margin: 6px 0 0; font-size: 14px; }
 .visit-date { display: inline-flex; flex-direction: column; gap: 4px; font-size: 12px; }
 .lead-request .row-actions { flex-wrap: wrap; align-items: flex-end; }
+
+/* A customer submitted more than once: their leads side by side */
+.duplicate-summary { margin: 6px 0 0; font-size: 15px; }
+.duplicate-table { margin-top: 12px; }
+.duplicate-table .badge { margin-left: 6px; }
+.duplicate-table tr.first-visit td { background: var(--success-soft); }
+.duplicate-table tr.inactive td { opacity: 0.6; }
+.duplicate-details ul { margin: 4px 0 0; padding-left: 18px; font-size: 13px; }
+.first-badge { background: var(--success); color: #fff; }
+.earliest-badge { background: var(--accent-soft); color: var(--accent-text); }
+.link-button { display: block; padding: 0; border: 0; background: none; color: var(--primary); font: inherit; font-size: 12px; text-decoration: underline; cursor: pointer; }
+.duplicate-confirm { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; margin-top: 12px; padding: 12px 14px; border-radius: 8px; background: var(--accent-soft); }
+.duplicate-confirm p { margin: 0; flex-basis: 100%; }
+.lead-request .table-wrap { margin: 0; padding: 0; }
+.lead-request .sub { display: block; }
+.duplicate-table th, .duplicate-table td { padding-left: 7px; padding-right: 7px; }
+.duplicate-table .badge { display: block; width: max-content; height: auto; margin: 4px 0 0; }
+.duplicate-table .row-actions { flex-wrap: nowrap; }

@@ -3,6 +3,7 @@
 import re
 from datetime import timedelta
 
+from app.config import get_settings
 from app.db import SessionLocal, utcnow
 from app.lead_approvals import IST
 from app.models import AdminUser, LeadRecord, LeadRequest, LeadReviewLink
@@ -226,12 +227,13 @@ def test_duplicate_is_flagged_with_its_history_and_can_be_accepted(client, mail,
     [email] = approval_emails(mail)
     assert email["subject"].startswith("Lead approval needed [DUPLICATE]: A. Roy")
     assert "DUPLICATE LEAD" in email["text"] and f"Lead: {original}" in email["text"]
-    assert "Channel Partner: ABC Broker" in email["text"] and "Current status: New" in email["text"]
+    assert "Channel Partner: ABC Broker" in email["text"] and "Status: New" in email["text"]
+    assert "2 leads for this customer." in email["text"] and "[THIS LEAD]" in email["text"]
     assert re.search(r"  - .* New · by Channel Partner App", email["text"])  # the existing lead's history
 
     [row] = client.get("/admin/lead-requests", headers=admin).json()["records"]
     assert row["Is_Duplicate"] is True and {d["label"] for d in row["Details"]} >= {"Channel Partner", "Submitted on"}
-    [earlier] = row["Earlier_Submissions"]
+    [earlier] = [d for d in row["Linked_Leads"] if not d["current"]]
     assert earlier["id"] == original and earlier["broker"] == "ABC Broker" and earlier["steps"][0]["label"] == "New"
 
     # Approving without accepting the duplicate does nothing, in the portal and from the email.
@@ -239,9 +241,9 @@ def test_duplicate_is_flagged_with_its_history_and_can_be_accepted(client, mail,
     assert client.post(f"/admin/lead-requests/{req_id}/approve", headers=admin).status_code == 409
     token = token_of(email)
     page = client.get(f"/lead-review?token={token}&action=approve").text
-    assert "DUPLICATE LEAD" in page and "ABC Broker" in page and "Approve duplicate anyway" in page
+    assert "DUPLICATE LEAD" in page and "ABC Broker" in page and "Approve this lead too" in page
     plain = client.post("/lead-review", data={"token": token, "decision": "approve"})
-    assert plain.status_code == 409 and "already registered" in plain.text and "Approve duplicate anyway" in plain.text
+    assert plain.status_code == 409 and "already registered" in plain.text and "Approve this lead too" in plain.text
     assert len(sf.list_enquiries()) == before
 
     done = client.post("/lead-review", data={"token": token, "decision": "approve", "accept_duplicate": "true"})
@@ -261,12 +263,12 @@ def test_an_earlier_waiting_submission_is_a_duplicate_a_rejected_one_only_histor
     age(sf, first, 31)
     second = submit(client, skyline).json()["id"]
     rows = {r["Id"]: r for r in client.get("/admin/lead-requests", headers=admin).json()["records"]}
-    assert rows[first]["Is_Duplicate"] is False  # it was there first
-    assert rows[second]["Is_Duplicate"] is True and rows[second]["Earlier_Submissions"][0]["id"] == first
+    for req_id in (first, second):  # both see each other
+        assert rows[req_id]["Is_Duplicate"] is True and {d["id"] for d in rows[req_id]["Linked_Leads"]} == {first, second}
 
     client.post(f"/admin/lead-requests/{first}/reject", json={"reason": "Wrong project"}, headers=admin)
     [row] = client.get("/admin/lead-requests", headers=admin).json()["records"]
-    assert row["Is_Duplicate"] is False and row["Earlier_Submissions"][0]["steps"][-1]["note"] == "Wrong project"
+    assert row["Is_Duplicate"] is False and row["Linked_Leads"][-1]["steps"][-1]["note"] == "Wrong project"
     assert client.post(f"/admin/lead-requests/{second}/approve", headers=admin).status_code == 200
 
 
@@ -287,9 +289,9 @@ def test_duplicate_only_salesforce_knows_is_flagged_on_approval(client, mail, sf
     token = token_of(admin_emails(mail)[0])
 
     first = client.post("/lead-review", data={"token": token, "decision": "approve"})
-    assert first.status_code == 409 and "00QC6000000XyZwVAK" in first.text and "Approve duplicate anyway" in first.text
+    assert first.status_code == 409 and "00QC6000000XyZwVAK" in first.text and "Approve this lead too" in first.text
     [row] = client.get("/admin/lead-requests", headers=admin).json()["records"]
-    assert row["Is_Duplicate"] is True and row["Earlier_Submissions"][0]["kind"] == "salesforce"
+    assert row["Is_Duplicate"] is True and "salesforce" in {d["kind"] for d in row["Linked_Leads"]}
 
     # Accepted, but Salesforce's API doesn't support that yet: still waiting, with the reason.
     blocked = client.post(f"/admin/lead-requests/{req_id}/approve", headers=admin, json={"acceptDuplicate": True})
@@ -352,7 +354,8 @@ def test_salesforce_failure_on_approval_keeps_the_lead_waiting(client, mail, sf,
         assert req.status == "Approved" and req.sync_error is None
 
 
-def test_nobody_can_submit_the_customer_again_for_30_days(client, mail, sf):
+def test_with_a_lock_nobody_can_submit_the_customer_again_for_that_long(client, mail, sf, monkeypatch):
+    monkeypatch.setattr(get_settings(), "lead_lock_days", 30)  # off by default
     admin = bearer(admin_token(client))
     set_managers(client, admin, MANAGERS[:1])
     abc = bearer(broker_token(client, mail, ABC_EMAIL))
@@ -452,3 +455,132 @@ def test_hods_only_get_the_leads_of_their_projects(client, mail):
     client.post("/admin/settings/hods", json={"name": "Rina", "email": "rina@ambujaneotia.com"}, headers=admin)
     project = next(p for p in client.get("/admin/projects", headers=admin).json()["records"] if p["Id"] == PROJECT)
     assert [h["name"] for h in project["hods"]] == ["Arun"]
+
+
+def _visit(sf, lead_id, stage, date):
+    """What Salesforce reported for a lead: its Opportunity stage and site visit date."""
+    for e in sf._enquiries:
+        if e["Id"] == lead_id:
+            e.update(Status="Qualified", Opportunity_Stage=stage, Site_Visit_Date__c=date)
+
+
+def _three_brokers(client, mail, sf):
+    """ABC's and Prime Nest's leads are in Salesforce; Skyline's and Urban Key's submissions are waiting."""
+    brokers = {n: bearer(broker_token(client, mail, f"contact@{n}.in")) for n in ("abcbroker", "primenestrealtors", "skylinerealty", "urbankeypartners")}
+    abc = approved_lead(client, brokers["abcbroker"], LEAD)
+    prime = approved_lead(client, brokers["primenestrealtors"], LEAD)
+    _visit(sf, abc, "Visit Done", "2026-11-20")
+    _visit(sf, prime, "Visit Done", "2026-11-12")
+    mail.sent.clear()
+    sky = submit(client, brokers["skylinerealty"], site_visit_date="2026-11-01").json()["id"]  # asked for, not a visit
+    urban = submit(client, brokers["urbankeypartners"], project="a0P001").json()["id"]
+    return brokers, abc, prime, sky, urban
+
+
+def test_all_linked_leads_are_shown_with_the_first_site_visit_on_top(client, mail, sf):
+    admin = bearer(admin_token(client))
+    _, abc, prime, sky, urban = _three_brokers(client, mail, sf)
+    rows = {r["Id"]: r for r in client.get("/admin/lead-requests", headers=admin).json()["records"]}
+    for req_id in (sky, urban):
+        linked = rows[req_id]["Linked_Leads"]
+        assert {d["id"] for d in linked} == {abc, prime, sky, urban}
+        assert linked[0]["id"] == prime and linked[0]["first"] == "done" and linked[0]["visit"] == {"state": "done", "date": "2026-11-12"}
+        assert [d["id"] for d in linked if d["first"]] == [prime] and [d["id"] for d in linked if d["current"]] == [req_id]
+    text = admin_emails(mail)[-1]["text"]
+    assert "4 leads for this customer. Prime Nest Realtors had the first site visit (Done on 12 Nov 2026)." in text
+    assert text.index("[FIRST SITE VISIT]") < text.index("[THIS LEAD]")
+
+
+def test_pick_one_waiting_lead_and_the_others_are_rejected(client, mail, sf):
+    admin = bearer(admin_token(client))
+    brokers, _, _, sky, urban = _three_brokers(client, mail, sf)
+    before = len(sf.list_enquiries())
+    res = client.post(f"/admin/lead-requests/{sky}/approve", json={"acceptDuplicate": True, "rejectOthers": True}, headers=admin).json()
+    assert res["othersRejected"] == 1 and len(sf.list_enquiries()) == before + 1
+    lost = client.get(f"/enquiries/{urban}", headers=brokers["urbankeypartners"]).json()
+    assert lost["Approval_Status"] == "Rejected" and "Skyline" not in str(lost)
+    assert client.get("/admin/lead-requests", headers=admin).json()["records"] == []
+
+
+def test_keep_an_existing_lead_and_reject_the_waiting_ones(client, mail, sf):
+    admin = bearer(admin_token(client))
+    _, _, prime, sky, _ = _three_brokers(client, mail, sf)
+    before = len(sf.list_enquiries())
+    res = client.post(f"/admin/lead-requests/{sky}/reject", headers=admin,
+                      json={"reason": "Already registered", "rejectOthers": True, "keptLeadId": prime}).json()
+    assert res["othersRejected"] == 1 and len(sf.list_enquiries()) == before
+    assert client.get("/admin/lead-requests", headers=admin).json()["records"] == []
+
+
+def test_pick_or_keep_from_the_email(client, mail, sf):
+    _, _, prime, sky, urban = _three_brokers(client, mail, sf)
+    token = token_of(admin_emails(mail)[-1])  # Urban Key's submission
+    page = client.get(f"/lead-review?token={token}").text
+    assert "FIRST SITE VISIT" in page and "Pick this lead and reject the other 1 waiting" in page and "Keep this lead and reject the 2 waiting" in page
+    assert client.post("/lead-review", data={"token": token, "decision": "pick", "pick": prime}).status_code == 404  # not a waiting one
+    done = client.post("/lead-review", data={"token": token, "decision": "pick", "pick": sky, "visit_date": "2030-03-01"})
+    assert done.status_code == 200 and "Skyline Realty" in done.text
+    with SessionLocal() as db:
+        assert (db.get(LeadRequest, sky).status, db.get(LeadRequest, urban).status) == ("Approved", "Rejected")
+        assert db.get(LeadRequest, sky).suggested_visit_date == "2030-03-01"
+
+
+def test_a_picked_lead_salesforce_refuses_rejects_nobody(client, mail, sf, monkeypatch):
+    from app.salesforce.base import SalesforceError
+
+    admin = bearer(admin_token(client))
+    _, _, _, sky, urban = _three_brokers(client, mail, sf)
+
+    def down(*a, **k):
+        raise SalesforceError("Salesforce is down")
+
+    monkeypatch.setattr(sf, "create_enquiry", down)
+    assert client.post(f"/admin/lead-requests/{sky}/approve", json={"acceptDuplicate": True, "rejectOthers": True}, headers=admin).status_code == 502
+    assert {r["Id"] for r in client.get("/admin/lead-requests", headers=admin).json()["records"]} == {sky, urban}
+
+
+def test_reviewers_of_one_project_do_not_reject_another_projects_lead(client, mail, sf):
+    admin = bearer(admin_token(client))
+    set_managers(client, admin, MANAGERS[:1])  # a0P002 only
+    hod = client.post("/admin/settings/hods", json={"name": "Rina", "email": "rina@ambujaneotia.com", "password": "a-long-password"}, headers=admin).json()["id"]
+    client.put(f"/admin/projects/{PROJECT}/hods", json={"hodIds": [hod]}, headers=admin)
+    hod_h = bearer(client.post("/admin/auth/login", json={"email": "rina@ambujaneotia.com", "password": "a-long-password"}).json()["token"])
+    _, _, _, sky, urban = _three_brokers(client, mail, sf)
+    [row] = client.get("/admin/lead-requests", headers=hod_h).json()["records"]
+    assert {d["id"]: d["canDecide"] for d in row["Linked_Leads"] if d["kind"] == "request"} == {sky: True, urban: False}
+
+    manager = next(m for m in mail.sent if m["to"] == MANAGERS[0]["email"])
+    token = token_of(manager)
+    assert "Waiting for the approvers of its project" in client.get(f"/lead-review?token={token}").text
+    assert client.post("/lead-review", data={"token": token, "decision": "pick", "pick": urban}).status_code == 404
+    res = client.post(f"/admin/lead-requests/{sky}/approve", json={"acceptDuplicate": True, "rejectOthers": True}, headers=hod_h)
+    assert res.json()["othersRejected"] == 0
+    with SessionLocal() as db:
+        assert db.get(LeadRequest, urban).status == "Pending"
+
+
+def test_first_visit_rules():
+    from app.lead_approvals import _in_visit_order, _lead_visit
+
+    def lead(**e):
+        return {"Status": "New", **e}
+
+    def step(day, stage, visit):
+        return {"NewValue": "Qualified", "CreatedDate": f"2026-11-{day}T10:00:00+00:00", "OpportunityStage": stage, "SiteVisitDate": visit}
+
+    field = "Preferred_Site_Visit_Date__c"
+    # A revisit, or losing the customer later, doesn't change when the first visit was done.
+    history = [step("05", "Site Visit", "2026-11-08"), step("09", "Visit Done", "2026-11-08"), step("15", "Closed Lost", "2026-11-25")]
+    assert _lead_visit(lead(Opportunity_Stage="Closed Lost", Site_Visit_Date__c="2026-11-25"), history, field) == {"state": "done", "date": "2026-11-08"}
+    # A date that only passed isn't a visit.
+    assert _lead_visit(lead(Status="Visit confirmed", Site_Visit_Date__c="2026-11-01"), [], field)["state"] == "passed"
+    assert _lead_visit(lead(Status="Visit confirmed", Site_Visit_Date__c="2030-11-01"), [], field)["state"] == "planned"
+    assert _lead_visit(lead(**{field: "2030-01-01"}), [], field) == {"state": "requested", "date": "2030-01-01"}
+
+    def item(name, state, day, active=True):
+        return {"id": name, "active": active, "current": False, "submitted": "2026-10-01T00:00:00+00:00", "visit": {"state": state, "date": day}}
+
+    order = _in_visit_order([item("asked", "requested", "2026-11-01"), item("done", "done", "2026-11-20"), item("passed", "passed", "2026-11-05")])
+    assert order[0]["id"] == "done" and [d["first"] for d in order] == ["done", None, None]
+    none_done = _in_visit_order([item("b", "planned", "2030-01-09"), item("a", "requested", "2030-01-02"), item("r", "requested", "2020-01-01", active=False)])
+    assert none_done[0]["id"] == "a" and none_done[0]["first"] == "date" and none_done[-1]["id"] == "r"

@@ -303,7 +303,7 @@ def test_lead_webhook_field_names_are_not_case_sensitive(client, mail):
 
 def test_lead_statuses_are_refreshed_from_salesforce_when_the_broker_looks(client, mail, sf, monkeypatch):
     from app.lead_store import LocalLeads
-    from app.routers import broker as broker_router
+    from app import lead_refresh
     from app.salesforce.base import SalesforceError
 
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
@@ -316,7 +316,7 @@ def test_lead_statuses_are_refreshed_from_salesforce_when_the_broker_looks(clien
                 {"leadId": "00QC1000000ZZZ99AA", "status": "Qualified"}]  # not from the app: ignored
 
     monkeypatch.setattr(sf, "broker_lead_statuses", statuses, raising=False)
-    monkeypatch.setattr(broker_router, "_lead_refreshed", {})
+    monkeypatch.setattr(lead_refresh, "_refreshed", {})
     assert client.get("/enquiries", headers=broker).status_code == 200
     assert asked == ["001A1"]
     assert LocalLeads().get(lead_id)["Status"] == "Contacted"
@@ -327,7 +327,7 @@ def test_lead_statuses_are_refreshed_from_salesforce_when_the_broker_looks(clien
     assert len(asked) == 1
 
     # The same status again adds no history; a Salesforce error leaves the leads as they were.
-    monkeypatch.setattr(broker_router, "_lead_refreshed", {})
+    monkeypatch.setattr(lead_refresh, "_refreshed", {})
     client.get("/enquiries", headers=broker)
     assert [h["NewValue"] for h in LocalLeads().history(lead_id)] == ["New", "Contacted"]
 
@@ -335,14 +335,14 @@ def test_lead_statuses_are_refreshed_from_salesforce_when_the_broker_looks(clien
         raise SalesforceError("Leads not read: 500")
 
     monkeypatch.setattr(sf, "broker_lead_statuses", down, raising=False)
-    monkeypatch.setattr(broker_router, "_lead_refreshed", {})
+    monkeypatch.setattr(lead_refresh, "_refreshed", {})
     assert client.get("/enquiries", headers=broker).status_code == 200
     assert LocalLeads().get(lead_id)["Status"] == "Contacted"
 
 
 def test_site_visit_and_opportunity_stage_from_the_leads_endpoint(client, mail, sf, monkeypatch):
     from app.lead_store import LocalLeads
-    from app.routers import broker as broker_router
+    from app import lead_refresh
 
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
     lead_id = approved_lead(client, broker, {**LEAD, "mobile": "9876505555"})
@@ -350,7 +350,7 @@ def test_site_visit_and_opportunity_stage_from_the_leads_endpoint(client, mail, 
     monkeypatch.setattr(sf, "broker_lead_statuses", lambda partner_id: [dict(reply)], raising=False)
 
     def look():
-        monkeypatch.setattr(broker_router, "_lead_refreshed", {})
+        monkeypatch.setattr(lead_refresh, "_refreshed", {})
         client.get("/enquiries", headers=broker)
         return LocalLeads().get(lead_id)
 
@@ -381,19 +381,19 @@ def test_site_visit_date_key_spelling_varies():
 def test_conversion_after_the_site_visit_is_kept_even_without_a_stage(client, mail, sf, monkeypatch):
     """Converted with the same status and visit date as before, and no Opportunity stage yet: still saved."""
     from app.lead_store import LocalLeads
-    from app.routers import broker as broker_router
+    from app import lead_refresh
 
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
     lead_id = approved_lead(client, broker, {**LEAD, "mobile": "9876504444"})
     visit = {"leadId": lead_id, "status": "Qualified", "siteVisitDate": "2026-11-26T06:30:00.000Z", "isConverted": False}
     monkeypatch.setattr(sf, "broker_lead_statuses", lambda partner_id: [visit], raising=False)
-    monkeypatch.setattr(broker_router, "_lead_refreshed", {})
+    monkeypatch.setattr(lead_refresh, "_refreshed", {})
     client.get("/enquiries", headers=broker)
     assert LocalLeads().get(lead_id)["Opportunity_Id"] is None
 
     converted = {**visit, "isConverted": True, "opportunityId": "006C100000KIX5FIAX"}
     monkeypatch.setattr(sf, "broker_lead_statuses", lambda partner_id: [converted], raising=False)
-    monkeypatch.setattr(broker_router, "_lead_refreshed", {})
+    monkeypatch.setattr(lead_refresh, "_refreshed", {})
     client.get("/enquiries", headers=broker)
     lead = LocalLeads().get(lead_id)
     assert lead["Opportunity_Id"] == "006C100000KIX5FIAX" and lead["Site_Visit_Date__c"] == "2026-11-26T06:30:00+00:00"
@@ -402,7 +402,7 @@ def test_conversion_after_the_site_visit_is_kept_even_without_a_stage(client, ma
 def test_opportunity_created_without_converting_the_lead_is_matched_by_mobile(client, mail, sf, monkeypatch):
     """Salesforce made an Opportunity for the customer but left the lead New: the app still shows it converted."""
     from app.lead_store import LocalLeads
-    from app.routers import broker as broker_router
+    from app import lead_refresh
 
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
     lead_id = approved_lead(client, broker, {**LEAD, "mobile": "8585858585"})
@@ -419,7 +419,7 @@ def test_opportunity_created_without_converting_the_lead_is_matched_by_mobile(cl
                  "partnerId": "001A2"}]
 
     monkeypatch.setattr(sf, "broker_lead_statuses", statuses, raising=False)
-    monkeypatch.setattr(broker_router, "_lead_refreshed", {})
+    monkeypatch.setattr(lead_refresh, "_refreshed", {})
     client.get("/enquiries", headers=broker)
     lead = LocalLeads().get(lead_id)
     assert lead["Opportunity_Id"] == "006C100000KJwcfIAD" and lead["Opportunity_Stage"] == "Site Visit" and lead["Status"] == "New"
@@ -427,7 +427,7 @@ def test_opportunity_created_without_converting_the_lead_is_matched_by_mobile(cl
 
     # Later stage changes reach it through the Opportunity Id, and the lead's own "New" doesn't undo the conversion.
     stage["value"] = "Visit Done"
-    monkeypatch.setattr(broker_router, "_lead_refreshed", {})
+    monkeypatch.setattr(lead_refresh, "_refreshed", {})
     client.get("/enquiries", headers=broker)
     lead = LocalLeads().get(lead_id)
     assert lead["Opportunity_Id"] == "006C100000KJwcfIAD" and lead["Opportunity_Stage"] == "Visit Done"

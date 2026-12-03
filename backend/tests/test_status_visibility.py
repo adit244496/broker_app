@@ -104,7 +104,7 @@ def test_pipelines_split_leads_from_opportunities():
 def test_salesforce_changes_to_leads_and_opportunities_reach_the_app(client, mail, sf, monkeypatch):
     """The whole sync as in production: Salesforce's leads GET and opportunities GET, read when the broker looks."""
     from app.lead_store import LocalLeads
-    from app.routers import broker as broker_router
+    from app import lead_refresh
 
     # Live mode reads the broker's leads from our copy, which the sync updates.
     monkeypatch.setattr(sf, "list_enquiries", lambda **kw: LocalLeads().list_leads(**kw))
@@ -126,7 +126,7 @@ def test_salesforce_changes_to_leads_and_opportunities_reach_the_app(client, mai
     monkeypatch.setattr(sf, "broker_lead_statuses", leads_get, raising=False)
 
     def look():
-        monkeypatch.setattr(broker_router, "_lead_refreshed", {})  # as after the 15 s refresh window
+        monkeypatch.setattr(lead_refresh, "_refreshed", {})  # as after the 15 s refresh window
         [lead] = [e for e in client.get("/enquiries", headers=broker).json()["records"] if e["Id"] == lead_id]
         summary = client.get("/dashboard/summary", headers=broker).json()
         pipe = {p["status"]: p["count"] for p in summary["pipeline"]}

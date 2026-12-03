@@ -761,7 +761,7 @@ export const mock = {
     return leadRequests.filter((r) => !status || r.approvalStatus === status).map((r) => ({ ...r }));
   },
 
-  async approveLeadRequest(id: string, acceptDuplicate: boolean): Promise<LeadRequest> {
+  async approveLeadRequest(id: string, acceptDuplicate: boolean, rejectOthers: boolean): Promise<number> {
     await delay(500);
     requireAdmin();
     const r = pendingRequest(id);
@@ -770,19 +770,25 @@ export const mock = {
     r.decidedBy = 'Portal Admin';
     r.leadId = `00Q${Date.now()}`;
     enquiries.unshift({ ...r, id: r.leadId, enquiryNumber: r.leadId });
-    return { ...r };
+    return rejectOthers ? rejectWaiting(r.mobile) : 0;
   },
 
-  async rejectLeadRequest(id: string, reason: string): Promise<LeadRequest> {
+  async rejectLeadRequest(id: string, reason: string, keepExisting: boolean): Promise<number> {
     await delay(500);
     requireAdmin();
     const r = pendingRequest(id);
     r.approvalStatus = 'Rejected';
     r.decidedBy = 'Portal Admin';
     r.rejectionReason = reason;
-    return { ...r };
+    return keepExisting ? rejectWaiting(r.mobile) : 0;
   },
 };
+
+function rejectWaiting(mobile: string) {
+  const others = leadRequests.filter((r) => r.mobile === mobile && r.approvalStatus === 'Pending');
+  for (const r of others) r.approvalStatus = 'Rejected';
+  return others.length;
+}
 
 const salesManagers = new Map<string, SalesManager[]>();
 const projectHods = new Map<string, ProjectHod[]>();
@@ -803,7 +809,7 @@ const leadRequests: LeadRequest[] = [
     createdDate: daysAgo(0.2),
     approvalStatus: 'Pending',
     isDuplicate: false,
-    earlier: [],
+    linked: [],
     details: [
       { label: 'First name', value: 'Ishita' },
       { label: 'Last name', value: 'Bose' },
@@ -827,22 +833,41 @@ const leadRequests: LeadRequest[] = [
     createdDate: daysAgo(0.1),
     approvalStatus: 'Pending',
     isDuplicate: true,
-    earlier: [
+    linked: [
       {
         id: '00QDEMO00000345',
         kind: 'lead',
         active: true,
+        current: false,
         customer: 'Rohan Dutta',
         project: projects[0]!.name,
+        partnerId: brokers[0]!.id,
         broker: brokers[0]!.accountName,
         submitted: daysAgo(40),
-        status: 'Visit confirmed',
-        siteVisit: daysAgo(12),
+        status: 'Visit Done',
+        visit: { state: 'done', date: daysAgo(12) },
+        first: 'done',
         steps: [
           { label: 'New', date: daysAgo(40), by: 'Channel Partner App' },
-          { label: 'Working', date: daysAgo(35), by: 'Salesforce' },
-          { label: 'Visit confirmed', date: daysAgo(15), by: 'Salesforce' },
+          { label: 'Site Visit', date: daysAgo(15), by: 'Salesforce' },
+          { label: 'Visit Done', date: daysAgo(12), by: 'Salesforce' },
         ],
+      },
+      {
+        id: 'LRQ0DEMO0000002',
+        kind: 'request',
+        active: true,
+        current: true,
+        canDecide: true,
+        customer: 'Rohan Dutta',
+        project: projects[1]!.name,
+        partnerId: brokers[1]!.id,
+        broker: brokers[1]!.accountName,
+        submitted: daysAgo(0.1),
+        status: 'Awaiting approval',
+        visit: { state: 'requested', date: daysAgo(-5) },
+        first: null,
+        steps: [{ label: 'Submitted for approval', date: daysAgo(0.1), by: brokers[1]!.accountName }],
       },
     ],
     details: [

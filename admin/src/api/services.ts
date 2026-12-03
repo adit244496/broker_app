@@ -272,18 +272,25 @@ export const leadRequestApi = {
     const res = await request<ListResponse>(endpoints.leadRequests(), { query: { status } });
     return res.records.map(map.leadRequestFromApi);
   },
-  /** A duplicate is only approved with `acceptDuplicate`. `visitDate` (YYYY-MM-DD): another site visit date to suggest. */
-  async approve(id: string, acceptDuplicate: boolean, visitDate?: string): Promise<LeadRequest> {
-    if (env.useMock) return mock.approveLeadRequest(id, acceptDuplicate);
-    const res = await request<{ record: Record<string, any> }>(endpoints.approveLeadRequest(id), {
+  /**
+   * A duplicate is only approved with `acceptDuplicate`. `visitDate` (YYYY-MM-DD): another site visit date to suggest.
+   * `rejectOthers`: picked over the customer's other waiting submissions. Returns how many others were rejected.
+   */
+  async approve(id: string, opts: { acceptDuplicate: boolean; visitDate?: string; rejectOthers?: boolean }): Promise<number> {
+    if (env.useMock) return mock.approveLeadRequest(id, opts.acceptDuplicate, !!opts.rejectOthers);
+    const res = await request<{ othersRejected: number }>(endpoints.approveLeadRequest(id), {
       method: 'POST',
-      body: { acceptDuplicate, visitDate: visitDate || null },
+      body: { ...opts, visitDate: opts.visitDate || null },
     });
-    return map.leadRequestFromApi(res.record);
+    return res.othersRejected;
   },
-  async reject(id: string, reason: string): Promise<LeadRequest> {
-    if (env.useMock) return mock.rejectLeadRequest(id, reason);
-    const res = await request<{ record: Record<string, any> }>(endpoints.rejectLeadRequest(id), { method: 'POST', body: { reason } });
-    return map.leadRequestFromApi(res.record);
+  /** `keep`: the customer's existing lead stays, so the other waiting submissions are rejected too. */
+  async reject(id: string, reason: string, keep?: { leadId?: string | null }): Promise<number> {
+    if (env.useMock) return mock.rejectLeadRequest(id, reason, !!keep);
+    const res = await request<{ othersRejected: number }>(endpoints.rejectLeadRequest(id), {
+      method: 'POST',
+      body: { reason, rejectOthers: !!keep, keptLeadId: keep?.leadId ?? null },
+    });
+    return res.othersRejected;
   },
 };

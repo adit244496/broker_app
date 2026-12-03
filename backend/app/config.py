@@ -120,8 +120,9 @@ class Settings(BaseSettings):
     # JSON key the leads endpoint takes the submitting broker's Salesforce Account Id under (saved to
     # Channel_Partner_Broker_Account__c). Empty = not sent.
     salesforce_lead_broker_key: str = "channelPartnerAccountId"
-    # After a lead is created, nobody can submit the same customer (mobile) again for this many days. 0 = no lock.
-    lead_lock_days: int = 30
+    # After a lead is created, nobody can submit the same customer (mobile) again for this many days. 0 = no lock:
+    # duplicates are always accepted, and the reviewers pick which lead to keep.
+    lead_lock_days: int = 0
     # JSON key sent as true when a reviewer approved a duplicate (same mobile as an existing lead) anyway. Salesforce's
     # endpoint must honour it, or it keeps answering 409. Empty = not sent.
     salesforce_lead_allow_duplicate_key: str = "allowDuplicate"
