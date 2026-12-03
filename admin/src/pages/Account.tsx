@@ -5,7 +5,7 @@ import { Card, PageHeader } from '@/components/ui';
 
 const MIN = 8;
 
-/** Change your own portal password (admins and HODs). Other signed-in devices are signed out. */
+/** Change your own portal password (admins and sales managers). Other signed-in devices are signed out. */
 export function AccountPage() {
   const { user } = useAuth();
   const [current, setCurrent] = useState('');

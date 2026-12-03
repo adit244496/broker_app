@@ -1,4 +1,4 @@
-"""Admin settings: the SMTP, Gupshup SMS and Gupshup WhatsApp accounts login codes are sent from, and the HODs who approve registrations."""
+"""Admin settings: the SMTP, Gupshup SMS and Gupshup WhatsApp accounts login codes are sent from, and the sales managers who approve registrations."""
 
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import delete, func, select, update
@@ -8,12 +8,12 @@ from app.config import get_settings
 from app.deps import Admin, Db, Reviewer, Salesforce
 from app.email_settings import PRESETS, Provider, SavedSmtp, Security, active_config, load_saved, save
 from app.db import utcnow
-from app import account_form, lead_form, sms_settings, status_visibility, whatsapp_settings
+from app import account_form, lead_form, sales_managers, sms_settings, status_visibility, whatsapp_settings
 from app.partners import MOBILE_RE, normalize_mobile
 from app.sms import GupshupSms, SmsError
 from app.whatsapp import GupshupWhatsApp, WhatsAppError
 from app.salesforce.base import SalesforceError
-from app.models import HOD, AdminUser, AppSetting, AuditLog, ProjectHod, ReviewLink
+from app.models import SALES_MANAGER, AdminUser, AppSetting, AuditLog, ProjectHod, ReviewLink
 from app.notify import EmailError, SmtpEmail
 from app.routers.admin import PORTAL_MIN_PASSWORD, revoke_portal_sessions
 from app.security import encrypt_secret, hash_password
@@ -379,30 +379,30 @@ def send_test_whatsapp(body: TestSmsIn, ctx: Admin, db: Db):
     return {"sent": True, "to": masked}
 
 
-# ---------- HOD approvers ----------
+# ---------- Sales managers ----------
 
 
-def _hod_view(u: AdminUser) -> dict:
+def _hod_view(db: Db, u: AdminUser) -> dict:
     return {
         "id": u.id,
         "name": u.name,
         "email": u.email,
         "createdAt": u.created_at.isoformat() if u.created_at else None,
-        # Set = they can also sign in to the portal (Approvals only).
+        # Set = they can also sign in to the portal, limited to their projects.
         "hasPassword": bool(u.password_hash),
+        "projectIds": sorted(sales_managers.project_ids(db, u) or ()),
     }
 
 
-@router.get("/hods")
+@router.get("/sales-managers")
 def list_hods(ctx: Admin, db: Db):
-    hods = db.scalars(select(AdminUser).where(AdminUser.role == HOD, AdminUser.is_active.is_(True)).order_by(AdminUser.name)).all()
-    return {"records": [_hod_view(u) for u in hods]}
+    return {"records": [_hod_view(db, u) for u in sales_managers.active(db)]}
 
 
 class HodIn(BaseModel):
     name: str = Field(min_length=2, max_length=200)
     email: EmailStr
-    # Optional: lets the HOD sign in to the portal too. They can change it after signing in.
+    # Optional: lets the sales manager sign in to the portal too. They can change it after signing in.
     password: str | None = Field(default=None, min_length=PORTAL_MIN_PASSWORD, max_length=200)
 
 
@@ -410,35 +410,35 @@ class HodPasswordIn(BaseModel):
     password: str = Field(min_length=PORTAL_MIN_PASSWORD, max_length=200)
 
 
-@router.post("/hods", status_code=201)
+@router.post("/sales-managers", status_code=201)
 def add_hod(body: HodIn, ctx: Admin, db: Db):
-    """HODs get an Approve/Deny email for every new broker registration; with a password they can also sign in."""
+    """Sales managers get an Approve/Deny email for every new broker registration; with a password they can also sign in."""
     email = str(body.email).lower()
     user = db.scalar(select(AdminUser).where(func.lower(AdminUser.email) == email))
-    if user and user.role != HOD:
-        raise HTTPException(409, "This email belongs to a portal admin. Use a different address for the HOD.")
+    if user and user.role != SALES_MANAGER:
+        raise HTTPException(409, "This email belongs to a portal admin. Use a different address for the sales manager.")
     if user and user.is_active:
-        raise HTTPException(409, "This HOD is already on the list.")
+        raise HTTPException(409, "This sales manager is already on the list.")
     if user:  # re-adding someone who was removed
         user.is_active = True
         user.name = body.name.strip()
     else:
-        user = AdminUser(email=email, name=body.name.strip(), role=HOD, password_hash="")
+        user = AdminUser(email=email, name=body.name.strip(), role=SALES_MANAGER, password_hash="")
         db.add(user)
     if body.password:
         user.password_hash = hash_password(body.password)
     db.flush()
     db.add(AuditLog(admin_id=ctx.admin.id, action="hod_add", detail=email))
     db.commit()
-    return _hod_view(user)
+    return _hod_view(db, user)
 
 
-@router.put("/hods/{hod_id}/password", status_code=204)
+@router.put("/sales-managers/{hod_id}/password", status_code=204)
 def set_hod_password(hod_id: int, body: HodPasswordIn, ctx: Admin, db: Db):
-    """Sets or resets an HOD's portal password. They're signed out everywhere and can change it after signing in."""
+    """Sets or resets a sales manager's portal password. They're signed out everywhere and can change it after signing in."""
     user = db.get(AdminUser, hod_id)
-    if not user or user.role != HOD or not user.is_active:
-        raise HTTPException(404, "HOD not found")
+    if not user or user.role != SALES_MANAGER or not user.is_active:
+        raise HTTPException(404, "Sales manager not found")
     user.password_hash = hash_password(body.password)
     user.failed_logins = 0
     user.locked_until = None
@@ -447,11 +447,30 @@ def set_hod_password(hod_id: int, body: HodPasswordIn, ctx: Admin, db: Db):
     db.commit()
 
 
-@router.delete("/hods/{hod_id}", status_code=204)
+class ManagerProjectsIn(BaseModel):
+    projectIds: list[str] = Field(default_factory=list, max_length=500)
+
+
+@router.put("/sales-managers/{hod_id}/projects")
+def set_manager_projects(hod_id: int, body: ManagerProjectsIn, ctx: Admin, db: Db, sf: Salesforce):
+    """Replaces the projects this sales manager runs."""
+    user = db.get(AdminUser, hod_id)
+    if not user or user.role != SALES_MANAGER or not user.is_active:
+        raise HTTPException(404, "Sales manager not found")
+    wanted = set(body.projectIds)
+    projects = [p for p in sf.list_projects() if p["Id"] in wanted]
+    if len(projects) != len(wanted):
+        raise HTTPException(400, "One of the selected projects is no longer in the app. Reload the page and try again.")
+    sales_managers.set_projects(db, user, projects, ctx.admin)
+    db.commit()
+    return _hod_view(db, user)
+
+
+@router.delete("/sales-managers/{hod_id}", status_code=204)
 def remove_hod(hod_id: int, ctx: Admin, db: Db):
     user = db.get(AdminUser, hod_id)
-    if not user or user.role != HOD or not user.is_active:
-        raise HTTPException(404, "HOD not found")
+    if not user or user.role != SALES_MANAGER or not user.is_active:
+        raise HTTPException(404, "Sales manager not found")
     user.is_active = False
     revoke_portal_sessions(db, user.id)
     # Their unused Approve/Deny links stop working straight away.

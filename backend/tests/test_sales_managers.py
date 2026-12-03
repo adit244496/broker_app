@@ -1,0 +1,191 @@
+"""Sales managers in the portal: limited to their projects, and uploading those projects' content."""
+
+from app.db import SessionLocal
+from app.models import AdminUser, ProjectHod, ProjectSalesManager
+from app.project_media import media_dir
+from app.sales_managers import merge_contacts
+from conftest import ABC_EMAIL, ADMIN_EMAIL, admin_token, bearer, broker_token
+
+MINE, OTHER = "a0P002", "a0P001"
+PDF = b"%PDF-1.7 test"
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 20
+MP4 = b"\x00\x00\x00\x18ftypmp42" + b"0" * 20
+
+
+def add_manager(client, admin, name="Rina", projects=(MINE,)):
+    body = {"name": name, "email": f"{name.lower()}@ambujaneotia.com", "password": "a-long-password"}
+    manager = client.post("/admin/settings/sales-managers", json=body, headers=admin).json()
+    res = client.put(f"/admin/settings/sales-managers/{manager['id']}/projects", json={"projectIds": list(projects)}, headers=admin)
+    assert res.status_code == 200, res.text
+    login = client.post("/admin/auth/login", json={"email": body["email"], "password": body["password"]}).json()
+    return manager["id"], bearer(login["token"])
+
+
+def upload(client, headers, project=MINE, kind="document", file=("Price list.pdf", PDF), **data):
+    return client.post(f"/admin/projects/{project}/content", data={"kind": kind, **data}, files={"file": file} if file else None, headers=headers)
+
+
+def test_one_manager_several_projects_and_one_project_several_managers(client):
+    admin = bearer(admin_token(client))
+    rina, _ = add_manager(client, admin, "Rina", (MINE, OTHER))
+    arun, _ = add_manager(client, admin, "Arun", (MINE,))
+    rows = {m["name"]: m["projectIds"] for m in client.get("/admin/settings/sales-managers", headers=admin).json()["records"]}
+    assert rows == {"Rina": sorted([MINE, OTHER]), "Arun": [MINE]}
+    projects = {p["Id"]: [m["name"] for m in p["salesManagers"]] for p in client.get("/admin/projects", headers=admin).json()["records"]}
+    assert projects[MINE] == ["Arun", "Rina"] and projects[OTHER] == ["Rina"]
+    client.put(f"/admin/projects/{MINE}/sales-managers", json={"managerIds": [rina]}, headers=admin)
+    assert client.get("/admin/settings/sales-managers", headers=admin).json()["records"][0]["projectIds"] == []  # Arun
+    assert client.put(f"/admin/settings/sales-managers/{arun}/projects", json={"projectIds": ["nope"]}, headers=admin).status_code == 400
+
+
+def test_dashboard_leads_brokers_and_projects_are_limited_to_their_projects(client, sf):
+    admin = bearer(admin_token(client))
+    _, rina = add_manager(client, admin)
+    everything = sf.list_enquiries()
+    mine = [e for e in everything if e["Project__c"] == MINE]
+    assert 0 < len(mine) < len(everything)
+
+    o = client.get("/admin/overview", headers=rina).json()
+    assert o["enquiries"] == len(mine) == sum(p["count"] for p in o["pipeline"]) and [p["projectId"] for p in o["byProject"]] == [MINE]
+    assert sum(b["stats"]["enquiries"] for b in o["topBrokers"]) <= len(mine)
+    assert client.get("/admin/overview", headers=admin).json()["enquiries"] == len(everything)
+
+    leads = client.get("/admin/enquiries", headers=rina).json()["records"]
+    assert {e["Id"] for e in leads} == {e["Id"] for e in mine}
+    assert client.get("/admin/enquiries", params={"projectId": OTHER}, headers=rina).json()["records"] == []
+    assert [p["Id"] for p in client.get("/admin/projects", headers=rina).json()["records"]] == [MINE]
+
+    brokers = client.get("/admin/brokers", headers=rina).json()["records"]
+    assert {b["Id"] for b in brokers} == {e["Channel_Partner__c"] for e in mine}
+    for b in brokers:
+        assert b["stats"]["enquiries"] == sum(1 for e in mine if e["Channel_Partner__c"] == b["Id"])
+    detail = client.get(f"/admin/brokers/{brokers[0]['Id']}", headers=rina).json()
+    assert detail["stats"] == brokers[0]["stats"]
+
+
+def test_a_broker_without_leads_in_their_projects_is_hidden(client, sf):
+    admin = bearer(admin_token(client))
+    _, rina = add_manager(client, admin)
+    sf._enquiries = [e for e in sf._enquiries if not (e["Channel_Partner__c"] == "001A1" and e["Project__c"] == MINE)]
+    assert "001A1" not in {b["Id"] for b in client.get("/admin/brokers", headers=rina).json()["records"]}
+    assert client.get("/admin/brokers/001A1", headers=rina).status_code == 404
+    assert client.get("/admin/brokers/001A1", headers=admin).status_code == 200
+
+
+def test_without_projects_they_see_nothing(client):
+    admin = bearer(admin_token(client))
+    _, rina = add_manager(client, admin, projects=())
+    assert client.get("/admin/overview", headers=rina).json()["enquiries"] == 0
+    for path in ("/admin/enquiries", "/admin/projects", "/admin/brokers"):
+        assert client.get(path, headers=rina).json()["records"] == [], path
+
+
+def test_settings_visibility_and_assignments_stay_with_admins(client):
+    admin = bearer(admin_token(client))
+    manager_id, rina = add_manager(client, admin)
+    assert client.get("/admin/settings/sales-managers", headers=rina).status_code == 401
+    assert client.put(f"/admin/settings/sales-managers/{manager_id}/projects", json={"projectIds": [MINE, OTHER]}, headers=rina).status_code == 401
+    assert client.put(f"/admin/projects/{MINE}/sales-managers", json={"managerIds": []}, headers=rina).status_code == 401
+    assert client.put(f"/admin/projects/{MINE}/access", json={"restricted": False}, headers=rina).status_code == 401
+
+
+def test_they_upload_content_brokers_see_in_the_app(client, mail):
+    admin = bearer(admin_token(client))
+    _, rina = add_manager(client, admin)
+    doc = upload(client, rina).json()
+    assert doc["title"] == "Price list" and doc["createdBy"] == "Rina" and doc["extension"] == "pdf"
+    upload(client, rina, kind="photo", file=("lobby.png", PNG), title="Lobby")
+    upload(client, rina, kind="video", file=("walk.mp4", MP4), title="Walkthrough")
+    text_only = upload(client, rina, kind="scheme", file=None, title="Festive offer", description="2% extra brokerage", validUntil="2035-01-31")
+    assert text_only.status_code == 201, text_only.text
+    upload(client, rina, kind="scheme", file=("offer.pdf", PDF), title="With a leaflet")
+
+    broker = bearer(broker_token(client, mail, ABC_EMAIL))
+    p = client.get(f"/projects/{MINE}", headers=broker).json()
+    files = {f["Title"]: f for f in p["Files"] if f.get("Kind")}
+    assert {t: f["Kind"] for t, f in files.items()} == {"Price list": "document", "Lobby": "photo", "With a leaflet": "scheme"}
+    assert p["Videos"][0]["Title"] == "Walkthrough"
+    schemes = {s["Title"]: s for s in p["Schemes"]}
+    assert schemes["Festive offer"]["Description"] == "2% extra brokerage" and schemes["Festive offer"]["Valid_Until"] == "2035-01-31"
+    link = files["Price list"]["DownloadUrl"]
+    assert link.startswith("http://localhost:8000/media/")
+    assert client.get(link.removeprefix("http://localhost:8000")).content == PDF
+    assert client.get(f"/projects/{OTHER}", headers=broker).json()["Schemes"] == []
+
+    # Removed: gone from the app, and the file with it.
+    assert client.delete(f"/admin/projects/{MINE}/content/{doc['id']}", headers=rina).status_code == 204
+    assert not (media_dir() / link.rsplit("/", 1)[1]).exists()
+    assert "Price list" not in {i["title"] for i in client.get(f"/admin/projects/{MINE}/content", headers=rina).json()["records"]}
+
+
+def test_expired_schemes_are_hidden_from_brokers_only(client, mail):
+    from app.models import ProjectContent
+
+    admin = bearer(admin_token(client))
+    item = upload(client, admin, kind="scheme", file=None, title="Old offer", description="Ends soon", validUntil="2035-01-31").json()
+    with SessionLocal() as db:
+        db.get(ProjectContent, item["id"]).valid_until = "2020-01-31"
+        db.commit()
+    broker = bearer(broker_token(client, mail, ABC_EMAIL))
+    assert client.get(f"/projects/{MINE}", headers=broker).json()["Schemes"] == []
+    assert client.get(f"/admin/projects/{MINE}/content", headers=admin).json()["records"][0]["expired"] is True
+
+
+def test_upload_rules(client, mail):
+    admin = bearer(admin_token(client))
+    _, rina = add_manager(client, admin)
+    item = upload(client, admin, OTHER).json()
+    # Another project: not theirs to see or change.
+    assert upload(client, rina, OTHER).status_code == 404
+    assert client.get(f"/admin/projects/{OTHER}/content", headers=rina).status_code == 404
+    assert client.delete(f"/admin/projects/{OTHER}/content/{item['id']}", headers=rina).status_code == 404
+    assert client.delete(f"/admin/projects/{MINE}/content/{item['id']}", headers=rina).status_code == 404  # nor through their own
+    assert client.put(f"/admin/projects/{OTHER}/videos", json={"videos": []}, headers=rina).status_code == 404
+    assert client.put(f"/admin/projects/{MINE}/videos", json={"videos": [{"title": "Tour", "url": "https://youtu.be/ScMzIvxBSi4"}]}, headers=rina).status_code == 200
+    assert client.put(f"/admin/projects/{MINE}/media/icon", files={"file": ("i.png", PNG)}, headers=rina).status_code == 200
+    broker = bearer(broker_token(client, mail, ABC_EMAIL))
+    assert upload(client, broker).status_code == 401
+
+    # The bytes decide, not the name.
+    bad = upload(client, rina, file=("evil.pdf", b"<html><script>alert(1)</script></html>"))
+    assert bad.status_code == 400 and "PDF, Word" in bad.json()["message"]
+    assert upload(client, rina, kind="photo").status_code == 400  # a PDF isn't a photo
+    assert upload(client, rina, file=None, title="No file").status_code == 400
+    assert "Describe the scheme" in upload(client, rina, kind="scheme", file=None, title="Empty").json()["message"]
+    assert "already over" in upload(client, rina, kind="scheme", file=None, title="Late", description="x", validUntil="2020-01-01").json()["message"]
+    big = upload(client, rina, kind="photo", file=("big.png", PNG + b"0" * (10 * 1024 * 1024)))
+    assert big.status_code == 400 and "limit is 10 MB" in big.json()["message"]
+
+
+def test_a_manager_only_opens_documents_of_brokers_they_work_with(client, sf):
+    admin = bearer(admin_token(client))
+    _, rina = add_manager(client, admin)
+    token = client.post("/auth/register/documents", data={"field": "pan"}, files={"file": ("pan.pdf", PDF)}).json()["token"]
+    fields = {"account_name": "Doc Realty", "mobile": "9811155599", "email": "doc@r.in", "pan": "ABCDE1234F", "rera_no": "WB/1"}
+    reg_id = client.post("/auth/register", json={"fields": fields, "documents": {"pan": token}}).json()["id"]
+    [row] = client.get("/admin/brokers", params={"status": "Pending Approval"}, headers=rina).json()["records"]
+    url = f"/admin/documents/{next(d['id'] for d in row['documents'] if d['id'])}"
+    assert row["Id"] == reg_id and client.get(url, headers=rina).status_code == 200  # waiting for a decision
+    client.post(f"/admin/brokers/{reg_id}/approve", headers=admin)
+    assert client.get(url, headers=rina).status_code == 404  # approved, and no leads in her projects
+    assert client.get(url, headers=admin).status_code == 200
+
+
+def test_email_only_contacts_become_sales_managers(client):
+    admin = bearer(admin_token(client))
+    rina, _ = add_manager(client, admin, projects=())
+    with SessionLocal() as db:
+        db.add_all([
+            ProjectSalesManager(sf_project_id=MINE, name="Neha", email="Neha@ambujaneotia.com"),
+            ProjectSalesManager(sf_project_id=OTHER, name="Neha", email="neha@ambujaneotia.com"),
+            ProjectSalesManager(sf_project_id=MINE, name="Rina", email="rina@ambujaneotia.com"),
+            ProjectSalesManager(sf_project_id=MINE, name="Admin", email=ADMIN_EMAIL),
+        ])
+        db.commit()
+        assert merge_contacts(db) == 4 and merge_contacts(db) == 0
+        neha = db.query(AdminUser).filter_by(email="neha@ambujaneotia.com").one()
+        assert neha.role == "hod" and neha.password_hash == "" and neha.is_active
+        assert {(x.sf_project_id, x.hod_id) for x in db.query(ProjectHod)} == {(MINE, neha.id), (OTHER, neha.id), (MINE, rina)}
+        assert db.query(AdminUser).filter_by(email=ADMIN_EMAIL).one().role == "admin"
+    # No password: emails only, until an admin sets one.
+    assert client.post("/admin/auth/login", json={"email": "neha@ambujaneotia.com", "password": ""}).status_code == 401

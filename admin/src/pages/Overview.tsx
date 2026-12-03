@@ -1,5 +1,6 @@
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { overviewApi } from '@/api/services';
+import { useAuth } from '@/auth';
 import { BarList, ColumnChart } from '@/components/charts';
 import { Card, EmptyState, ErrorState, Loading, PageHeader, PeriodSelect, StatTile } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
@@ -9,6 +10,8 @@ import { parsePeriod, periodFrom, periodLabel } from '@/utils/period';
 
 export function OverviewPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const manager = user?.role === 'sales_manager';
   const [params, setParams] = useSearchParams();
   const period = parsePeriod(params.get('period'));
   const overview = useAsync(() => overviewApi.get(periodFrom(period)), period);
@@ -18,7 +21,7 @@ export function OverviewPage() {
     <>
       <PageHeader
         title="Overview"
-        subtitle={`Channel partner performance · ${periodLabel(period)}`}
+        subtitle={`${manager ? 'Your projects' : 'Channel partner performance'} · ${periodLabel(period)}`}
         actions={<PeriodSelect value={period} onChange={(p) => setParams({ period: p })} />}
       />
 
@@ -27,6 +30,11 @@ export function OverviewPage() {
         overview.error ? null : <Loading />
       ) : (
         <div style={{ opacity: overview.loading ? 0.6 : 1, transition: 'opacity 0.2s' }}>
+          {manager && !d.byProject.length ? (
+            <div className="alert alert-warning" role="status">
+              No projects are assigned to you yet, so there is nothing to show. Ask an admin to add you to your projects.
+            </div>
+          ) : null}
           {!d.enquiriesConnected ? (
             <div className="alert alert-warning" role="status">
               Leads aren't connected to Salesforce yet, so lead, site visit and qualified figures show 0. Broker

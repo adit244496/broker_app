@@ -12,8 +12,8 @@ const DUPLICATE_REASON = 'This customer is already registered with Ambuja Neotia
 const name = (r: LeadRequest) => `${r.firstName ?? ''} ${r.lastName}`.trim();
 
 /**
- * Every lead brokers submitted that nobody has approved or rejected yet (admins and HODs here,
- * or they and the project's sales managers from their email). Approving creates it in Salesforce. A customer
+ * Every lead brokers submitted that nobody has approved or rejected yet (admins and the project's
+ * sales managers, here or from their email). Approving creates it in Salesforce. A customer
  * submitted more than once is one entry, to pick which lead stays. Hidden when nothing is waiting.
  */
 export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
@@ -116,7 +116,7 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
     <Card
       className="lead-requests"
       title={`Leads waiting for approval${rows.length ? ` (${rows.length})` : ''}`}
-      note="New leads only go to Salesforce once an admin, an HOD or a sales manager of the project approves them."
+      note="New leads only go to Salesforce once an admin or a sales manager of the project approves them."
     >
       {notice ? (
         <div className={`alert alert-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>
@@ -127,7 +127,7 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
         const inGroup = group.find((r) => r.id === rejecting);
         return (
           <div key={group[0]!.mobile}>
-            <DuplicateGroup requests={group} hod={user?.role === 'hod'} busy={!!busy} onSettle={(s) => settle(group, s)} onReject={startReject} />
+            <DuplicateGroup requests={group} manager={user?.role === 'sales_manager'} busy={!!busy} onSettle={(s) => settle(group, s)} onReject={startReject} />
             {inGroup ? rejectForm(inGroup) : null}
           </div>
         );
@@ -138,7 +138,7 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
             <div>
               <strong>{name(r)}</strong>
               <span className="sub">
-                {r.mobile} · {r.projectName} · {user?.role === 'hod' ? r.brokerName : <Link to={`/brokers/${r.brokerId}`}>{r.brokerName}</Link>} · {formatDate(r.createdDate)}
+                {r.mobile} · {r.projectName} · <Link to={`/brokers/${r.brokerId}`}>{r.brokerName}</Link> · {formatDate(r.createdDate)}
               </span>
               {r.requestedVisit ? <span className="sub">Site visit requested: {formatDate(r.requestedVisit)}</span> : null}
             </div>

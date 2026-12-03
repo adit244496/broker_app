@@ -12,7 +12,7 @@ import type {
   EnquiryStatusEvent,
   NewBrokerInput,
   PartnerLookup,
-  Project,
+  Project, ProjectFile,
   UserProfile,
 } from '@/types/models';
 import { env } from '@/config/env';
@@ -124,6 +124,17 @@ export const statusEventFromSf = (r: SfRecord): EnquiryStatusEvent => ({
 
 // ---------- Project ----------
 
+const fileFromSf = (f: SfRecord): ProjectFile => ({
+  id: f.Id,
+  title: f.Title,
+  fileType: String(f.FileExtension ?? f.FileType ?? '').toLowerCase(),
+  size: formatBytes(f.ContentSize),
+  createdDate: f.CreatedDate,
+  // Salesforce's files: a signed, short-lived link to our backend, which fetches the file from Salesforce (the
+  // Salesforce token never reaches the app). Opens in the browser; fetch the project again for a fresh link.
+  url: f.DownloadUrl ?? f.ContentDownloadUrl,
+});
+
 export const projectFromSf = (r: SfRecord): Project => ({
   id: r.Id,
   name: r.Name,
@@ -145,15 +156,15 @@ export const projectFromSf = (r: SfRecord): Project => ({
     name: d.Name,
     url: d.URL__c ?? d.Url,
   })),
-  files: (r.Files ?? []).map((f: SfRecord) => ({
-    id: f.Id,
-    title: f.Title,
-    fileType: String(f.FileExtension ?? f.FileType ?? '').toLowerCase(),
-    size: formatBytes(f.ContentSize),
-    createdDate: f.CreatedDate,
-    // A signed, short-lived link to our backend, which fetches the file from Salesforce (the Salesforce
-    // token never reaches the app). Opens in the browser; fetch the project again for a fresh link.
-    url: f.DownloadUrl ?? f.ContentDownloadUrl,
+  // Photos and scheme leaflets uploaded in the portal have their own sections.
+  files: (r.Files ?? []).filter((f: SfRecord) => f.Kind !== 'photo' && f.Kind !== 'scheme').map(fileFromSf),
+  photos: (r.Files ?? []).filter((f: SfRecord) => f.Kind === 'photo').map(fileFromSf),
+  schemes: (r.Schemes ?? []).map((x: SfRecord) => ({
+    id: x.Id,
+    title: x.Title,
+    description: x.Description ?? undefined,
+    validUntil: x.Valid_Until ?? undefined,
+    url: x.URL__c ?? undefined,
   })),
 });
 

@@ -1,4 +1,4 @@
-"""HODs and admins are both emailed new registrations; either one approves or denies them."""
+"""Sales managers and admins are both emailed new registrations; either one approves or denies them."""
 
 import re
 from datetime import timedelta
@@ -17,13 +17,13 @@ BROKER = {
 
 
 def add_hod(client, admin, name="Rina Sen", email="rina.sen@ambujaneotia.com"):
-    res = client.post("/admin/settings/hods", json={"name": name, "email": email}, headers=admin)
+    res = client.post("/admin/settings/sales-managers", json={"name": name, "email": email}, headers=admin)
     assert res.status_code == 201, res.text
     return res.json()
 
 
 def review_emails(mail):
-    """The HODs' emails; admins get the same one (admin_emails)."""
+    """The sales managers' emails; admins get the same one (admin_emails)."""
     return [m for m in mail.sent if m["subject"].startswith("New broker registration") and m["to"] != ADMIN_EMAIL]
 
 
@@ -58,7 +58,7 @@ def test_every_hod_is_emailed_with_approve_and_deny_links(client, mail):
     sent = review_emails(mail)
     assert sorted(m["to"] for m in sent) == ["arun.das@ambujaneotia.com", "rina.sen@ambujaneotia.com"]
     assert sent[0]["subject"] == "New broker registration: Test Realty"
-    assert "http://localhost:8000/hod/review?token=" in sent[0]["text"] and "&action=deny" in sent[0]["text"]
+    assert "http://localhost:8000/broker-review/review?token=" in sent[0]["text"] and "&action=deny" in sent[0]["text"]
     with SessionLocal() as db:  # only hashes are stored
         assert token_of(sent[0]) not in {link.token_hash for link in db.query(ReviewLink)}
 
@@ -87,7 +87,7 @@ def test_an_hods_approval_creates_the_account(client, mail, sf):
     for m in (arun, admin_emails(mail)[0]):
         assert "approved by Rina Sen" in client.get(f"/hod/review?token={token_of(m, 'deny')}&action=deny").text
     with SessionLocal() as db:
-        assert [e.detail for e in db.query(AuditLog).filter_by(action="approve", sf_account_id=account_id)] == ["via HOD email"]
+        assert [e.detail for e in db.query(AuditLog).filter_by(action="approve", sf_account_id=account_id)] == ["via sales manager email"]
 
 
 def test_an_admin_can_approve_without_waiting_for_the_hod(client, mail, sf):
@@ -149,7 +149,7 @@ def test_bad_expired_and_retired_links(client, mail):
     with SessionLocal() as db:
         db.query(ReviewLink).update({"expires_at": utcnow() + timedelta(days=1)})
         db.commit()
-    assert client.delete(f"/admin/settings/hods/{hod['id']}", headers=admin).status_code == 204
+    assert client.delete(f"/admin/settings/sales-managers/{hod['id']}", headers=admin).status_code == 204
     assert client.post("/hod/review", data={"token": token, "decision": "approve"}).status_code == 404
     assert status_in_app(client)["Partner_Status__c"] == "Pending Approval"
 
@@ -181,16 +181,16 @@ def test_hod_without_a_password_cannot_sign_in(client):
 def test_admin_sets_a_password_and_the_hod_signs_in_to_approvals_only(client, mail, sf):
     admin = bearer(admin_token(client))
     hod = add_hod(client, admin)
-    short = client.put(f"/admin/settings/hods/{hod['id']}/password", json={"password": "short"}, headers=admin)
+    short = client.put(f"/admin/settings/sales-managers/{hod['id']}/password", json={"password": "short"}, headers=admin)
     assert short.status_code == 422
-    assert client.put(f"/admin/settings/hods/{hod['id']}/password", json={"password": HOD_PASSWORD}, headers=admin).status_code == 204
-    assert client.get("/admin/settings/hods", headers=admin).json()["records"][0]["hasPassword"] is True
+    assert client.put(f"/admin/settings/sales-managers/{hod['id']}/password", json={"password": HOD_PASSWORD}, headers=admin).status_code == 204
+    assert client.get("/admin/settings/sales-managers", headers=admin).json()["records"][0]["hasPassword"] is True
 
     res = hod_login(client)
     assert res.status_code == 200 and res.json()["user"]["Role"] == "hod"
     hod_h = bearer(res.json()["token"])
     # Admin-only areas are refused.
-    for path in ("/admin/overview", "/admin/enquiries", "/admin/projects", "/admin/settings/hods", "/admin/settings/email"):
+    for path in ("/admin/settings/sales-managers", "/admin/settings/email", "/admin/settings/lead-form"):
         assert client.get(path, headers=hod_h).status_code == 401, path
 
     # They see only registrations waiting for a decision, and their approval creates the account.
@@ -211,7 +211,7 @@ def test_admin_sets_a_password_and_the_hod_signs_in_to_approvals_only(client, ma
 def test_hod_changes_their_own_password(client):
     admin = bearer(admin_token(client))
     hod = add_hod(client, admin)
-    client.put(f"/admin/settings/hods/{hod['id']}/password", json={"password": HOD_PASSWORD}, headers=admin)
+    client.put(f"/admin/settings/sales-managers/{hod['id']}/password", json={"password": HOD_PASSWORD}, headers=admin)
     first = bearer(hod_login(client).json()["token"])
     second = bearer(hod_login(client).json()["token"])
     wrong = client.post("/admin/auth/password", json={"currentPassword": "nope", "newPassword": "rina-new-password-1"}, headers=first)
@@ -224,16 +224,16 @@ def test_hod_changes_their_own_password(client):
 
     # An admin reset or removal signs them out too.
     session = bearer(hod_login(client, "rina-new-password-1").json()["token"])
-    client.put(f"/admin/settings/hods/{hod['id']}/password", json={"password": "reset-by-admin-123"}, headers=admin)
+    client.put(f"/admin/settings/sales-managers/{hod['id']}/password", json={"password": "reset-by-admin-123"}, headers=admin)
     assert client.get("/admin/auth/me", headers=session).status_code == 401
     session = bearer(hod_login(client, "reset-by-admin-123").json()["token"])
-    client.delete(f"/admin/settings/hods/{hod['id']}", headers=admin)
+    client.delete(f"/admin/settings/sales-managers/{hod['id']}", headers=admin)
     assert client.get("/admin/auth/me", headers=session).status_code == 401
 
 
 def test_hod_can_be_added_with_a_password(client):
     admin = bearer(admin_token(client))
-    res = client.post("/admin/settings/hods", json={"name": "Rina Sen", "email": "rina.sen@ambujaneotia.com", "password": HOD_PASSWORD}, headers=admin)
+    res = client.post("/admin/settings/sales-managers", json={"name": "Rina Sen", "email": "rina.sen@ambujaneotia.com", "password": HOD_PASSWORD}, headers=admin)
     assert res.status_code == 201 and res.json()["hasPassword"] is True
     assert hod_login(client).status_code == 200
 
@@ -241,9 +241,9 @@ def test_hod_can_be_added_with_a_password(client):
 def test_hod_list_rules(client):
     admin = bearer(admin_token(client))
     hod = add_hod(client, admin)
-    assert [h["email"] for h in client.get("/admin/settings/hods", headers=admin).json()["records"]] == ["rina.sen@ambujaneotia.com"]
-    assert client.post("/admin/settings/hods", json={"name": "Rina", "email": "rina.sen@ambujaneotia.com"}, headers=admin).status_code == 409
-    assert client.post("/admin/settings/hods", json={"name": "Admin", "email": "admin@ambujaneotia.com"}, headers=admin).status_code == 409
-    client.delete(f"/admin/settings/hods/{hod['id']}", headers=admin)
-    assert client.get("/admin/settings/hods", headers=admin).json()["records"] == []
+    assert [h["email"] for h in client.get("/admin/settings/sales-managers", headers=admin).json()["records"]] == ["rina.sen@ambujaneotia.com"]
+    assert client.post("/admin/settings/sales-managers", json={"name": "Rina", "email": "rina.sen@ambujaneotia.com"}, headers=admin).status_code == 409
+    assert client.post("/admin/settings/sales-managers", json={"name": "Admin", "email": "admin@ambujaneotia.com"}, headers=admin).status_code == 409
+    client.delete(f"/admin/settings/sales-managers/{hod['id']}", headers=admin)
+    assert client.get("/admin/settings/sales-managers", headers=admin).json()["records"] == []
     assert add_hod(client, admin)["id"] == hod["id"]  # re-adding reactivates

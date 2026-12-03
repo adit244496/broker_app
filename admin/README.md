@@ -28,7 +28,7 @@ an Nginx box), with all routes falling back to `index.html`.
 | `/brokers/:id` | Broker details (RERA, PAN, GSTIN…), all-time performance, pipeline, recent enquiries |
 | `/approvals` | Registrations waiting for approval (Approve / Reject with a reason), and approved brokers awaiting Salesforce setup |
 | `/enquiries` | Every enquiry across brokers; filter by status, broker, project, date range; CSV export of the filtered set |
-| `/settings/:section` | One section at a time: email, SMS and WhatsApp accounts for login codes (with test messages), HOD approvers, the registration and lead forms, and the statuses brokers see |
+| `/settings/:section` | One section at a time: email, SMS and WhatsApp accounts for login codes (with test messages), sales managers, the registration and lead forms, and the statuses brokers see |
 
 Filters live in the URL, so a filtered view can be bookmarked or shared with another admin.
 

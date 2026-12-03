@@ -8,8 +8,9 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
-from app.db import Base, add_missing_columns, engine
+from app.db import Base, SessionLocal, add_missing_columns, engine
 from app.project_media import media_dir
+from app.sales_managers import merge_contacts
 from app.routers import admin, auth, broker, dev, hod, lead_review, settings as settings_router, webhooks
 from app.salesforce.base import SalesforceError, SalesforceNotConnected
 
@@ -23,6 +24,8 @@ async def lifespan(_: FastAPI):
     if settings.auto_create_tables:
         Base.metadata.create_all(engine)
         add_missing_columns()
+        with SessionLocal() as db:
+            merge_contacts(db)
     yield
 
 
@@ -85,7 +88,8 @@ def create_app() -> FastAPI:
     app.include_router(broker.router)
     app.include_router(admin.router)
     app.include_router(settings_router.router)
-    app.include_router(hod.router)
+    app.include_router(hod.router, prefix="/broker-review")
+    app.include_router(hod.router, prefix="/hod", include_in_schema=False)  # links in emails already sent
     app.include_router(lead_review.router)
     app.include_router(webhooks.router)
     if settings.salesforce_mode == "mock" and settings.environment != "production":

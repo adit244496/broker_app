@@ -14,7 +14,7 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from app import account_form, lead_approvals, lead_form, rera, status_visibility
+from app import account_form, lead_approvals, lead_form, project_content, rera, sales_managers, status_visibility
 from app.deps import Broker, Db, Salesforce
 from app.email_settings import get_email
 from app.lead_refresh import refresh_customers, refresh_partner
@@ -161,7 +161,7 @@ def create_enquiry(
     if locked:
         newest, until = locked
         again = f"You can submit them again from {until.astimezone(lead_approvals.IST).strftime('%d %b %Y')}."
-        managers = [(m.name, m.email) for m in lead_approvals.managers_for(db, project_id)]
+        managers = [(m.name, m.email) for m in sales_managers.by_project(db).get(project_id, [])]
         if managers:
             tasks.add_task(lead_approvals.send_lock_alert, mailer, managers, broker=(partner.name if partner else None) or ctx.account_id,
                            customer=" ".join(str(x) for x in (first, last) if x), mobile=mobile, project=project.get("Name"), until=until, history=history)
@@ -198,7 +198,7 @@ def get_project(project_id: str, ctx: Broker, db: Db, sf: Salesforce):
     for f in project.get("Files") or []:
         if not f.get("DownloadUrl"):
             f["DownloadUrl"] = file_link(f["Id"], f.get("Title") or "file", f.get("FileExtension") or "")
-    return with_media(project, media_by_project(db).get(project["Id"]))
+    return project_content.with_content(db, with_media(project, media_by_project(db).get(project["Id"])))
 
 
 def _file_page(title: str, message: str, status: int) -> HTMLResponse:

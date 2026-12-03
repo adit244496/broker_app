@@ -1,6 +1,6 @@
 """
 Brokers who registered with a RERA application number because their RERA registration isn't approved yet. They can be
-approved and log in, but can't submit leads until an HOD or admin records the approved RERA number.
+approved and log in, but can't submit leads until a sales manager or admin records the approved RERA number.
 
 Only registrations made in the app have an application number, so accounts that came from Salesforce are never held.
 """

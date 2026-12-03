@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import { brokerApi, projectApi } from '@/api/services';
+import { useAuth } from '@/auth';
 import { BrokerStatusBadge, Card, EmptyState, ErrorState, Loading, PageHeader } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
-import type { BrokerWithStats, ProjectAccess, ProjectMedia, ProjectWithAccess } from '@/types';
+import type { BrokerWithStats, ProjectAccess, ProjectMedia, ProjectManager, ProjectWithAccess } from '@/types';
 import { ProjectMediaEditor } from './ProjectMediaEditor';
-import { ApproversEditor, type Approvers } from './ApproversEditor';
+import { ProjectContentEditor } from './ProjectContentEditor';
+import { ProjectManagersEditor } from './ProjectManagersEditor';
 
 /** "All brokers", "3 brokers", "Hidden from all brokers". */
 export function accessLabel(access: ProjectAccess) {
@@ -33,12 +35,15 @@ function mediaSummary(m: ProjectMedia) {
 const PICKABLE = new Set(['Active', 'Approved']);
 
 export function ProjectsPage() {
+  const { user } = useAuth();
+  // Sales managers get their own projects, and only change the content.
+  const isAdmin = user?.role !== 'sales_manager';
   const projects = useAsync(() => projectApi.listWithAccess());
-  const brokers = useAsync(() => brokerApi.list());
+  const brokers = useAsync(() => (isAdmin ? brokerApi.list() : Promise.resolve([])));
   const [saved, setSaved] = useState<Record<string, ProjectAccess>>({});
   const [savedMedia, setSavedMedia] = useState<Record<string, ProjectMedia>>({});
-  const [savedApprovers, setSavedApprovers] = useState<Record<string, Approvers>>({});
-  // "access:<id>", "media:<id>" or "approvers:<id>": which editor is open, for which project.
+  const [savedManagers, setSavedManagers] = useState<Record<string, ProjectManager[]>>({});
+  // "access:<id>", "media:<id>", "content:<id>" or "managers:<id>": which editor is open, for which project.
   const [editing, setEditing] = useState<string>();
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string }>();
 
@@ -46,12 +51,13 @@ export function ProjectsPage() {
     ...p,
     access: saved[p.id] ?? p.access,
     media: savedMedia[p.id] ?? p.media,
-    ...savedApprovers[p.id],
+    salesManagers: savedManagers[p.id] ?? p.salesManagers,
   }));
   const current = rows.find((p) => editing === `access:${p.id}`);
   const mediaProject = rows.find((p) => editing === `media:${p.id}`);
-  const approversProject = rows.find((p) => editing === `approvers:${p.id}`);
-  const open = (what: 'access' | 'media' | 'approvers', id: string) => {
+  const managersProject = rows.find((p) => editing === `managers:${p.id}`);
+  const contentProject = rows.find((p) => editing === `content:${p.id}`);
+  const open = (what: 'access' | 'media' | 'content' | 'managers', id: string) => {
     setNotice(undefined);
     setEditing(`${what}:${id}`);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -61,7 +67,11 @@ export function ProjectsPage() {
     <>
       <PageHeader
         title="Projects"
-        subtitle="Choose which brokers see each project, who approves its leads, and add a logo, cover image and videos so it looks good in the app. Projects come from Salesforce; only the ones Salesforce makes available to the app are listed."
+        subtitle={
+          isAdmin
+            ? 'Who sees each project, who runs it, and what brokers find in the app: schemes, photos, documents and videos. Projects come from Salesforce; only the ones it makes available to the app are listed.'
+            : 'Your projects. Upload schemes, photos, documents and videos, and brokers see them in the app straight away.'
+        }
       />
 
       {notice ? (
@@ -85,23 +95,33 @@ export function ProjectsPage() {
         />
       ) : null}
 
-      {approversProject ? (
-        <ApproversEditor
-          key={approversProject.id}
-          project={approversProject}
+      {managersProject ? (
+        <ProjectManagersEditor
+          key={managersProject.id}
+          project={managersProject}
           onCancel={() => setEditing(undefined)}
-          onSaved={(approvers) => {
-            setSavedApprovers((a) => ({ ...a, [approversProject.id]: approvers }));
+          onSaved={(managers) => {
+            setSavedManagers((m) => ({ ...m, [managersProject.id]: managers }));
             setEditing(undefined);
-            const names = [...approvers.hods, ...approvers.salesManagers].map((x) => x.name);
             setNotice({
               kind: 'success',
-              text: names.length
-                ? `${approversProject.name}: new leads are now emailed to ${names.join(', ')} and the admins for approval.`
-                : `${approversProject.name}: only admins approve its leads now.`,
+              text: managers.length
+                ? `${managersProject.name}: new leads are now emailed to ${managers.map((m) => m.name).join(', ')} and the admins for approval.`
+                : `${managersProject.name}: only admins approve its leads now.`,
             });
           }}
         />
+      ) : null}
+
+      {contentProject ? (
+        <Card title={`Schemes, photos, documents & videos: ${contentProject.name}`} note="Brokers see these on the project in the app" className="access-editor">
+          <ProjectContentEditor key={contentProject.id} projectId={contentProject.id} />
+          <div className="settings-actions" style={{ marginTop: 16 }}>
+            <button className="btn btn-ghost" onClick={() => setEditing(undefined)}>
+              Done
+            </button>
+          </div>
+        </Card>
       ) : null}
 
       {mediaProject ? (
@@ -126,7 +146,7 @@ export function ProjectsPage() {
                   <th>Project</th>
                   <th>Look &amp; media</th>
                   <th>Visible to</th>
-                  <th>Lead approval</th>
+                  <th>Sales managers</th>
                   <th />
                 </tr>
               </thead>
@@ -149,20 +169,26 @@ export function ProjectsPage() {
                       <AccessBadge access={p.access} />
                     </td>
                     <td>
-                      {p.hods.length ? p.hods.map((h) => h.name).join(', ') : <span className="danger-text">No HOD</span>}
-                      {p.salesManagers.length ? <span className="sub">Sales: {p.salesManagers.map((m) => m.name).join(', ')}</span> : null}
+                      {p.salesManagers.length ? p.salesManagers.map((m) => m.name).join(', ') : <span className="danger-text">None</span>}
                     </td>
                     <td className="num">
                       <div className="row-actions">
+                        <button className="btn btn-primary" disabled={editing === `content:${p.id}`} onClick={() => open('content', p.id)}>
+                          Upload content
+                        </button>
                         <button className="btn btn-secondary" disabled={editing === `media:${p.id}`} onClick={() => open('media', p.id)}>
-                          Media
+                          Look &amp; links
                         </button>
-                        <button className="btn btn-secondary" disabled={editing === `access:${p.id}`} onClick={() => open('access', p.id)}>
-                          Visibility
-                        </button>
-                        <button className="btn btn-secondary" disabled={editing === `approvers:${p.id}`} onClick={() => open('approvers', p.id)}>
-                          Approvers
-                        </button>
+                        {isAdmin ? (
+                          <>
+                            <button className="btn btn-secondary" disabled={editing === `access:${p.id}`} onClick={() => open('access', p.id)}>
+                              Visibility
+                            </button>
+                            <button className="btn btn-secondary" disabled={editing === `managers:${p.id}`} onClick={() => open('managers', p.id)}>
+                              Sales managers
+                            </button>
+                          </>
+                        ) : null}
                       </div>
                     </td>
                   </tr>
@@ -172,8 +198,8 @@ export function ProjectsPage() {
           </div>
         ) : (
           <EmptyState
-            title="No projects in the app yet"
-            message="Salesforce isn't making any project available to the broker app. Ask the Salesforce team to mark the projects brokers should see."
+            title={isAdmin ? 'No projects in the app yet' : 'No projects assigned to you yet'}
+            message={!isAdmin ? 'Ask an admin to add you to your projects under Settings → Sales managers.' : "Salesforce isn't making any project available to the broker app. Ask the Salesforce team to mark the projects brokers should see."}
           />
         )}
       </Card>

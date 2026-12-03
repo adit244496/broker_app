@@ -8,7 +8,7 @@ already has a lead for that project, from any broker or source, can't be submitt
 
 **Registration and approval:**
 1. Broker registers in the app → Salesforce account created as `Pending Approval` (with the phone's push token).
-2. Every HOD and admin is emailed Approve / Deny buttons; either one (there or in the [admin portal](admin/README.md)) approves → `Approved`, or denies with a reason → `Rejected`.
+2. Every sales manager and admin is emailed Approve / Deny buttons; either one (there or in the [admin portal](admin/README.md)) approves → `Approved`, or denies with a reason → `Rejected`.
 3. The admin adds the broker in Salesforce → the project object reports the broker as added → `Active`,
    and Salesforce sends the "account ready" push notification.
 

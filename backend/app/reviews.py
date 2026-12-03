@@ -1,6 +1,6 @@
 """
 Deciding a broker registration, from the portal or an emailed Approve/Deny link, and the email that tells
-every HOD and admin a registration is waiting. Either an HOD or an admin decides; the first decision counts.
+every sales manager and admin a registration is waiting. Either a sales manager or an admin decides; the first decision counts.
 """
 
 import logging
@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import utcnow
-from app.models import ADMIN, HOD, AdminUser, AuditLog, ReviewLink
+from app.models import ADMIN, SALES_MANAGER, AdminUser, AuditLog, ReviewLink
 from app.notify import EmailError, EmailSender, PushSender
 from app import account_form, registrations
 from app.partners import notify_if_ready, sync_partner
@@ -31,8 +31,8 @@ class NotPending(Exception):
 
 
 def active_reviewers(db: Session) -> list[AdminUser]:
-    """Every HOD and admin."""
-    return list(db.scalars(select(AdminUser).where(AdminUser.role.in_((ADMIN, HOD)), AdminUser.is_active.is_(True)).order_by(AdminUser.id)))
+    """Every sales manager and admin."""
+    return list(db.scalars(select(AdminUser).where(AdminUser.role.in_((ADMIN, SALES_MANAGER)), AdminUser.is_active.is_(True)).order_by(AdminUser.id)))
 
 
 def decide(
@@ -126,7 +126,7 @@ class ReviewEmail:
 
 
 def create_review_links(db: Session, partner: Record, documents: list[dict] | None = None) -> list[ReviewEmail]:
-    """One single-use link per HOD and admin for this registration, which also opens its documents
+    """One single-use link per sales manager and admin for this registration, which also opens its documents
     (broker_documents.for_review). Caller commits."""
     settings = get_settings()
     emails = []
@@ -140,8 +140,8 @@ def create_review_links(db: Session, partner: Record, documents: list[dict] | No
                 expires_at=utcnow() + timedelta(days=settings.review_link_days),
             )
         )
-        base = f"{settings.public_base_url}/hod/review?token={token}"
-        docs = [(d["label"], f"{settings.public_base_url}/hod/document?token={token}&id={d['id']}") for d in documents or [] if d["id"]]
+        base = f"{settings.public_base_url}/broker-review/review?token={token}"
+        docs = [(d["label"], f"{settings.public_base_url}/broker-review/document?token={token}&id={d['id']}") for d in documents or [] if d["id"]]
         emails.append(ReviewEmail(reviewer.email, reviewer.name, f"{base}&action=approve", f"{base}&action=deny", docs))
     return emails
 
@@ -168,7 +168,7 @@ def _review_email(p: Record, e: ReviewEmail, rows: list[tuple[str, str]]) -> tup
     days = get_settings().review_link_days
     name = p.get("Name") or "A new broker"
     subject = " ".join(f"New broker registration: {name}".split())
-    intro = (f"{name} has registered as a Channel Partner and is waiting for approval. An HOD or an admin can approve: "
+    intro = (f"{name} has registered as a Channel Partner and is waiting for approval. A sales manager or an admin can approve: "
              "the first decision counts, and approving creates their account in Salesforce.")
     if p.get(APPLICATION) and not p.get(NUMBER):
         intro += " " + RERA_NOTE

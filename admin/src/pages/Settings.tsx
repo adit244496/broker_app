@@ -4,8 +4,8 @@ import { StatusPill, type SectionStatus } from '@/components/settings';
 import { PageHeader } from '@/components/ui';
 import { AccountFormCard } from './AccountFormCard';
 import { EmailSettingsCard } from './EmailSettingsCard';
-import { HodCard } from './HodCard';
 import { LeadFormCard } from './LeadFormCard';
+import { SalesManagersCard } from './SalesManagersCard';
 import { SmsSettingsCard } from './SmsSettingsCard';
 import { StatusVisibilityCard } from './StatusVisibilityCard';
 import { WhatsAppSettingsCard } from './WhatsAppSettingsCard';
@@ -19,7 +19,7 @@ const GROUPS = [
       { id: 'whatsapp', label: 'WhatsApp' },
     ],
   },
-  { title: 'Approvals', items: [{ id: 'hods', label: 'HOD approvers' }] },
+  { title: 'People', items: [{ id: 'sales-managers', label: 'Sales managers' }] },
   {
     title: 'Broker app',
     items: [
@@ -42,7 +42,7 @@ export function SettingsPage() {
   const onEmail = useCallback((s: SectionStatus) => report('email', s), [report]);
   const onSms = useCallback((s: SectionStatus) => report('sms', s), [report]);
   const onWhatsapp = useCallback((s: SectionStatus) => report('whatsapp', s), [report]);
-  const onHods = useCallback((s: SectionStatus) => report('hods', s), [report]);
+  const onManagers = useCallback((s: SectionStatus) => report('sales-managers', s), [report]);
   const onAccountForm = useCallback((s?: SectionStatus) => report('registration-form', s), [report]);
   const onLeadForm = useCallback((s?: SectionStatus) => report('lead-form', s), [report]);
   const onStatuses = useCallback((s: SectionStatus) => report('statuses', s), [report]);
@@ -51,7 +51,7 @@ export function SettingsPage() {
     email: <EmailSettingsCard onStatus={onEmail} onReady={setEmailReady} />,
     sms: <SmsSettingsCard onStatus={onSms} />,
     whatsapp: <WhatsAppSettingsCard onStatus={onWhatsapp} />,
-    hods: <HodCard emailReady={emailReady} onStatus={onHods} />,
+    'sales-managers': <SalesManagersCard emailReady={emailReady} onStatus={onManagers} />,
     'registration-form': <AccountFormCard onStatus={onAccountForm} />,
     'lead-form': <LeadFormCard onStatus={onLeadForm} />,
     statuses: <StatusVisibilityCard onStatus={onStatuses} />,
@@ -61,7 +61,7 @@ export function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="Settings" subtitle="How the app sends messages, who approves brokers, and what brokers see" />
+      <PageHeader title="Settings" subtitle="How the app sends messages, who runs the projects, and what brokers see" />
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Settings sections">
           {GROUPS.map((g) => (

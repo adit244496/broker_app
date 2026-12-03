@@ -20,10 +20,10 @@ const NOTICES: Record<Outcome, (name: string) => string> = {
 
 const byOldest = (a: BrokerWithStats, b: BrokerWithStats) => (a.createdDate ?? '').localeCompare(b.createdDate ?? '');
 
-/** Everything waiting for a decision. HODs and admins see the same and either one can decide; the first counts. */
+/** Everything waiting for a decision. Sales managers (the leads of their projects) and admins can both decide; the first counts. */
 export function ApprovalsPage() {
   const { user } = useAuth();
-  const isAdmin = user?.role !== 'hod';
+  const isAdmin = user?.role !== 'sales_manager';
   const lists = useAsync(() =>
     Promise.all([
       brokerApi.list({ status: 'Pending Approval' }),
@@ -42,7 +42,7 @@ export function ApprovalsPage() {
 
   return (
     <>
-      <PageHeader title="Approvals" subtitle="New leads and channel partner registrations from the app. An HOD or an admin can approve; the first decision counts." />
+      <PageHeader title="Approvals" subtitle="New leads and channel partner registrations from the app. A sales manager or an admin can approve; the first decision counts." />
       {notice ? (
         <div className={notice.warning ? 'alert alert-error' : 'alert alert-success'} role="status">
           {notice.text}

@@ -5,7 +5,7 @@ import { useAsync } from '@/hooks/useAsync';
 
 export function Layout() {
   const { user, signOut } = useAuth();
-  const hod = user?.role === 'hod';
+  const manager = user?.role === 'sales_manager';
   const { pathname } = useLocation();
   // Refetched on navigation so the badge drops after approvals.
   const pending = useAsync(() => brokerApi.list({ status: 'Pending Approval' }), pathname);
@@ -19,14 +19,10 @@ export function Layout() {
           <span>Partner Admin</span>
         </div>
         <nav className="nav" aria-label="Main">
-          {hod ? null : (
-            <>
-              <NavLink to="/" end>
-                Overview
-              </NavLink>
-              <NavLink to="/brokers">Brokers</NavLink>
-            </>
-          )}
+          <NavLink to="/" end>
+            Overview
+          </NavLink>
+          <NavLink to="/brokers">Brokers</NavLink>
           <NavLink to="/approvals">
             Approvals
             {pendingCount ? (
@@ -35,20 +31,16 @@ export function Layout() {
               </span>
             ) : null}
           </NavLink>
-          {hod ? null : (
-            <>
-              <NavLink to="/enquiries">Leads</NavLink>
-              <NavLink to="/projects">Projects</NavLink>
-              <NavLink to="/settings">Settings</NavLink>
-            </>
-          )}
+          <NavLink to="/enquiries">Leads</NavLink>
+          <NavLink to="/projects">Projects</NavLink>
+          {manager ? null : <NavLink to="/settings">Settings</NavLink>}
           <NavLink to="/account">Change password</NavLink>
         </nav>
         <div className="sidebar-user">
           <div>
             <div className="name">
               {user?.name}
-              {hod ? ' · HOD' : ''}
+              {manager ? ' · Sales manager' : ''}
             </div>
             <div className="email">{user?.email}</div>
           </div>

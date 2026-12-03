@@ -76,12 +76,50 @@ export default function ProjectDetailScreen() {
         {p.priceRange ? <Text style={styles.price}>{p.priceRange}</Text> : null}
       </Card>
 
+      {p.schemes.length ? <SectionTitle>{`Schemes (${p.schemes.length})`}</SectionTitle> : null}
+      {p.schemes.map((x) => (
+        <Card key={x.id} style={styles.scheme} onPress={x.url ? () => openUrl(x.url) : undefined}>
+          <View style={styles.schemeHead}>
+            <Ionicons name="pricetag" size={18} color={colors.accentText} />
+            <Text style={[styles.rowTitle, { flex: 1 }]}>{x.title}</Text>
+            <Pressable
+              onPress={() => Share.share({ message: [`${p.name} – ${x.title}`, x.description, x.url].filter(Boolean).join('\n') })}
+              hitSlop={10}
+              accessibilityLabel={`Share ${x.title}`}
+            >
+              <Ionicons name="share-social-outline" size={20} color={colors.textMuted} />
+            </Pressable>
+          </View>
+          {x.description ? <Text style={styles.schemeText}>{x.description}</Text> : null}
+          {x.validUntil || x.url ? (
+            <Text style={styles.rowMeta}>{[x.validUntil && `Valid until ${formatDate(x.validUntil)}`, x.url && 'Tap to open the leaflet'].filter(Boolean).join(' • ')}</Text>
+          ) : null}
+        </Card>
+      ))}
+
+      {p.photos.length ? <SectionTitle>{`Photos (${p.photos.length})`}</SectionTitle> : null}
+      {p.photos.length ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.md }}>
+          {p.photos.map((f) => (
+            <Pressable
+              key={f.id}
+              onPress={() => openUrl(f.url)}
+              onLongPress={() => f.url && Share.share({ message: `${p.name} – ${f.title}\n${f.url}` })}
+              accessibilityRole="imagebutton"
+              accessibilityLabel={f.title}
+            >
+              <Image source={{ uri: f.url }} style={styles.photo} resizeMode="cover" />
+            </Pressable>
+          ))}
+        </ScrollView>
+      ) : null}
+
       {p.videos.length ? <SectionTitle>{`Videos (${p.videos.length})`}</SectionTitle> : null}
       {p.videos.map((v) => (
         <VideoCard key={v.id} video={v} projectName={p.name} />
       ))}
 
-      {!p.files.length && !p.documents.length && !p.videos.length ? (
+      {!p.files.length && !p.documents.length && !p.videos.length && !p.photos.length && !p.schemes.length ? (
         <EmptyState
           title="No brochures yet"
           message="Documents for this project haven't been added yet. Please check back later."
@@ -190,6 +228,10 @@ function Row({
 }
 
 const styles = StyleSheet.create({
+  scheme: { marginBottom: spacing.md, backgroundColor: colors.accentSoft },
+  schemeHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  schemeText: { fontSize: 14, lineHeight: 20, color: colors.text, marginTop: spacing.sm },
+  photo: { width: 220, height: 150, borderRadius: radius.md, backgroundColor: colors.border },
   heroImage: { width: '100%', height: 190, borderRadius: radius.lg, marginBottom: spacing.md, backgroundColor: colors.border },
   head: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   logo: {

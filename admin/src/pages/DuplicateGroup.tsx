@@ -20,13 +20,14 @@ export type Settle =
  */
 export function DuplicateGroup({
   requests,
-  hod,
+  manager,
   busy,
   onSettle,
   onReject,
 }: {
   requests: LeadRequest[];
-  hod: boolean;
+  /** A sales manager: brokers without a lead in their projects can't be opened. */
+  manager: boolean;
   busy: boolean;
   onSettle: (s: Settle) => void;
   onReject: (r: LeadRequest) => void;
@@ -94,7 +95,7 @@ export function DuplicateGroup({
                 <Fragment key={key}>
                   <tr className={d.first === 'done' ? 'first-visit' : d.active ? '' : 'inactive'}>
                     <td>
-                      {d.broker && d.partnerId && !hod ? <Link to={`/brokers/${d.partnerId}`}>{d.broker}</Link> : (d.broker ?? '—')}
+                      {d.broker && d.partnerId && (!manager || requests.some((r) => r.brokerId === d.partnerId)) ? <Link to={`/brokers/${d.partnerId}`}>{d.broker}</Link> : (d.broker ?? '—')}
                       {d.first ? (
                         <span className={`badge ${d.first === 'done' ? 'first-badge' : 'earliest-badge'}`}>
                           {d.first === 'done' ? '★ First site visit' : 'Earliest visit date'}

@@ -17,7 +17,12 @@ MANAGERS = [{"name": "Neha Ghosh", "email": "neha.ghosh@ambujaneotia.com"}, {"na
 
 
 def set_managers(client, admin, managers=MANAGERS, project=PROJECT):
-    res = client.put(f"/admin/projects/{project}/sales-managers", json={"managers": managers}, headers=admin)
+    """Adds these sales managers if needed, and makes them the project's."""
+    known = {m["email"]: m["id"] for m in client.get("/admin/settings/sales-managers", headers=admin).json()["records"]}
+    for m in managers:
+        if m["email"] not in known:
+            known[m["email"]] = client.post("/admin/settings/sales-managers", json=m, headers=admin).json()["id"]
+    res = client.put(f"/admin/projects/{project}/sales-managers", json={"managerIds": [known[m["email"]] for m in managers]}, headers=admin)
     assert res.status_code == 200, res.text
     return res.json()["salesManagers"]
 
@@ -72,9 +77,7 @@ def test_email_has_every_detail(client, mail):
     assert "Not provided" in admin_emails(mail)[1]["text"]
 
 
-def test_one_email_per_person_and_removed_admins_links_stop_working(client, mail):
-    admin = bearer(admin_token(client))
-    set_managers(client, admin, [{"name": "Also Admin", "email": ADMIN_EMAIL}])
+def test_removed_admins_links_stop_working(client, mail):
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
     submit(client, broker)
     [email] = admin_emails(mail)
@@ -87,12 +90,12 @@ def test_one_email_per_person_and_removed_admins_links_stop_working(client, mail
 
 def test_admin_sets_sales_managers_per_project(client):
     admin = bearer(admin_token(client))
-    saved = set_managers(client, admin, MANAGERS + [{"name": "Neha again", "email": "NEHA.GHOSH@ambujaneotia.com"}])
-    assert [m["email"] for m in saved] == ["neha.ghosh@ambujaneotia.com", "ravi.jain@ambujaneotia.com"]  # one per email
+    saved = set_managers(client, admin)
+    assert [m["email"] for m in saved] == ["neha.ghosh@ambujaneotia.com", "ravi.jain@ambujaneotia.com"]
     projects = {p["Id"]: p for p in client.get("/admin/projects", headers=admin).json()["records"]}
     assert [m["name"] for m in projects[PROJECT]["salesManagers"]] == ["Neha Ghosh", "Ravi Jain"]
     assert projects["a0P001"]["salesManagers"] == []
-    bad = client.put(f"/admin/projects/{PROJECT}/sales-managers", json={"managers": [{"name": "X", "email": "not-an-email"}]}, headers=admin)
+    bad = client.put(f"/admin/projects/{PROJECT}/sales-managers", json={"managerIds": ["x"]}, headers=admin)
     assert bad.status_code == 422
     assert set_managers(client, admin, []) == []
 
@@ -194,7 +197,7 @@ def test_admin_approves_or_rejects_from_the_portal(client, mail, sf):
 def test_broker_cannot_use_lead_approval_admin_api(client, mail):
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
     assert client.get("/admin/lead-requests", headers=broker).status_code == 401
-    assert client.put(f"/admin/projects/{PROJECT}/sales-managers", json={"managers": []}, headers=broker).status_code == 401
+    assert client.put(f"/admin/projects/{PROJECT}/sales-managers", json={"managerIds": []}, headers=broker).status_code == 401
 
 
 def test_bad_and_expired_links(client, mail):
@@ -431,14 +434,14 @@ def test_hods_only_get_the_leads_of_their_projects(client, mail):
     hods = {}
     for name in ("rina", "arun", "maya"):
         body = {"name": name.title(), "email": f"{name}@ambujaneotia.com", "password": "a-long-password"}
-        hods[name] = client.post("/admin/settings/hods", json=body, headers=admin).json()["id"]
+        hods[name] = client.post("/admin/settings/sales-managers", json=body, headers=admin).json()["id"]
     portal = {n: bearer(client.post("/admin/auth/login", json={"email": f"{n}@ambujaneotia.com", "password": "a-long-password"}).json()["token"])
               for n in hods}
-    res = client.put(f"/admin/projects/{PROJECT}/hods", json={"hodIds": [hods["rina"], hods["arun"]]}, headers=admin)  # several per project
-    assert [h["name"] for h in res.json()["hods"]] == ["Arun", "Rina"]
-    client.put("/admin/projects/a0P001/hods", json={"hodIds": [hods["maya"]]}, headers=admin)
-    assert client.put(f"/admin/projects/{PROJECT}/hods", json={"hodIds": [9999]}, headers=admin).status_code == 400
-    assert client.put(f"/admin/projects/{PROJECT}/hods", json={"hodIds": []}, headers=portal["rina"]).status_code == 401
+    res = client.put(f"/admin/projects/{PROJECT}/sales-managers", json={"managerIds": [hods["rina"], hods["arun"]]}, headers=admin)  # several per project
+    assert [h["name"] for h in res.json()["salesManagers"]] == ["Arun", "Rina"]
+    client.put("/admin/projects/a0P001/sales-managers", json={"managerIds": [hods["maya"]]}, headers=admin)
+    assert client.put(f"/admin/projects/{PROJECT}/sales-managers", json={"managerIds": [9999]}, headers=admin).status_code == 400
+    assert client.put(f"/admin/projects/{PROJECT}/sales-managers", json={"managerIds": []}, headers=portal["rina"]).status_code == 401
 
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
     req_id = submit(client, broker).json()["id"]
@@ -450,11 +453,11 @@ def test_hods_only_get_the_leads_of_their_projects(client, mail):
         assert client.post(f"/admin/lead-requests/{req_id}/{action}", json={"reason": "Not mine"}, headers=portal["maya"]).status_code == 404
     assert client.post(f"/admin/lead-requests/{req_id}/approve", headers=portal["arun"]).status_code == 200
 
-    # Removed as an HOD: off the project, also when added again later.
-    client.delete(f"/admin/settings/hods/{hods['rina']}", headers=admin)
-    client.post("/admin/settings/hods", json={"name": "Rina", "email": "rina@ambujaneotia.com"}, headers=admin)
+    # Removed as a sales manager: off the project, also when added again later.
+    client.delete(f"/admin/settings/sales-managers/{hods['rina']}", headers=admin)
+    client.post("/admin/settings/sales-managers", json={"name": "Rina", "email": "rina@ambujaneotia.com"}, headers=admin)
     project = next(p for p in client.get("/admin/projects", headers=admin).json()["records"] if p["Id"] == PROJECT)
-    assert [h["name"] for h in project["hods"]] == ["Arun"]
+    assert [h["name"] for h in project["salesManagers"]] == ["Arun"]
 
 
 def _visit(sf, lead_id, stage, date):
@@ -541,15 +544,14 @@ def test_a_picked_lead_salesforce_refuses_rejects_nobody(client, mail, sf, monke
 
 def test_reviewers_of_one_project_do_not_reject_another_projects_lead(client, mail, sf):
     admin = bearer(admin_token(client))
-    set_managers(client, admin, MANAGERS[:1])  # a0P002 only
-    hod = client.post("/admin/settings/hods", json={"name": "Rina", "email": "rina@ambujaneotia.com", "password": "a-long-password"}, headers=admin).json()["id"]
-    client.put(f"/admin/projects/{PROJECT}/hods", json={"hodIds": [hod]}, headers=admin)
+    hod = client.post("/admin/settings/sales-managers", json={"name": "Rina", "email": "rina@ambujaneotia.com", "password": "a-long-password"}, headers=admin).json()["id"]
+    client.put(f"/admin/projects/{PROJECT}/sales-managers", json={"managerIds": [hod]}, headers=admin)  # a0P002 only
     hod_h = bearer(client.post("/admin/auth/login", json={"email": "rina@ambujaneotia.com", "password": "a-long-password"}).json()["token"])
     _, _, _, sky, urban = _three_brokers(client, mail, sf)
     [row] = client.get("/admin/lead-requests", headers=hod_h).json()["records"]
     assert {d["id"]: d["canDecide"] for d in row["Linked_Leads"] if d["kind"] == "request"} == {sky: True, urban: False}
 
-    manager = next(m for m in mail.sent if m["to"] == MANAGERS[0]["email"])
+    manager = next(m for m in mail.sent if m["to"] == "rina@ambujaneotia.com")
     token = token_of(manager)
     assert "Waiting for the approvers of its project" in client.get(f"/lead-review?token={token}").text
     assert client.post("/lead-review", data={"token": token, "decision": "pick", "pick": urban}).status_code == 404

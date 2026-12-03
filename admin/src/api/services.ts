@@ -14,7 +14,6 @@ import type {
   WhatsAppSettingsInput,
   Enquiry,
   EnquiryFilters,
-  Hod,
   LeadField,
   AccountField,
   AccountForm,
@@ -28,10 +27,12 @@ import type {
   ProjectWithAccess,
   LeadRequest,
   LeadRequestStatus,
-  ProjectHod,
+  ContentKind,
+  ProjectContent,
+  ProjectManager,
   SalesManager,
 } from '@/types';
-import { env, request, requestFile } from './client';
+import { env, mediaUrl, request, requestFile } from './client';
 import { endpoints } from './endpoints';
 import * as map from './mappers';
 import { mock } from './mock';
@@ -48,13 +49,13 @@ export const authApi = {
     });
     return {
       token: res.token,
-      user: { id: res.user.Id, name: res.user.Name, email: res.user.Email, role: res.user.Role === 'hod' ? 'hod' : 'admin' },
+      user: { id: res.user.Id, name: res.user.Name, email: res.user.Email, role: res.user.Role === 'hod' ? 'sales_manager' : 'admin' },
     };
   },
   restore(session: AdminSession) {
     if (env.useMock) mock.restore(session);
   },
-  /** Your own password (admins and HODs); other sessions are signed out. */
+  /** Your own password (admins and sales managers); other sessions are signed out. */
   async changePassword(currentPassword: string, newPassword: string): Promise<void> {
     if (env.useMock) return mock.changePassword(currentPassword, newPassword);
     await request(endpoints.changePassword(), { method: 'POST', body: { currentPassword, newPassword } });
@@ -191,22 +192,27 @@ export const settingsApi = {
     if (env.useMock) return mock.resetLeadForm();
     return request<LeadForm>(endpoints.resetLeadForm(), { method: 'POST' });
   },
-  async listHods(): Promise<Hod[]> {
-    if (env.useMock) return mock.listHods();
-    return (await request<{ records: Hod[] }>(endpoints.hods())).records;
+  async listSalesManagers(): Promise<SalesManager[]> {
+    if (env.useMock) return mock.listSalesManagers();
+    return (await request<{ records: SalesManager[] }>(endpoints.salesManagers())).records;
   },
-  /** `password` (optional) lets the HOD sign in to the portal too. */
-  async addHod(name: string, email: string, password?: string): Promise<Hod> {
-    if (env.useMock) return mock.addHod(name, email, password);
-    return request<Hod>(endpoints.hods(), { method: 'POST', body: { name, email, password: password || undefined } });
+  /** `password` (optional) lets them sign in to the portal too. */
+  async addSalesManager(name: string, email: string, password?: string): Promise<SalesManager> {
+    if (env.useMock) return mock.addSalesManager(name, email, password);
+    return request<SalesManager>(endpoints.salesManagers(), { method: 'POST', body: { name, email, password: password || undefined } });
   },
-  async setHodPassword(id: number, password: string): Promise<void> {
-    if (env.useMock) return mock.setHodPassword(id, password);
-    await request(endpoints.hodPassword(id), { method: 'PUT', body: { password } });
+  /** Replaces the projects they run. */
+  async setManagerProjects(id: number, projectIds: string[]): Promise<SalesManager> {
+    if (env.useMock) return mock.setManagerProjects(id, projectIds);
+    return request<SalesManager>(endpoints.salesManagerProjects(id), { method: 'PUT', body: { projectIds } });
   },
-  async removeHod(id: number): Promise<void> {
-    if (env.useMock) return mock.removeHod(id);
-    await request(endpoints.hod(id), { method: 'DELETE' });
+  async setSalesManagerPassword(id: number, password: string): Promise<void> {
+    if (env.useMock) return mock.setSalesManagerPassword(id, password);
+    await request(endpoints.salesManagerPassword(id), { method: 'PUT', body: { password } });
+  },
+  async removeSalesManager(id: number): Promise<void> {
+    if (env.useMock) return mock.removeSalesManager(id);
+    await request(endpoints.salesManager(id), { method: 'DELETE' });
   },
   /** Sends a test email with the saved account; to the signed-in admin unless `to` is given. */
   async testEmail(to?: string): Promise<{ sent: boolean; to: string }> {
@@ -244,19 +250,30 @@ export const projectApi = {
     const res = await request<{ media: Record<string, any> }>(endpoints.projectVideos(id), { method: 'PUT', body: { videos } });
     return map.projectMediaFromApi(res.media);
   },
-  /** Replaces the HODs who approve the project's leads. */
-  async setHods(id: string, hodIds: number[]): Promise<ProjectHod[]> {
-    if (env.useMock) return mock.setProjectHods(id, hodIds);
-    return (await request<{ hods: ProjectHod[] }>(endpoints.projectHods(id), { method: 'PUT', body: { hodIds } })).hods;
+  /** Replaces the sales managers who run the project. */
+  async setManagers(id: string, managerIds: number[]): Promise<ProjectManager[]> {
+    if (env.useMock) return mock.setProjectManagers(id, managerIds);
+    return (await request<{ salesManagers: ProjectManager[] }>(endpoints.projectSalesManagers(id), { method: 'PUT', body: { managerIds } })).salesManagers;
   },
-  /** Replaces the project's sales managers. */
-  async setSalesManagers(id: string, managers: SalesManager[]): Promise<SalesManager[]> {
-    if (env.useMock) return mock.setSalesManagers(id, managers);
-    const res = await request<{ salesManagers: SalesManager[] }>(endpoints.projectSalesManagers(id), {
-      method: 'PUT',
-      body: { managers: managers.map(({ name, email }) => ({ name: name.trim(), email: email.trim() })) },
-    });
-    return res.salesManagers;
+  /** Schemes, photos, documents and videos, newest first. */
+  async listContent(id: string): Promise<ProjectContent[]> {
+    if (env.useMock) return mock.listProjectContent(id);
+    const res = await request<{ records: ProjectContent[] }>(endpoints.projectContent(id));
+    return res.records.map((c) => ({ ...c, url: mediaUrl(c.url) }));
+  },
+  async addContent(id: string, item: { kind: ContentKind; title: string; description?: string; validUntil?: string; file?: File }): Promise<void> {
+    if (env.useMock) return mock.addProjectContent(id, item);
+    const form = new FormData();
+    form.append('kind', item.kind);
+    form.append('title', item.title);
+    form.append('description', item.description ?? '');
+    form.append('validUntil', item.validUntil ?? '');
+    if (item.file) form.append('file', item.file);
+    await request(endpoints.projectContent(id), { method: 'POST', body: form });
+  },
+  async removeContent(id: string, item: string): Promise<void> {
+    if (env.useMock) return mock.removeProjectContent(item);
+    await request(endpoints.projectContentItem(id, item), { method: 'DELETE' });
   },
   async setAccess(id: string, access: ProjectAccess): Promise<ProjectAccess> {
     if (env.useMock) return mock.setProjectAccess(id, access);

@@ -1,9 +1,8 @@
 """
-Approval of new leads. Nothing a broker submits goes to Salesforce until an admin, an HOD or a sales manager approves it.
+Approval of new leads. Nothing a broker submits goes to Salesforce until an admin or a sales manager approves it.
 
-Each submission is kept here as a LeadRequest ("LRQ..." Id). Every active admin, and the project's HODs and sales
-managers (Projects -> Approvers in the portal), are emailed all its details with Approve/Reject links. Admins and the
-project's HODs can also decide in the portal. The first decision counts: approving creates the lead in Salesforce (it
+Each submission is kept here as a LeadRequest ("LRQ..." Id). Every active admin and the project's sales managers
+are emailed all its details with Approve/Reject links, and can also decide in the portal. The first decision counts: approving creates the lead in Salesforce (it
 then becomes a normal LeadRecord), rejecting keeps it out of Salesforce and the broker sees the reason. When approving,
 the reviewer can suggest another site visit date, which the broker is told.
 
@@ -22,14 +21,14 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from html import escape
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app import lead_form, lead_store
+from app import lead_form, lead_store, sales_managers
 from app.config import get_settings
 from app.db import as_utc, utcnow
 from app.metrics import OPPORTUNITY_VISIT_DONE, visit_stage
-from app.models import ADMIN, HOD, AdminUser, AuditLog, LeadRecord, LeadRequest, LeadReviewLink, PartnerRecord, ProjectHod, ProjectSalesManager
+from app.models import ADMIN, AdminUser, AuditLog, LeadRecord, LeadRequest, LeadReviewLink, PartnerRecord
 from app.notify import EmailError, EmailSender, PushSender
 from app.salesforce.base import DuplicateLead, Record, SalesforceError, SalesforceGateway
 from app.security import hash_token, new_token
@@ -40,7 +39,6 @@ PREFIX = "LRQ"
 PENDING = "Pending"
 APPROVED = "Approved"
 REJECTED = "Rejected"
-MAX_MANAGERS = 20
 APP = "Channel Partner App"
 # What the broker sees as the lead's status meanwhile.
 SHOWN_PENDING = "Awaiting approval"
@@ -74,75 +72,9 @@ def is_request_id(record_id: str) -> bool:
     return record_id.startswith(PREFIX)
 
 
-# ---------- HODs ----------
-
-
-def hods_by_project(db: Session) -> dict[str, list[AdminUser]]:
-    q = (select(ProjectHod.sf_project_id, AdminUser).join(AdminUser, AdminUser.id == ProjectHod.hod_id)
-         .where(AdminUser.role == HOD, AdminUser.is_active.is_(True)).order_by(AdminUser.name))
-    result: dict[str, list[AdminUser]] = {}
-    for project_id, hod in db.execute(q):
-        result.setdefault(project_id, []).append(hod)
-    return result
-
-
-def hod_json(h: AdminUser) -> dict:
-    return {"id": h.id, "name": h.name, "email": h.email}
-
-
-def set_hods(db: Session, project: Record, hod_ids: set[int], admin: AdminUser) -> list[AdminUser]:
-    """Replaces the HODs who approve the project's leads. Raises ValueError for someone who isn't an HOD. Caller commits."""
-    hods = list(db.scalars(select(AdminUser).where(AdminUser.id.in_(hod_ids), AdminUser.role == HOD, AdminUser.is_active.is_(True))
-                           .order_by(AdminUser.name)))
-    if len(hods) != len(hod_ids):
-        raise ValueError("One of the selected HODs was removed. Reload the page and try again.")
-    db.execute(delete(ProjectHod).where(ProjectHod.sf_project_id == project["Id"]))
-    db.add_all(ProjectHod(sf_project_id=project["Id"], hod_id=h.id) for h in hods)
-    detail = f"{project.get('Name')}: " + (", ".join(h.name for h in hods) or "none")
-    db.add(AuditLog(admin_id=admin.id, action="project_hods", detail=detail[:2000]))
-    return hods
-
-
 def may_review(db: Session, user: AdminUser, req: LeadRequest) -> bool:
-    """Admins review every lead, HODs those of their projects."""
-    return user.role == ADMIN or db.get(ProjectHod, (req.project_id, user.id)) is not None
-
-
-# ---------- Sales managers ----------
-
-
-def managers_for(db: Session, project_id: str) -> list[ProjectSalesManager]:
-    q = select(ProjectSalesManager).where(ProjectSalesManager.sf_project_id == project_id).order_by(ProjectSalesManager.name)
-    return list(db.scalars(q))
-
-
-def managers_by_project(db: Session) -> dict[str, list[ProjectSalesManager]]:
-    result: dict[str, list[ProjectSalesManager]] = {}
-    for m in db.scalars(select(ProjectSalesManager).order_by(ProjectSalesManager.name)):
-        result.setdefault(m.sf_project_id, []).append(m)
-    return result
-
-
-def manager_json(m: ProjectSalesManager) -> dict:
-    return {"id": m.id, "name": m.name, "email": m.email}
-
-
-def set_managers(db: Session, project: Record, managers: list[tuple[str, str]], admin: AdminUser) -> list[ProjectSalesManager]:
-    """Replaces the project's sales managers with (name, email) pairs (emails are unique per project). Caller commits."""
-    project_id = project["Id"]
-    db.execute(delete(ProjectSalesManager).where(ProjectSalesManager.sf_project_id == project_id))
-    rows, seen = [], set()
-    for name, email in managers:
-        email = email.strip().lower()
-        if email in seen:
-            continue
-        seen.add(email)
-        rows.append(ProjectSalesManager(sf_project_id=project_id, name=name.strip(), email=email))
-    db.add_all(rows)
-    detail = f"{project.get('Name')}: " + (", ".join(f"{r.name} <{r.email}>" for r in rows) or "none (admins approve)")
-    db.add(AuditLog(admin_id=admin.id, action="project_sales_managers", detail=detail[:2000]))
-    db.flush()
-    return rows
+    """Admins review every lead, sales managers those of their projects."""
+    return sales_managers.has_project(db, user, req.project_id)
 
 
 # ---------- Lead requests ----------
@@ -525,13 +457,11 @@ class ReviewEmail:
 
 
 def create_links(db: Session, req: LeadRequest) -> list[ReviewEmail]:
-    """One single-use link per active admin, and per HOD and sales manager of the project (one per address). Caller commits."""
+    """One single-use link per active admin and per sales manager of the project. Caller commits."""
     settings = get_settings()
     admins = db.scalars(select(AdminUser).where(AdminUser.role == ADMIN, AdminUser.is_active.is_(True)).order_by(AdminUser.id)).all()
-    hods = hods_by_project(db).get(req.project_id, [])
-    reviewers: dict[str, tuple[str, int | None]] = {a.email.lower(): (a.name, a.id) for a in [*admins, *hods]}
-    for m in managers_for(db, req.project_id):
-        reviewers.setdefault(m.email.lower(), (m.name, None))
+    managers = sales_managers.by_project(db).get(req.project_id, [])
+    reviewers: dict[str, tuple[str, int | None]] = {a.email.lower(): (a.name, a.id) for a in [*admins, *managers]}
     emails = []
     for address, (name, admin_id) in reviewers.items():
         token, token_hash = new_token()

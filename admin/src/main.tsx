@@ -21,10 +21,10 @@ function Protected() {
   return <Layout />;
 }
 
-/** Admin-only pages; HODs only have Approvals (the backend refuses them the rest too). */
+/** Settings are for admins. Everything else sales managers see too, limited to their projects (by the backend). */
 function AdminOnly() {
   const { user } = useAuth();
-  return user?.role === 'hod' ? <Navigate to="/approvals" replace /> : <Outlet />;
+  return user?.role === 'sales_manager' ? <Navigate to="/" replace /> : <Outlet />;
 }
 
 function App() {
@@ -34,12 +34,12 @@ function App() {
       <Route element={<Protected />}>
         <Route path="approvals" element={<ApprovalsPage />} />
         <Route path="account" element={<AccountPage />} />
+        <Route index element={<OverviewPage />} />
+        <Route path="brokers" element={<BrokersPage />} />
+        <Route path="brokers/:id" element={<BrokerDetailPage />} />
+        <Route path="enquiries" element={<EnquiriesPage />} />
+        <Route path="projects" element={<ProjectsPage />} />
         <Route element={<AdminOnly />}>
-          <Route index element={<OverviewPage />} />
-          <Route path="brokers" element={<BrokersPage />} />
-          <Route path="brokers/:id" element={<BrokerDetailPage />} />
-          <Route path="enquiries" element={<EnquiriesPage />} />
-          <Route path="projects" element={<ProjectsPage />} />
           <Route path="settings/:section?" element={<SettingsPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />

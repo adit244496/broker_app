@@ -239,7 +239,7 @@ def register(
     mailer: Annotated[EmailSender, Depends(get_email)],
 ):
     """
-    Checks the registration against the admin's account form and keeps it here until an HOD or admin
+    Checks the registration against the admin's account form and keeps it here until a sales manager or admin
     approves it; only then is the Channel Partner account created in Salesforce (see app/registrations.py).
     """
     # Older app versions send a flat object keyed by Account API name, with the push token as Push_Token__c.
@@ -267,7 +267,7 @@ def register(
         raise HTTPException(422, str(e)) from None
     db.flush()
     partner = registrations.as_partner(reg)
-    # Every HOD and admin gets Approve/Deny links, emailed after the response so the broker isn't kept waiting.
+    # Every sales manager and admin gets Approve/Deny links, emailed after the response so the broker isn't kept waiting.
     review_emails = create_review_links(db, partner, broker_documents.for_review(db, reg, form))
     db.commit()
     tasks.add_task(send_review_emails, mailer, partner, review_emails, account_form.display_rows(form, partner))

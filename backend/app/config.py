@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     # Origins allowed to call the API from a browser (the admin portal). The mobile app needs none.
     cors_origins: list[str] = ["http://localhost:5173"]
 
-    # This backend's public address, used in links we email (HOD approve/deny). No trailing slash.
+    # This backend's public address, used in links we email (sales manager approve/deny). No trailing slash.
     public_base_url: str = "http://localhost:8000"
     review_link_days: int = 7
 
@@ -100,7 +100,7 @@ class Settings(BaseSettings):
     # Id of the Account record type "Channel Partner" (012C60000004HwmIAE in the amnpartial sandbox). Empty = look
     # it up by name; set it where the integration user can't query RecordType. Ids differ between orgs.
     salesforce_partner_record_type_id: str = ""
-    # Set on every Channel Partner account we create (created only once an HOD or admin approves it).
+    # Set on every Channel Partner account we create (created only once a sales manager or admin approves it).
     salesforce_partner_type: str = "Channel Partner"
     # Optional Salesforce user Id (18 chars) to own new Channel Partner accounts; empty = Salesforce's default.
     salesforce_partner_owner_id: str = ""

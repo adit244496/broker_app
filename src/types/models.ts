@@ -155,6 +155,17 @@ export interface ProjectFile {
   url: string;
 }
 
+/** An offer or payment plan for the project; expired ones aren't sent. */
+export interface ProjectScheme {
+  id: string;
+  title: string;
+  description?: string;
+  /** Last day, YYYY-MM-DD. */
+  validUntil?: string;
+  /** The leaflet, if there is one. */
+  url?: string;
+}
+
 /** Project (Salesforce Project__c) with its brochure documents and files. */
 export interface Project {
   id: string;
@@ -171,6 +182,8 @@ export interface Project {
   videos: ProjectVideo[];
   documents: ProjectDocument[];
   files: ProjectFile[];
+  photos: ProjectFile[];
+  schemes: ProjectScheme[];
 }
 
 /** Counts cover only the logged-in broker's enquiries. */

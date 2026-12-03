@@ -79,7 +79,7 @@ export const authApi = {
     return request<AccountForm>(endpoints.accountForm(), { auth: false });
   },
 
-  /** Self-registration: waits for HOD/admin approval; the Salesforce account is created once approved. */
+  /** Self-registration: waits for a sales manager's or admin's approval; the Salesforce account is created once approved. */
   async register(values: RegistrationValues, documents: Record<string, string>, pushToken?: string): Promise<RegistrationResult> {
     if (env.useMock) return mock.register(values, pushToken);
     const res = await request<CreateResponse & { status?: RegistrationResult['status'] }>(endpoints.registerBroker(), {

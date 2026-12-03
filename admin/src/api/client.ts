@@ -24,6 +24,8 @@ export const sessionStore = {
       const raw = sessionStorage.getItem(SESSION_KEY);
       if (!raw) return undefined;
       const session = JSON.parse(raw) as AdminSession;
+      // Signed in before sales managers got their new name.
+      if ((session.user.role as string) === 'hod') session.user.role = 'sales_manager';
       currentToken = session.token;
       return session;
     } catch {
@@ -83,8 +85,8 @@ export async function request<T>(path: string, { method = 'GET', body, query, au
   const token = auth ? currentToken : undefined;
   const controller = new AbortController();
   const isUpload = body instanceof FormData;
-  // Image uploads can be a few MB on a slow connection.
-  const timer = setTimeout(() => controller.abort(), isUpload ? env.requestTimeoutMs * 3 : env.requestTimeoutMs);
+  // Videos can be 50 MB, on a slow connection.
+  const timer = setTimeout(() => controller.abort(), isUpload ? 15 * 60_000 : env.requestTimeoutMs);
 
   try {
     const res = await fetch(`${env.apiBaseUrl}${path}${qs ? `?${qs}` : ''}`, {

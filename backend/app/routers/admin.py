@@ -3,8 +3,8 @@
 from datetime import timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from pydantic import BaseModel, EmailStr, Field
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 
 from app.config import get_settings
@@ -12,17 +12,17 @@ from app.db import as_utc, utcnow
 from app.deps import Admin, Db, Reviewer, Salesforce
 from app.lead_refresh import refresh_customers
 from app.metrics import broker_stats, monthly, pipeline
-from app.models import ADMIN, HOD, AdminUser, AuditLog, AuthSession
+from app.models import ADMIN, SALES_MANAGER, AdminUser, AuditLog, AuthSession, ProjectContent
 from app.notify import PushSender, get_push
 from app.project_access import Access, access_by_project, set_access
 from app.project_media import MediaError, as_json as media_json, media_by_project, remove_image, save_image, set_videos
 from app.ratelimit import admin_login_limit
-from app import account_form, broker_documents, lead_approvals, registrations, rera
+from app import account_form, broker_documents, lead_approvals, project_content, registrations, rera, sales_managers
 from app.reviews import NotPending, decide, get_record
 from app.salesforce.base import ACTIVE, APPROVED, PENDING, Record, SalesforceNotConnected
 from app.security import hash_password, new_token, verify_password
 
-# Portal passwords (admins and HODs).
+# Portal passwords (admins and sales managers).
 PORTAL_MIN_PASSWORD = 8
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
@@ -45,12 +45,12 @@ def login(body: LoginIn, db: Db):
     if admin and admin.locked_until and as_utc(admin.locked_until) > utcnow():
         raise HTTPException(423, "Too many failed attempts. Try again in a few minutes.")
 
-    # Same message for an unknown email and a wrong password. HODs can sign in once an admin has set them a password.
+    # Same message for an unknown email and a wrong password. Sales managers can sign in once an admin has set them a password.
     if (
         not verify_password(body.password, admin.password_hash if admin else None)
         or not admin
         or not admin.is_active
-        or admin.role not in (ADMIN, HOD)
+        or admin.role not in (ADMIN, SALES_MANAGER)
     ):
         if admin:
             admin.failed_logins += 1
@@ -97,7 +97,7 @@ class ChangePasswordIn(BaseModel):
 
 @router.post("/auth/password", status_code=204)
 def change_password(body: ChangePasswordIn, ctx: Reviewer, db: Db):
-    """Any portal user (admin or HOD) changes their own password; their other sessions are signed out."""
+    """Any portal user (admin or sales manager) changes their own password; their other sessions are signed out."""
     user = ctx.admin
     if not verify_password(body.currentPassword, user.password_hash):
         raise HTTPException(400, "Your current password is incorrect.")
@@ -131,13 +131,20 @@ def _enquiries_if_connected(sf: Salesforce, **filters) -> list[Record]:
 
 
 @router.get("/overview")
-def overview(ctx: Admin, db: Db, sf: Salesforce, from_: FromParam = None):
+def overview(ctx: Reviewer, db: Db, sf: Salesforce, from_: FromParam = None):
+    """Sales managers: their projects, and the brokers with leads in them."""
+    mine = sales_managers.project_ids(db, ctx.admin)
     partners = sf.list_partners()
     waiting = len(registrations.list_open(db, status=PENDING))
     try:
         enquiries, connected = sf.list_enquiries(created_from=from_), True
     except SalesforceNotConnected:
         enquiries, connected = [], False
+    in_salesforce = sum(1 for p in partners if p["Partner_Status__c"] == PENDING) if mine is None else 0  # admins decide those
+    if mine is not None:
+        known = sales_managers.broker_ids(db, _enquiries_if_connected(sf), mine)
+        partners = [p for p in partners if p["Id"] in known]
+        enquiries = sales_managers.leads_in(enquiries, mine)
     totals = broker_stats(enquiries)
     ranked = sorted(
         (b for b in (_with_stats(p, enquiries) for p in partners) if b["stats"]["enquiries"]),
@@ -146,6 +153,8 @@ def overview(ctx: Admin, db: Db, sf: Salesforce, from_: FromParam = None):
     )
     by_project = []
     for project in sf.list_projects():
+        if mine is not None and project["Id"] not in mine:
+            continue
         s = broker_stats([e for e in enquiries if e.get("Project__c") == project["Id"]])
         by_project.append(
             {
@@ -160,7 +169,7 @@ def overview(ctx: Admin, db: Db, sf: Salesforce, from_: FromParam = None):
     return {
         "enquiriesConnected": connected,
         "activeBrokers": sum(1 for p in partners if p["Partner_Status__c"] == ACTIVE),
-        "pendingApprovals": waiting + sum(1 for p in partners if p["Partner_Status__c"] == PENDING),
+        "pendingApprovals": waiting + in_salesforce,
         "enquiries": totals["enquiries"],
         "siteVisits": totals["siteVisits"],
         "visitsConfirmed": totals["visitsConfirmed"],
@@ -192,11 +201,15 @@ def list_brokers(
     status: StatusParam | None = None,
     from_: FromParam = None,
 ):
-    if ctx.admin.role == HOD:
-        # HODs only see the registrations waiting for a decision.
-        if status not in (None, PENDING):
-            return {"records": []}
-        return {"records": [_registration_view(db, r) for r in registrations.list_open(db, status=PENDING, search=search)]}
+    mine = sales_managers.project_ids(db, ctx.admin)
+    if mine is not None:
+        # Sales managers: registrations waiting for a decision, and the brokers with leads in their projects.
+        local = [_registration_view(db, r) for r in registrations.list_open(db, status=PENDING, search=search)] if status in (None, PENDING) else []
+        leads = _enquiries_if_connected(sf)
+        known = sales_managers.broker_ids(db, leads, mine)
+        partners = [p for p in sf.list_partners(status=status, search=search) if p["Id"] in known and p["Partner_Status__c"] != PENDING]
+        shown = [e for e in sales_managers.leads_in(leads, mine) if not from_ or e["CreatedDate"][:10] >= from_]
+        return {"records": local + [_with_stats(p, shown) for p in partners]}
     # Registrations not yet in Salesforce (pending, or approved but the Salesforce post failed) come first.
     local = [_registration_view(db, r) for r in registrations.list_open(db, status=status, search=search)]
     partners = sf.list_partners(status=status, search=search)
@@ -204,24 +217,32 @@ def list_brokers(
     return {"records": local + [_with_stats(p, enquiries) for p in partners]}
 
 
+def _may_see_broker(db: Db, sf: Salesforce, user: AdminUser, reg: registrations.Registration | None, account_id: str) -> bool:
+    mine = sales_managers.project_ids(db, user)
+    if mine is None or sales_managers.may_see_registration(reg):
+        return True
+    return account_id in sales_managers.broker_ids(db, _enquiries_if_connected(sf), mine)
+
+
 @router.get("/brokers/{account_id}")
 def get_broker(account_id: str, ctx: Reviewer, db: Db, sf: Salesforce):
     reg = rera.registration_for(db, account_id)
-    if ctx.admin.role == HOD and (not reg or reg.id != account_id or reg.status != PENDING):
+    if not _may_see_broker(db, sf, ctx.admin, reg, account_id):
         raise HTTPException(404, "Broker not found")
     if reg and reg.id == account_id:
         return _registration_view(db, reg)
     partner = sf.get_partner(account_id)
     if not partner:
         raise HTTPException(404, "Broker not found")
-    enquiries = _enquiries_if_connected(sf, partner_id=account_id)
+    enquiries = sales_managers.leads_in(_enquiries_if_connected(sf, partner_id=account_id), sales_managers.project_ids(db, ctx.admin))
     return _registration_view(db, reg, partner, enquiries) if reg else _with_stats(partner, enquiries)
 
 
 @router.get("/documents/{document_id}")
-def open_document(document_id: int, ctx: Reviewer, db: Db):
+def open_document(document_id: int, ctx: Reviewer, db: Db, sf: Salesforce):
     doc = broker_documents.get(db, document_id)
-    if not doc:
+    reg = registrations.get(db, doc.registration_id) if doc and doc.registration_id else None
+    if not doc or not reg or not _may_see_broker(db, sf, ctx.admin, reg, reg.sf_account_id or reg.id):
         raise HTTPException(404, "Document not found")
     return broker_documents.as_response(doc)
 
@@ -276,12 +297,12 @@ def _pending_partner(db: Db, sf: Salesforce, account_id: str) -> Record:
 
 
 def _check_hod_may_decide(ctx, account_id: str) -> None:
-    if ctx.admin.role == HOD and not registrations.is_registration_id(account_id):
-        raise HTTPException(403, "HODs decide registrations from the app only.")
+    if ctx.admin.role == SALES_MANAGER and not registrations.is_registration_id(account_id):
+        raise HTTPException(403, "Sales managers decide registrations from the app only.")
 
 
 def _via(ctx) -> str:
-    return "HOD portal" if ctx.admin.role == HOD else "admin portal"
+    return "sales manager portal" if ctx.admin.role == SALES_MANAGER else "admin portal"
 
 
 @router.post("/brokers/{account_id}/approve")
@@ -292,7 +313,7 @@ def approve(
     sf: Salesforce,
     push: Annotated[PushSender, Depends(get_push)],
 ):
-    """An HOD's or admin's approval creates the account in Salesforce."""
+    """A sales manager's or admin's approval creates the account in Salesforce."""
     _check_hod_may_decide(ctx, account_id)
     _pending_partner(db, sf, account_id)
 
@@ -327,7 +348,8 @@ def reject(account_id: str, body: RejectIn, ctx: Reviewer, db: Db, sf: Salesforc
 
 @router.get("/enquiries")
 def list_enquiries(
-    ctx: Admin,
+    ctx: Reviewer,
+    db: Db,
     sf: Salesforce,
     search: str | None = None,
     status: str | None = None,
@@ -344,16 +366,17 @@ def list_enquiries(
         created_to=to,
         search=search,
     )
+    records = sales_managers.leads_in(records, sales_managers.project_ids(db, ctx.admin))
     return {"records": sorted(records, key=lambda e: e["CreatedDate"], reverse=True)}
 
 
 @router.get("/projects")
-def list_projects(ctx: Admin, db: Db, sf: Salesforce):
-    """Projects Salesforce makes available to the app, with who can see each one and the admin's media."""
+def list_projects(ctx: Reviewer, db: Db, sf: Salesforce):
+    """Projects Salesforce makes available to the app (a sales manager's own), with who can see each one and its media."""
+    mine = sales_managers.project_ids(db, ctx.admin)
     access = access_by_project(db)
     media = media_by_project(db)
-    managers = lead_approvals.managers_by_project(db)
-    hods = lead_approvals.hods_by_project(db)
+    managers = sales_managers.by_project(db)
     return {
         "records": [
             {
@@ -363,11 +386,11 @@ def list_projects(ctx: Admin, db: Db, sf: Salesforce):
                 "Project_Type__c": p.get("Project_Type__c"),
                 "access": access.get(p["Id"], Access()).as_json(),
                 "media": {**media_json(media.get(p["Id"])), "salesforceImageUrl": p.get("Cover_Image_URL__c")},
-                # They approve the project's leads, as every admin can.
-                "hods": [lead_approvals.hod_json(h) for h in hods.get(p["Id"], [])],
-                "salesManagers": [lead_approvals.manager_json(m) for m in managers.get(p["Id"], [])],
+                # They run the project: approve its leads, as every admin can, and upload its content.
+                "salesManagers": [sales_managers.as_json(m) for m in managers.get(p["Id"], [])],
             }
             for p in sf.list_projects()
+            if mine is None or p["Id"] in mine
         ]
     }
 
@@ -379,6 +402,13 @@ def _project_or_404(sf: Salesforce, project_id: str) -> Record:
     return project
 
 
+def _my_project(db: Db, sf: Salesforce, ctx: Reviewer, project_id: str) -> Record:
+    """A project this user may change the content of: any for admins, their own for sales managers."""
+    if not sales_managers.has_project(db, ctx.admin, project_id):
+        raise HTTPException(404, "Project not found, or it isn't one of yours.")
+    return _project_or_404(sf, project_id)
+
+
 def _media_response(db: Db, project: Record) -> dict:
     return {"Id": project["Id"], "media": media_json(media_by_project(db).get(project["Id"]))}
 
@@ -387,9 +417,9 @@ MediaKind = Literal["icon", "cover"]
 
 
 @router.put("/projects/{project_id}/media/{kind}")
-async def upload_project_image(project_id: str, kind: MediaKind, ctx: Admin, db: Db, sf: Salesforce, file: UploadFile = File(...)):
+async def upload_project_image(project_id: str, kind: MediaKind, ctx: Reviewer, db: Db, sf: Salesforce, file: UploadFile = File(...)):
     """Uploads the project's icon (logo) or cover image: PNG, JPG or WebP."""
-    project = _project_or_404(sf, project_id)
+    project = _my_project(db, sf, ctx, project_id)
     limit = (get_settings().media_icon_max_kb if kind == "icon" else get_settings().media_cover_max_kb) * 1024
     data = await file.read(limit + 1)  # never read more than the limit
     try:
@@ -401,8 +431,8 @@ async def upload_project_image(project_id: str, kind: MediaKind, ctx: Admin, db:
 
 
 @router.delete("/projects/{project_id}/media/{kind}")
-def delete_project_image(project_id: str, kind: MediaKind, ctx: Admin, db: Db, sf: Salesforce):
-    project = _project_or_404(sf, project_id)
+def delete_project_image(project_id: str, kind: MediaKind, ctx: Reviewer, db: Db, sf: Salesforce):
+    project = _my_project(db, sf, ctx, project_id)
     remove_image(db, project, kind, ctx.admin)
     db.commit()
     return _media_response(db, project)
@@ -419,15 +449,58 @@ class VideosIn(BaseModel):
 
 
 @router.put("/projects/{project_id}/videos")
-def update_project_videos(project_id: str, body: VideosIn, ctx: Admin, db: Db, sf: Salesforce):
+def update_project_videos(project_id: str, body: VideosIn, ctx: Reviewer, db: Db, sf: Salesforce):
     """Replaces the project's video links (YouTube, Vimeo, ...), in order."""
-    project = _project_or_404(sf, project_id)
+    project = _my_project(db, sf, ctx, project_id)
     try:
         set_videos(db, project, [v.model_dump() for v in body.videos], ctx.admin)
     except MediaError as e:
         raise HTTPException(400, str(e)) from None
     db.commit()
     return _media_response(db, project)
+
+
+ContentKind = Literal["scheme", "photo", "document", "video"]
+
+
+@router.get("/projects/{project_id}/content")
+def list_project_content(project_id: str, ctx: Reviewer, db: Db, sf: Salesforce):
+    """Schemes, photos, documents and videos uploaded for the project, newest first (expired schemes too)."""
+    _my_project(db, sf, ctx, project_id)
+    return {"records": [project_content.as_json(db, i) for i in project_content.for_project(db, project_id)]}
+
+
+@router.post("/projects/{project_id}/content", status_code=201)
+def add_project_content(
+    project_id: str, ctx: Reviewer, db: Db, sf: Salesforce,
+    kind: Annotated[ContentKind, Form()],
+    title: Annotated[str, Form(max_length=150)] = "",
+    description: Annotated[str, Form(max_length=2000)] = "",
+    validUntil: Annotated[str, Form(max_length=10)] = "",
+    file: UploadFile | None = File(default=None),
+):
+    """Brokers who can see the project see it straight away. A scheme can be text only; the rest need a file."""
+    project = _my_project(db, sf, ctx, project_id)
+    try:
+        item = project_content.add(
+            db, project, ctx.admin, kind=kind, title=title, description=description, valid_until=validUntil,
+            file=file.file if file else None, filename=(file.filename if file else None) or "", size=(file.size if file else None) or 0,
+        )
+    except MediaError as e:
+        raise HTTPException(400, str(e)) from None
+    db.commit()
+    return project_content.as_json(db, item)
+
+
+@router.delete("/projects/{project_id}/content/{content_id}", status_code=204)
+def delete_project_content(project_id: str, content_id: str, ctx: Reviewer, db: Db, sf: Salesforce):
+    project = _my_project(db, sf, ctx, project_id)
+    item = db.get(ProjectContent, content_id)
+    if not item or item.sf_project_id != project["Id"]:
+        raise HTTPException(404, "Already removed.")
+    name = project_content.remove(db, project, item, ctx.admin)
+    db.commit()
+    project_content.delete_file(name)
 
 
 class ProjectAccessIn(BaseModel):
@@ -452,46 +525,27 @@ def update_project_access(project_id: str, body: ProjectAccessIn, ctx: Admin, db
     return {"Id": project["Id"], "access": access.as_json()}
 
 
-class SalesManagerIn(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
-    email: EmailStr
-
-
 class SalesManagersIn(BaseModel):
-    managers: list[SalesManagerIn] = Field(default_factory=list, max_length=lead_approvals.MAX_MANAGERS)
+    managerIds: list[int] = Field(default_factory=list, max_length=100)
 
 
 @router.put("/projects/{project_id}/sales-managers")
 def update_sales_managers(project_id: str, body: SalesManagersIn, ctx: Admin, db: Db, sf: Salesforce):
-    """Replaces the project's sales managers, who approve its leads along with the admins (none = admins only).
-    Leads already waiting keep the links already emailed."""
-    project = _project_or_404(sf, project_id)
-    rows = lead_approvals.set_managers(db, project, [(m.name, str(m.email)) for m in body.managers], ctx.admin)
-    db.commit()
-    return {"Id": project["Id"], "salesManagers": [lead_approvals.manager_json(m) for m in rows]}
-
-
-class ProjectHodsIn(BaseModel):
-    hodIds: list[int] = Field(default_factory=list, max_length=100)
-
-
-@router.put("/projects/{project_id}/hods")
-def update_project_hods(project_id: str, body: ProjectHodsIn, ctx: Admin, db: Db, sf: Salesforce):
-    """Replaces the HODs who are emailed the project's leads and see them in the portal. Leads already waiting show up
-    in the portal for a new HOD, without an email."""
+    """Replaces the project's sales managers (none = admins only). Leads already waiting show up in the portal for a new
+    one, without an email."""
     project = _project_or_404(sf, project_id)
     try:
-        hods = lead_approvals.set_hods(db, project, set(body.hodIds), ctx.admin)
+        managers = sales_managers.set_for_project(db, project, set(body.managerIds), ctx.admin)
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
     db.commit()
-    return {"Id": project["Id"], "hods": [lead_approvals.hod_json(h) for h in hods]}
+    return {"Id": project["Id"], "salesManagers": [sales_managers.as_json(m) for m in managers]}
 
 
 @router.get("/lead-requests")
 def list_lead_requests(ctx: Reviewer, db: Db, sf: Salesforce, status: Annotated[str, Query(pattern="^(Pending|Approved|Rejected)?$")] = "Pending"):
     """Leads waiting for approval (duplicates flagged, with the customer's history) or decided. `status` empty = all.
-    HODs get those of their projects."""
+    Sales managers get those of their projects."""
     requests = [r for r in lead_approvals.list_requests(db, status or None) if lead_approvals.may_review(db, ctx.admin, r)]
     waiting = {r.mobile for r in requests if r.status == lead_approvals.PENDING}
     refresh_customers(db, sf, waiting)
@@ -502,7 +556,7 @@ def list_lead_requests(ctx: Reviewer, db: Db, sf: Salesforce, status: Annotated[
             return None
         items = lead_approvals.customer_leads(db, sf, r.mobile, leads, r)
         for d in items:
-            # Waiting ones in a project this HOD doesn't cover are shown, but not theirs to decide.
+            # Waiting ones in a project this sales manager doesn't cover are shown, but not theirs to decide.
             d["canDecide"] = d["kind"] == "request" and d["active"] and lead_approvals.may_review(db, ctx.admin, lead_approvals.get(db, d["id"]))
         return items
 

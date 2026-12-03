@@ -2,7 +2,7 @@
 // see src/api/mappers.ts for the Salesforce field translation.
 
 /**
- * Partner_Status__c. A registration from the app waits here as Pending Approval; when an admin or HOD
+ * Partner_Status__c. A registration from the app waits here as Pending Approval; when an admin or sales manager
  * approves it, the account is created in Salesforce and the broker is Active. If Salesforce doesn't take
  * it, it stays Approved with `syncError` set until an admin retries.
  */
@@ -133,18 +133,29 @@ export interface ProjectMedia {
 
 export type MediaKind = 'icon' | 'cover';
 
-/** Emailed every lead for a project, to approve or reject it (as admins are). Not a portal login. */
-export interface SalesManager {
-  id?: number;
+/** A sales manager assigned to a project: approves its leads and keeps its content up to date. */
+export interface ProjectManager {
+  id: number;
   name: string;
   email: string;
 }
 
-/** An HOD who approves a project's leads. */
-export interface ProjectHod {
-  id: number;
-  name: string;
-  email: string;
+export type ContentKind = 'scheme' | 'photo' | 'document' | 'video';
+
+/** A scheme, photo, document or video uploaded for a project, shown to brokers in the app. */
+export interface ProjectContent {
+  id: string;
+  kind: ContentKind;
+  title: string;
+  description?: string | null;
+  /** A scheme's last day, YYYY-MM-DD. */
+  validUntil?: string | null;
+  expired: boolean;
+  url?: string;
+  extension?: string | null;
+  size?: number | null;
+  createdAt: string;
+  createdBy?: string | null;
 }
 
 /** A project Salesforce makes available to the app, with the admin's visibility setting and media. */
@@ -153,9 +164,8 @@ export interface ProjectWithAccess extends ProjectRef {
   projectType?: string;
   access: ProjectAccess;
   media: ProjectMedia;
-  /** Who approve its leads besides the admins. */
-  hods: ProjectHod[];
-  salesManagers: SalesManager[];
+  /** Who run it: approve its leads (as admins can) and upload its content. */
+  salesManagers: ProjectManager[];
 }
 
 export type LeadRequestStatus = 'Pending' | 'Approved' | 'Rejected';
@@ -414,22 +424,23 @@ export interface LeadForm {
   customized: boolean;
 }
 
-/** An HOD: emailed Approve/Deny links for every new broker registration. No portal login. */
-export interface Hod {
+/** Runs one or more projects. Emailed registrations and their projects' leads; with a password, also uses the portal. */
+export interface SalesManager {
   id: number;
   name: string;
   email: string;
   createdAt?: string;
-  /** Can also sign in to the portal (Approvals only). */
+  /** Can also sign in to the portal, limited to their projects. */
   hasPassword?: boolean;
+  projectIds: string[];
 }
 
 export interface AdminUser {
   id: string;
   name: string;
   email: string;
-  /** "hod" users see only Approvals (registrations waiting for their first approval). Older sessions: admin. */
-  role?: 'admin' | 'hod';
+  /** Sales managers only see their projects, and no settings. Older sessions: admin. */
+  role?: 'admin' | 'sales_manager';
 }
 
 export interface AdminSession {

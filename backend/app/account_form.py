@@ -13,7 +13,7 @@ Profession__c = Channel Partner), are never form fields.
 RERA: a broker gives their RERA number, or the application number while RERA hasn't approved them yet (app/rera.py).
 
 The same definition drives the app's registration form, the account POST, the broker's Profile tab, the
-portal's broker details and the HOD email.
+portal's broker details and the sales manager email.
 """
 
 import json
@@ -280,7 +280,7 @@ def display_rows(fields: list[AccountField], record: dict[str, Any]) -> list[dic
 
 
 def summary(rows: list[dict[str, str]]) -> list[tuple[str, str]]:
-    """display_rows as (label, value) pairs, for emails and the HOD review page."""
+    """display_rows as (label, value) pairs, for emails and the sales manager review page."""
     return [(r["label"], r["value"]) for r in rows]
 
 

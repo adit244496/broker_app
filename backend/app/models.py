@@ -9,14 +9,14 @@ from app.db import Base, utcnow
 
 
 ADMIN = "admin"
-HOD = "hod"
+SALES_MANAGER = "hod"
 
 
 class AdminUser(Base):
     """
-    Staff. "admin" runs the portal. "hod" approves new broker registrations and leads (as admins do), from the
-    email links or by signing in to the portal (Approvals only) once an admin has set a password for them
-    (empty password_hash = email links only).
+    Staff. "admin" runs the portal. "hod" is a sales manager (app/sales_managers.py): approves broker registrations and
+    the leads of their projects from the email links, or in the portal, limited to their projects, once an admin has
+    set a password for them (empty password_hash = email links only).
     """
 
     __tablename__ = "admin_users"
@@ -112,7 +112,7 @@ class AppSetting(Base):
 
 class ReviewLink(Base):
     """
-    An Approve/Deny link emailed to one reviewer (HOD or admin) for one registration. Only the token's hash is
+    An Approve/Deny link emailed to one reviewer (sales manager or admin) for one registration. Only the token's hash is
     stored; it works once and expires. The first decision retires every open link for the registration.
     """
 
@@ -121,7 +121,7 @@ class ReviewLink(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     sf_account_id: Mapped[str] = mapped_column(String(18), index=True)
-    hod_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id"))  # the reviewer: an HOD or an admin
+    hod_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id"))  # the reviewer: a sales manager or an admin
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -177,7 +177,7 @@ class ProjectMedia(Base):
 
 class Registration(Base):
     """
-    A broker's self-registration, held here until an HOD or admin decides. Salesforce only gets the
+    A broker's self-registration, held here until a sales manager or admin decides. Salesforce only gets the
     Channel Partner account once it's approved (created as Approved, Type Partner, Is Broker Yes);
     rejected registrations never reach Salesforce.
     """
@@ -191,7 +191,7 @@ class Registration(Base):
     email: Mapped[str] = mapped_column(String(254), index=True)
     # "Pending Approval" | "Approved" | "Rejected"
     status: Mapped[str] = mapped_column(String(30), default="Pending Approval")
-    # These three are from the former two-step approval (HOD, then admin). Either one decides now; not used any more.
+    # These three are from the former two-step approval (sales manager, then admin). Either one decides now; not used any more.
     stage: Mapped[str] = mapped_column(String(10), default="hod")
     hod_approved_by: Mapped[str | None] = mapped_column(String(255))
     hod_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -289,10 +289,7 @@ class SiteVisitEvent(Base):
 
 
 class ProjectSalesManager(Base):
-    """
-    A sales manager an admin set for a project: emailed every lead brokers submit for it, to approve or reject (as
-    the admins are). Not a portal login.
-    """
+    """Former email-only contacts of a project. Converted to sales managers on start (sales_managers.merge_contacts)."""
 
     __tablename__ = "project_sales_managers"
 
@@ -304,12 +301,30 @@ class ProjectSalesManager(Base):
 
 
 class ProjectHod(Base):
-    """An HOD who approves a project's leads (Projects -> Approvers). Registrations aren't per project: every HOD gets those."""
+    """A sales manager assigned to a project (app/sales_managers.py)."""
 
     __tablename__ = "project_hods"
 
     sf_project_id: Mapped[str] = mapped_column(String(18), primary_key=True)
     hod_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id"), primary_key=True, index=True)
+
+
+class ProjectContent(Base):
+    """A photo, document, scheme or video uploaded for a project (app/project_content.py)."""
+
+    __tablename__ = "project_content"
+
+    id: Mapped[str] = mapped_column(String(24), primary_key=True)
+    sf_project_id: Mapped[str] = mapped_column(String(18), index=True)
+    kind: Mapped[str] = mapped_column(String(10))  # scheme | photo | document | video
+    title: Mapped[str] = mapped_column(String(150))
+    description: Mapped[str | None] = mapped_column(Text)
+    valid_until: Mapped[str | None] = mapped_column(String(10))  # a scheme's last day, YYYY-MM-DD
+    file: Mapped[str | None] = mapped_column(String(64))  # name in the media folder; a scheme can be text only
+    extension: Mapped[str | None] = mapped_column(String(5))
+    size: Mapped[int | None] = mapped_column(Integer)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("admin_users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class LeadRequest(Base):
@@ -351,7 +366,7 @@ class LeadRequest(Base):
 
 
 class LeadReviewLink(Base):
-    """An Approve/Reject link emailed to one admin, HOD or sales manager for one lead request. Hash only; works once, expires."""
+    """An Approve/Reject link emailed to one admin or sales manager for one lead request. Hash only; works once, expires."""
 
     __tablename__ = "lead_review_links"
 
@@ -360,7 +375,7 @@ class LeadReviewLink(Base):
     request_id: Mapped[str] = mapped_column(String(18), ForeignKey("lead_requests.id"), index=True)
     manager_name: Mapped[str] = mapped_column(String(200))
     manager_email: Mapped[str] = mapped_column(String(254))
-    admin_id: Mapped[int | None] = mapped_column(Integer)  # set when the reviewer is an admin or HOD
+    admin_id: Mapped[int | None] = mapped_column(Integer)  # set when the reviewer is an admin or sales manager
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

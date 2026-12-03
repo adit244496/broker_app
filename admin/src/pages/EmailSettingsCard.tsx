@@ -31,7 +31,7 @@ function statusOf(s: EmailSettings): SectionStatus {
 
 interface Props {
   onStatus: (s: SectionStatus) => void;
-  /** Whether emails can be sent: HOD approvals depend on it. */
+  /** Whether emails can be sent: approval emails depend on it. */
   onReady: (ready: boolean) => void;
 }
 

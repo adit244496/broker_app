@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 
 from app.db import Base, SessionLocal, add_missing_columns, engine
 from app.models import AdminUser
+from app.sales_managers import merge_contacts
 from app.security import hash_password
 
 MIN_PASSWORD = 8
@@ -21,6 +22,8 @@ MIN_PASSWORD = 8
 def init_db() -> None:
     Base.metadata.create_all(engine)
     add_missing_columns()
+    with SessionLocal() as db:
+        merge_contacts(db)
     print("Tables created.")
 
 

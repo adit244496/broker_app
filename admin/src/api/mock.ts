@@ -17,7 +17,6 @@ import type {
   Enquiry,
   EnquiryFilters,
   EnquiryStatus,
-  Hod,
   LeadField,
   AccountField,
   AccountForm,
@@ -31,7 +30,9 @@ import type {
   ProjectWithAccess,
   LeadRequest,
   LeadRequestStatus,
-  ProjectHod,
+  ContentKind,
+  ProjectContent,
+  ProjectManager,
   SalesManager,
 } from '@/types';
 import { ENQUIRY_STATUSES } from '@/types';
@@ -309,8 +310,11 @@ const ACCOUNT_SECTIONS = { business: 'Business', contact: 'Contact' } as const;
 const CORE_ACCOUNT_KEYS = ['account_name', 'email', 'mobile'];
 let accountForm: AccountForm = { fields: defaultAccountFields(), coreKeys: CORE_ACCOUNT_KEYS, sections: ACCOUNT_SECTIONS, customized: false };
 
-let hods: Hod[] = [];
-let nextHodId = 1;
+let managers: SalesManager[] = [];
+let nextManagerId = 1;
+let projectContent: (ProjectContent & { projectId: string })[] = [];
+const managersOf = (projectId: string): ProjectManager[] =>
+  managers.filter((m) => m.projectIds.includes(projectId)).map(({ id, name, email }) => ({ id, name, email }));
 let emailSettings: EmailSettings = { source: 'none', configured: false, hasPassword: false };
 const LEAD_STATUSES = ['New', 'Working', 'Follow up', 'Unanswered', 'Not Reachable', 'Nurturing', 'Visit confirmed', 'Qualified', 'Unqualified', 'DND', 'No action needed'];
 const OPPORTUNITY_STAGES = ['Qualification', 'Needs Analysis', 'Leased', 'Open', 'Proposal', 'Negotiation', 'Site Visit', 'Visit Confirmed', 'Visit Done', 'Revisit', 'Booked', 'Blocked', 'Booking Cancelled', 'Closed Lost', 'Closed Won'];
@@ -629,33 +633,40 @@ export const mock = {
     return structuredClone(leadForm);
   },
 
-  async listHods(): Promise<Hod[]> {
+  async listSalesManagers(): Promise<SalesManager[]> {
     await delay(200);
     requireAdmin();
-    return [...hods];
+    return managers.map((m) => ({ ...m }));
   },
 
-  async addHod(name: string, email: string, password?: string): Promise<Hod> {
+  async addSalesManager(name: string, email: string, password?: string): Promise<SalesManager> {
     await delay(400);
     requireAdmin();
     const address = email.trim().toLowerCase();
-    if (hods.some((h) => h.email === address)) throw new Error('This HOD is already on the list.');
-    const hod = { id: nextHodId++, name: name.trim(), email: address, createdAt: new Date().toISOString(), hasPassword: !!password };
-    hods = [...hods, hod].sort((x, y) => x.name.localeCompare(y.name));
-    return hod;
+    if (managers.some((m) => m.email === address)) throw new Error('This sales manager is already on the list.');
+    const manager = { id: nextManagerId++, name: name.trim(), email: address, createdAt: new Date().toISOString(), hasPassword: !!password, projectIds: [] };
+    managers = [...managers, manager].sort((x, y) => x.name.localeCompare(y.name));
+    return manager;
   },
 
-  async setHodPassword(id: number, password: string) {
+  async setManagerProjects(id: number, projectIds: string[]): Promise<SalesManager> {
+    await delay(300);
+    requireAdmin();
+    managers = managers.map((m) => (m.id === id ? { ...m, projectIds } : m));
+    return managers.find((m) => m.id === id)!;
+  },
+
+  async setSalesManagerPassword(id: number, password: string) {
     await delay(300);
     requireAdmin();
     if (password.length < 8) throw new Error('Use at least 8 characters.');
-    hods = hods.map((h) => (h.id === id ? { ...h, hasPassword: true } : h));
+    managers = managers.map((m) => (m.id === id ? { ...m, hasPassword: true } : m));
   },
 
-  async removeHod(id: number) {
+  async removeSalesManager(id: number) {
     await delay(300);
     requireAdmin();
-    hods = hods.filter((h) => h.id !== id);
+    managers = managers.filter((m) => m.id !== id);
   },
 
   async testEmail(to?: string) {
@@ -681,8 +692,7 @@ export const mock = {
         projectType: 'Residential',
         access: a ? { restricted: a.restricted, brokerIds: [...a.brokerIds] } : { restricted: false, brokerIds: [] },
         media: mediaFor(p.id),
-        hods: (projectHods.get(p.id) ?? []).filter((h) => hods.some((x) => x.id === h.id)),
-        salesManagers: (salesManagers.get(p.id) ?? []).map((m) => ({ ...m })),
+        salesManagers: managersOf(p.id),
       };
     });
   },
@@ -734,25 +744,46 @@ export const mock = {
     return { ...saved, brokerIds: [...saved.brokerIds] };
   },
 
-  async setProjectHods(id: string, hodIds: number[]): Promise<ProjectHod[]> {
+  async setProjectManagers(id: string, managerIds: number[]): Promise<ProjectManager[]> {
     await delay(300);
     requireAdmin();
-    const saved = hods.filter((h) => hodIds.includes(h.id)).map(({ id: hodId, name, email }) => ({ id: hodId, name, email }));
-    projectHods.set(id, saved);
-    return saved;
+    managers = managers.map((m) => {
+      const others = m.projectIds.filter((p) => p !== id);
+      return { ...m, projectIds: managerIds.includes(m.id) ? [...others, id] : others };
+    });
+    return managersOf(id);
   },
 
-  async setSalesManagers(id: string, managers: SalesManager[]): Promise<SalesManager[]> {
-    await delay(400);
+  async listProjectContent(id: string): Promise<ProjectContent[]> {
+    await delay(200);
     requireAdmin();
-    if (!projects.some((p) => p.id === id)) throw new Error('Project not found');
-    const seen = new Set<string>();
-    const saved = managers
-      .map((m) => ({ name: m.name.trim(), email: m.email.trim().toLowerCase() }))
-      .filter((m) => !seen.has(m.email) && seen.add(m.email))
-      .map((m, i) => ({ ...m, id: Date.now() + i }));
-    salesManagers.set(id, saved);
-    return saved.map((m) => ({ ...m }));
+    return projectContent.filter((c) => c.projectId === id);
+  },
+
+  async addProjectContent(id: string, item: { kind: ContentKind; title: string; description?: string; validUntil?: string; file?: File }) {
+    await delay(500);
+    requireAdmin();
+    const added: ProjectContent & { projectId: string } = {
+      projectId: id,
+      id: `C${Date.now()}${Math.random()}`,
+      kind: item.kind,
+      title: item.title.trim() || (item.file?.name.replace(/\.[^.]+$/, '') ?? ''),
+      description: item.description,
+      validUntil: item.validUntil || null,
+      expired: false,
+      url: item.file ? URL.createObjectURL(item.file) : undefined,
+      extension: item.file?.name.split('.').pop(),
+      size: item.file?.size,
+      createdAt: new Date().toISOString(),
+      createdBy: session!.user.name,
+    };
+    projectContent = [added, ...projectContent];
+  },
+
+  async removeProjectContent(item: string) {
+    await delay(300);
+    requireAdmin();
+    projectContent = projectContent.filter((c) => c.id !== item);
   },
 
   async listLeadRequests(status: LeadRequestStatus | ''): Promise<LeadRequest[]> {
@@ -790,8 +821,6 @@ function rejectWaiting(mobile: string) {
   return others.length;
 }
 
-const salesManagers = new Map<string, SalesManager[]>();
-const projectHods = new Map<string, ProjectHod[]>();
 
 // A new lead and a duplicate waiting for approval, so the Leads page shows what they look like.
 const leadRequests: LeadRequest[] = [

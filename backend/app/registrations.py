@@ -1,9 +1,9 @@
 """
-Broker self-registrations waiting for an HOD or admin. They live in our database, not Salesforce:
+Broker self-registrations waiting for a sales manager or admin. They live in our database, not Salesforce:
 Salesforce gets the Channel Partner account only once a registration is approved.
 
 Elsewhere a registration is handled as a partner record (`as_partner`) with an Id starting "REG", so
-status checks, HOD emails, review links and the admin Approvals page treat both kinds the same way.
+status checks, sales manager emails, review links and the admin Approvals page treat both kinds the same way.
 """
 
 import json

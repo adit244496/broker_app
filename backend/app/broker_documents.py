@@ -1,5 +1,5 @@
 """
-Documents a broker uploads with their registration, one per number (RERA, RERA application, PAN, GSTIN), so HODs and
+Documents a broker uploads with their registration, one per number (RERA, RERA application, PAN, GSTIN), so sales managers and
 admins can check the numbers against them. They hold personal data, so they're kept in the database rather than in the
 public media folder, and only reviewers can open them (portal login, or the link in their approval email).
 

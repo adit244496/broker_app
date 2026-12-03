@@ -190,7 +190,7 @@ leads whose Opportunity stage is Booked or Closed Won (Booking Cancelled doesn't
 **3. Leads.** Nothing a broker submits goes to Salesforce until it's approved (`app/lead_approvals.py`):
 
 1. `POST /enquiries` keeps the lead in our `lead_requests` table ("LRQ…" Id, shown to the broker as "Awaiting approval")
-   and emails every active admin, and the project's HODs and sales managers (portal: Projects → Approvers), all its details
+   and emails every active admin and the project's sales managers (portal: Projects → Sales managers) all its details
    with Approve/Reject links (`/lead-review`). Admins can also decide on the portal's Leads page. The first decision
    counts. Without working SMTP no emails go out, and only the portal works.
 2. **Duplicates** (same mobile number, any project or broker) are always accepted from the broker. The email, the review
@@ -267,14 +267,14 @@ Approval_Status__c, RecordTypeId, OwnerId and Profession__c are set by the backe
 
 The same definition drives the app's registration screen, the account POST on approval, the fields read from
 Salesforce for each partner (unknown names are skipped, so a typo can't break login), the broker's Profile tab
-(`details` in `/me`), the portal's broker details and the HOD email and review page. A new field must also be mapped
+(`details` in `/me`), the portal's broker details and the registration email and review page. A new field must also be mapped
 in Salesforce's endpoint (ask the Salesforce team for its JSON key) before it's added here. Defaults are in
 `app/account_form.py` (the Salesforce team's spec of 7 Nov 2026).
 
 ## Registration and approval
 
 A registration from the app is stored in our database (`registrations` table, Id `REG…`) as Pending Approval.
-Nothing goes to Salesforce until an HOD or admin approves it. Approval POSTs the Channel Partner account to
+Nothing goes to Salesforce until a sales manager or admin approves it. Approval POSTs the Channel Partner account to
 `SALESFORCE_BROKER_ACCOUNTS_ENDPOINT` (`/services/apexrest/v1/broker-accounts`) with the account form's fields under
 their endpoint keys (accountName, cpMobile (10 digits), cpEmail, reraNo, countryCode, phone, pan, gstin, cpAddress by
 default; billing and shipping addresses aren't accepted by Salesforce, so they aren't collected), recordTypeId = the
@@ -293,7 +293,7 @@ created in Salesforce as Pending Approval before this change are still approved 
 
 A broker gives their **RERA number**, or the **RERA application number** while RERA hasn't approved them yet (`app/rera.py`;
 switch the field off in the account form to insist on the number). With only an application number they can be approved
-and log in, but `GET /lead-form` and `POST /enquiries` answer 403 until an HOD or admin records the RERA number on the
+and log in, but `GET /lead-form` and `POST /enquiries` answer 403 until a sales manager or admin records the RERA number on the
 portal's Approvals page (`GET /admin/rera-pending`, `POST /admin/brokers/{id}/rera`). Salesforce has no endpoint to update an
 account, so the number must be entered there by hand.
 
@@ -301,22 +301,32 @@ For each number (RERA, RERA application, PAN, GSTIN) the broker can upload a PDF
 (`app/broker_documents.py`). The app sends each file to `POST /auth/register/documents` (no login yet, rate limited) and names
 the returned token in the registration. Files are kept in the database (`broker_documents`), never in the public media
 folder; only reviewers open them, in the portal (`GET /admin/documents/{id}`) or from their approval email while the
-registration is undecided (`GET /hod/document`). Files never submitted are deleted after a day.
+registration is undecided (`GET /broker-review/document`). Files never submitted are deleted after a day.
 
-## Approval by email: HOD or admin
+## Sales managers
 
-Admins list HODs in the portal (**Settings → HOD approvers**: name + email, and optionally a portal password).
-An HOD with a password can sign in to the portal, where they see only **Approvals** (registrations, new leads and RERA
-numbers waiting) and **Change password**; every other admin endpoint refuses HOD sessions. Admins set or reset an
-HOD's password (`PUT /admin/settings/hods/{id}/password`), and any portal user changes their own
-(`POST /admin/auth/password`, current password required, 8+ characters); both sign the user out elsewhere.
+Sales managers (formerly called HODs; role `hod` in the database) run one or more projects, and a project can have several
+(`app/sales_managers.py`). Admins add them in **Settings → Sales managers** (name, email, projects, and optionally a portal
+password), or pick them per project in **Projects → Sales managers**. The former email-only contacts of a project are
+converted to sales managers when the server starts or `init-db` runs.
 
-When a broker registers, every HOD and every active admin is emailed the details with **Approve** and **Deny** buttons.
-Either can decide, there or in the portal, and the first decision counts: approving creates the account in Salesforce,
-and after a rejection nothing reaches Salesforce. New leads work the same way, but only go to the HODs
-assigned to the project (portal: Projects → Approvers, several per project), besides the admins and sales managers. A button opens
-`GET /hod/review` (shows the registration only; mail scanners that open links decide nothing); the reviewer confirms
-on that page (`POST /hod/review`, a reason is required to deny). Every decision is audited and retires the open links
+- **Emails:** every new broker registration, and the new leads of their projects, with Approve and Deny buttons.
+- **Portal** (with a password): Overview, Brokers, Approvals, Leads and Projects, like an admin, but only with the leads of
+  their projects and the brokers who have leads there. Registrations, and brokers waiting for a RERA number, aren't tied to a
+  project: every sales manager sees those. Settings, who can see a project and who runs it stay with the admins.
+- **Project content** (`app/project_content.py`, `/admin/projects/{id}/content`): schemes (text and/or a file, optional last
+  day), photos, documents (PDF, Office, images) and videos (MP4/MOV up to 50 MB, or a YouTube link). Brokers see them in the
+  app's project page. Files go to `MEDIA_DIR` under unguessable public names, as brokers share them with customers. nginx
+  needs `client_max_body_size 60m`.
+
+Admins set or reset a sales manager's password (`PUT /admin/settings/sales-managers/{id}/password`), and any portal user
+changes their own (`POST /admin/auth/password`, current password required, 8+ characters); both sign the user out elsewhere.
+
+When a broker registers, every sales manager and every active admin is emailed the details with **Approve** and **Deny**
+buttons. Either can decide, there or in the portal, and the first decision counts: approving creates the account in
+Salesforce, and after a rejection nothing reaches Salesforce. New leads work the same way, for the project's sales managers. A button opens
+`GET /broker-review/review` (shows the registration only; mail scanners that open links decide nothing); the reviewer confirms
+on that page (`POST /broker-review/review`, a reason is required to deny). Every decision is audited and retires the open links
 for that registration. Links are single-use, stored only as hashes, and expire after `REVIEW_LINK_DAYS` (7). Links use
 `PUBLIC_BASE_URL`, which must be this backend's public address.
 

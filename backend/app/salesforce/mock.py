@@ -169,7 +169,7 @@ class MockSalesforce:
 
     def create_partner(self, fields: Record, endpoint_keys: dict[str, str] | None = None) -> Record:
         account_id = "001" + secrets.token_hex(6).upper()
-        # Created already approved (after an HOD/admin decision) = active, like the live org with no "added" field.
+        # Created already approved (after a sales manager/admin decision) = active, like the live org with no "added" field.
         approved = fields.get("Approval_Status__c") == APPROVED
         self._partners[account_id] = {
             **fields,

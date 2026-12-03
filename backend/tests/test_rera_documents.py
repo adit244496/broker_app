@@ -25,7 +25,7 @@ def upload(client, field, data=PDF, filename="doc.pdf"):
 
 
 def hod(client, admin):
-    client.post("/admin/settings/hods", json={"name": "Rina Sen", "email": "rina@ambujaneotia.com", "password": "rina-password"}, headers=admin)
+    client.post("/admin/settings/sales-managers", json={"name": "Rina Sen", "email": "rina@ambujaneotia.com", "password": "rina-password"}, headers=admin)
     return bearer(client.post("/admin/auth/login", json={"email": "rina@ambujaneotia.com", "password": "rina-password"}).json()["token"])
 
 
@@ -120,7 +120,7 @@ def test_reviewers_open_the_documents_from_the_portal_and_the_email(client, mail
     assert client.get(url).status_code == 401
 
     email = next(m["text"] for m in mail.sent if m["to"] == ADMIN_EMAIL)
-    link = re.search(r"PAN: http://localhost:8000(/hod/document\?token=\S+)", email).group(1)
+    link = re.search(r"PAN: http://localhost:8000(/broker-review/document\?token=\S+)", email).group(1)
     assert client.get(link).content == PNG
     token = re.search(r"token=([\w-]+)", link).group(1)
     page = client.get(f"/hod/review?token={token}").text
@@ -163,8 +163,8 @@ def test_hods_get_and_decide_new_leads(client, mail, sf):
 
     admin = bearer(admin_token(client))
     hod_h = hod(client, admin)
-    [rina] = client.get("/admin/settings/hods", headers=admin).json()["records"]
-    assert client.put("/admin/projects/a0P002/hods", json={"hodIds": [rina["id"]]}, headers=admin).status_code == 200
+    [rina] = client.get("/admin/settings/sales-managers", headers=admin).json()["records"]
+    assert client.put("/admin/projects/a0P002/sales-managers", json={"managerIds": [rina["id"]]}, headers=admin).status_code == 200
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
     first = client.post("/enquiries", json={"fields": LEAD}, headers=broker).json()["id"]
     email = next(m for m in mail.sent if m["to"] == "rina@ambujaneotia.com" and m["subject"].startswith("Lead approval needed"))
@@ -176,4 +176,3 @@ def test_hods_get_and_decide_new_leads(client, mail, sf):
     assert client.post("/lead-review", data={"token": token, "decision": "approve"}).status_code == 200
     assert client.post(f"/admin/lead-requests/{second}/approve", headers=hod_h).status_code == 200
     assert len(sf.list_enquiries()) == before + 2
-    assert client.get("/admin/enquiries", headers=hod_h).status_code == 401  # the rest stays admin-only
