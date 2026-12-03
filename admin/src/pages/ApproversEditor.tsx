@@ -1,27 +1,30 @@
 import { useState } from 'react';
-import { projectApi } from '@/api/services';
-import { Card } from '@/components/ui';
-import type { ProjectWithAccess, SalesManager } from '@/types';
+import { Link } from 'react-router';
+import { projectApi, settingsApi } from '@/api/services';
+import { Card, ErrorState, Loading } from '@/components/ui';
+import { useAsync } from '@/hooks/useAsync';
+import type { ProjectHod, ProjectWithAccess, SalesManager } from '@/types';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX = 20;
 
-/** "Admins and HODs", "Neha Ghosh", "Neha Ghosh + 1". */
-export function managersLabel(managers: SalesManager[]) {
-  const [first, ...rest] = managers;
-  if (!first) return 'Admins and HODs';
-  return rest.length ? `${first.name} + ${rest.length}` : first.name;
+export interface Approvers {
+  hods: ProjectHod[];
+  salesManagers: SalesManager[];
 }
 
-export function SalesManagersEditor({
+/** Who approves a project's leads besides the admins: its HODs, and sales managers (email only). */
+export function ApproversEditor({
   project,
   onCancel,
   onSaved,
 }: {
   project: ProjectWithAccess;
   onCancel: () => void;
-  onSaved: (managers: SalesManager[]) => void;
+  onSaved: (approvers: Approvers) => void;
 }) {
+  const hods = useAsync(() => settingsApi.listHods());
+  const [hodIds, setHodIds] = useState(() => new Set(project.hods.map((h) => h.id)));
   const [rows, setRows] = useState<SalesManager[]>(() => project.salesManagers.map((m) => ({ ...m })));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -38,11 +41,13 @@ export function SalesManagersEditor({
       setError('Each sales manager needs a name and a valid email address.');
       return;
     }
-    if (!filled.length && project.salesManagers.length && !window.confirm(`Remove every sales manager? Only admins and HODs can then approve leads for ${project.name}.`)) return;
     setBusy(true);
     setError(undefined);
     try {
-      onSaved(await projectApi.setSalesManagers(project.id, filled));
+      // Only HODs who still exist: one may have been removed since the project was loaded.
+      const ids = (hods.data ?? []).filter((h) => hodIds.has(h.id)).map((h) => h.id);
+      const savedHods = await projectApi.setHods(project.id, ids);
+      onSaved({ hods: savedHods, salesManagers: await projectApi.setSalesManagers(project.id, filled) });
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -51,11 +56,11 @@ export function SalesManagersEditor({
   };
 
   return (
-    <Card title={`Sales managers for ${project.name}`} className="access-editor">
+    <Card title={`Who approves leads for ${project.name}?`} className="access-editor">
       <div className="settings-form">
         <p className="field-help" style={{ margin: 0 }}>
-          Every lead waits for approval before it goes to Salesforce. Admins, HODs and this project's sales managers are emailed all its details with
-          Approve and Reject buttons, and the first to decide settles it. Duplicate customers are flagged in the email with their history.
+          Admins, and the HODs and sales managers chosen here, are emailed every lead for this project with Approve and Reject buttons. The first to
+          decide settles it.
         </p>
         {error ? (
           <div className="alert alert-error" role="alert" style={{ margin: 0 }}>
@@ -63,6 +68,42 @@ export function SalesManagersEditor({
           </div>
         ) : null}
 
+        <h3 className="approvers-title">HODs</h3>
+        {hods.error && !hods.data ? (
+          <ErrorState message={hods.error} onRetry={hods.reload} />
+        ) : !hods.data ? (
+          <Loading />
+        ) : hods.data.length ? (
+          <ul className="checklist" aria-label="HODs">
+            {hods.data.map((h) => (
+              <li key={h.id}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={hodIds.has(h.id)}
+                    onChange={() =>
+                      setHodIds((s) => {
+                        const next = new Set(s);
+                        if (!next.delete(h.id)) next.add(h.id);
+                        return next;
+                      })
+                    }
+                  />
+                  <span className="checklist-name">
+                    {h.name}
+                    <span className="sub">{h.email}</span>
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted" style={{ margin: 0 }}>
+            No HODs yet. Add them under <Link to="/settings/hods">Settings → HOD approvers</Link>.
+          </p>
+        )}
+
+        <h3 className="approvers-title">Sales managers (email only)</h3>
         {rows.length ? (
           <ul className="manager-list" aria-label="Sales managers">
             {rows.map((m, i) => (
@@ -92,7 +133,7 @@ export function SalesManagersEditor({
           </ul>
         ) : (
           <p className="muted" style={{ margin: 0 }}>
-            No sales managers: only admins and HODs approve this project's leads.
+            No sales managers.
           </p>
         )}
         <div>
@@ -102,7 +143,7 @@ export function SalesManagersEditor({
         </div>
 
         <div className="settings-actions">
-          <button className="btn btn-primary" disabled={busy} onClick={save}>
+          <button className="btn btn-primary" disabled={busy || !hods.data} onClick={save}>
             {busy ? 'Saving…' : 'Save'}
           </button>
           <button className="btn btn-ghost" disabled={busy} onClick={onCancel}>

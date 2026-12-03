@@ -25,6 +25,7 @@ export const projectWithAccessFromApi = (r: SfRecord): ProjectWithAccess => ({
   projectType: r.Project_Type__c ?? undefined,
   access: { restricted: r.access?.restricted === true, brokerIds: r.access?.brokerIds ?? [] },
   media: projectMediaFromApi(r.media),
+  hods: r.hods ?? [],
   salesManagers: (r.salesManagers ?? []).map((m: SfRecord) => ({ id: m.id, name: m.name, email: m.email })),
 });
 
@@ -108,6 +109,7 @@ export const leadRequestFromApi = (r: SfRecord): LeadRequest => ({
   enquiryNumber: undefined,
   details: r.Details ?? [],
   isDuplicate: r.Is_Duplicate === true,
+  requestedVisit: r.Requested_Visit_Date ?? undefined,
   earlier: r.Earlier_Submissions ?? [],
   approvalStatus: r.Approval_Status ?? 'Pending',
   rejectionReason: r.Rejection_Reason ?? undefined,

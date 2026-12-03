@@ -4,12 +4,14 @@ import re
 from datetime import timedelta
 
 from app.db import SessionLocal, utcnow
+from app.lead_approvals import IST
 from app.models import AdminUser, LeadRecord, LeadRequest, LeadReviewLink
-from conftest import ABC_EMAIL, ADMIN_EMAIL, admin_token, approved_lead, bearer, broker_token
+from conftest import ABC_EMAIL, ADMIN_EMAIL, admin_token, age, approved_lead, bearer, broker_token
 
 SKYLINE_EMAIL = "contact@skylinerealty.in"  # Skyline Realty, 001A2, active
 PROJECT = "a0P002"  # Ambuja Neotia Riverside
-LEAD = {"first_name": "Asha", "last_name": "Roy", "mobile": "9876501234", "email": "asha.roy@example.com", "project": PROJECT}
+LEAD = {"first_name": "Asha", "last_name": "Roy", "mobile": "9876501234", "email": "asha.roy@example.com", "project": PROJECT,
+        "site_visit_date": "2030-01-15"}
 MANAGERS = [{"name": "Neha Ghosh", "email": "neha.ghosh@ambujaneotia.com"}, {"name": "Ravi Jain", "email": "ravi.jain@ambujaneotia.com"}]
 
 
@@ -214,6 +216,7 @@ def test_duplicate_is_flagged_with_its_history_and_can_be_accepted(client, mail,
     set_managers(client, admin, MANAGERS[:1])
     abc = bearer(broker_token(client, mail, ABC_EMAIL))
     original = approved_lead(client, abc, LEAD)
+    age(sf, original, 31)
     mail.sent.clear()
 
     skyline = bearer(broker_token(client, mail, SKYLINE_EMAIL))
@@ -250,11 +253,13 @@ def test_duplicate_is_flagged_with_its_history_and_can_be_accepted(client, mail,
         assert db.get(LeadRecord, req.lead_id).partner_id == "001A2" and db.get(LeadRecord, original).partner_id == "001A1"
 
 
-def test_an_earlier_waiting_submission_is_a_duplicate_a_rejected_one_only_history(client, mail):
+def test_an_earlier_waiting_submission_is_a_duplicate_a_rejected_one_only_history(client, mail, sf):
     admin = bearer(admin_token(client))
     abc = bearer(broker_token(client, mail, ABC_EMAIL))
     skyline = bearer(broker_token(client, mail, SKYLINE_EMAIL))
-    first, second = submit(client, abc).json()["id"], submit(client, skyline).json()["id"]
+    first = submit(client, abc).json()["id"]
+    age(sf, first, 31)
+    second = submit(client, skyline).json()["id"]
     rows = {r["Id"]: r for r in client.get("/admin/lead-requests", headers=admin).json()["records"]}
     assert rows[first]["Is_Duplicate"] is False  # it was there first
     assert rows[second]["Is_Duplicate"] is True and rows[second]["Earlier_Submissions"][0]["id"] == first
@@ -345,3 +350,105 @@ def test_salesforce_failure_on_approval_keeps_the_lead_waiting(client, mail, sf,
     with SessionLocal() as db:
         req = db.get(LeadRequest, req_id)
         assert req.status == "Approved" and req.sync_error is None
+
+
+def test_nobody_can_submit_the_customer_again_for_30_days(client, mail, sf):
+    admin = bearer(admin_token(client))
+    set_managers(client, admin, MANAGERS[:1])
+    abc = bearer(broker_token(client, mail, ABC_EMAIL))
+    skyline = bearer(broker_token(client, mail, SKYLINE_EMAIL))
+    req_id = submit(client, abc).json()["id"]  # still waiting: locks too
+    assert submit(client, skyline).status_code == 409
+    client.post(f"/admin/lead-requests/{req_id}/approve", headers=admin)
+    with SessionLocal() as db:
+        lead_id = db.get(LeadRequest, req_id).lead_id
+    age(sf, lead_id, 29)
+    mail.sent.clear()
+
+    again = (utcnow() + timedelta(days=1)).astimezone(IST).strftime("%d %b %Y")
+    other = submit(client, skyline, project="a0P002")
+    assert other.status_code == 409 and "already registered" in other.json()["message"] and again in other.json()["message"]
+    assert "ABC" not in other.text and lead_id not in other.text
+    own = submit(client, abc)
+    assert own.status_code == 409 and "You have already submitted this customer" in own.json()["message"]
+    # The project's sales managers hear of it; nothing is waiting for approval.
+    alert = mail.sent[0]
+    assert alert["to"] == MANAGERS[0]["email"] and alert["subject"] == "Duplicate lead blocked: Asha Roy (9876501234)"
+    assert "Skyline Realty tried to submit" in alert["text"] and "Channel Partner: ABC Broker" in alert["text"]
+    assert client.get("/admin/lead-requests", headers=admin).json()["records"] == []
+
+    age(sf, lead_id, 31)
+    res = submit(client, skyline)
+    assert res.status_code == 201
+    assert client.get("/admin/lead-requests", headers=admin).json()["records"][0]["Is_Duplicate"] is True
+
+
+def test_a_rejected_lead_does_not_lock_the_customer(client, mail):
+    admin = bearer(admin_token(client))
+    abc = bearer(broker_token(client, mail, ABC_EMAIL))
+    req_id = submit(client, abc).json()["id"]
+    client.post(f"/admin/lead-requests/{req_id}/reject", json={"reason": "Wrong project"}, headers=admin)
+    assert submit(client, bearer(broker_token(client, mail, SKYLINE_EMAIL))).status_code == 201
+
+
+def test_reviewer_suggests_another_site_visit_date(client, mail, sf, push):
+    admin = bearer(admin_token(client))
+    client.post("/auth/check-email", json={"email": ABC_EMAIL, "pushToken": "ExponentPushToken[abc]"})
+    broker = bearer(broker_token(client, mail, ABC_EMAIL))
+    req_id = submit(client, broker).json()["id"]
+    [row] = client.get("/admin/lead-requests", headers=admin).json()["records"]
+    assert row["Requested_Visit_Date"] == "2030-01-15"
+
+    url = f"/admin/lead-requests/{req_id}/approve"
+    assert client.post(url, json={"visitDate": "2020-01-01"}, headers=admin).status_code == 422
+    assert client.post(url, json={"visitDate": "soon"}, headers=admin).status_code == 422
+    done = client.post(url, json={"visitDate": "2030-01-20"}, headers=admin).json()["record"]
+    assert done["Suggested_Visit_Date"] == "2030-01-20"
+    assert sf.get_enquiry(done["Lead_Id"])["Preferred_Site_Visit_Date__c"] == "2030-01-20"  # what Salesforce is given
+    with SessionLocal() as db:
+        fields = db.get(LeadRecord, done["Lead_Id"]).fields
+    assert '"Preferred_Site_Visit_Date__c": "2030-01-15"' in fields and '"Suggested_Site_Visit_Date__c": "2030-01-20"' in fields
+    assert push.sent[-1]["title"] == "Lead approved"
+
+
+def test_reviewer_suggests_a_date_from_the_email(client, mail):
+    broker = bearer(broker_token(client, mail, ABC_EMAIL))
+    req_id = submit(client, broker).json()["id"]
+    token = token_of(admin_emails(mail)[0])
+    assert 'type="date"' in client.get(f"/lead-review?token={token}").text
+    past = client.post("/lead-review", data={"token": token, "decision": "approve", "visit_date": "2020-01-01"})
+    assert past.status_code == 422 and "can't be in the past" in past.text.replace("&#x27;", "'")
+    assert client.post("/lead-review", data={"token": token, "decision": "approve", "visit_date": "2030-02-01"}).status_code == 200
+    with SessionLocal() as db:
+        assert db.get(LeadRequest, req_id).suggested_visit_date == "2030-02-01"
+
+
+def test_hods_only_get_the_leads_of_their_projects(client, mail):
+    admin = bearer(admin_token(client))
+    hods = {}
+    for name in ("rina", "arun", "maya"):
+        body = {"name": name.title(), "email": f"{name}@ambujaneotia.com", "password": "a-long-password"}
+        hods[name] = client.post("/admin/settings/hods", json=body, headers=admin).json()["id"]
+    portal = {n: bearer(client.post("/admin/auth/login", json={"email": f"{n}@ambujaneotia.com", "password": "a-long-password"}).json()["token"])
+              for n in hods}
+    res = client.put(f"/admin/projects/{PROJECT}/hods", json={"hodIds": [hods["rina"], hods["arun"]]}, headers=admin)  # several per project
+    assert [h["name"] for h in res.json()["hods"]] == ["Arun", "Rina"]
+    client.put("/admin/projects/a0P001/hods", json={"hodIds": [hods["maya"]]}, headers=admin)
+    assert client.put(f"/admin/projects/{PROJECT}/hods", json={"hodIds": [9999]}, headers=admin).status_code == 400
+    assert client.put(f"/admin/projects/{PROJECT}/hods", json={"hodIds": []}, headers=portal["rina"]).status_code == 401
+
+    broker = bearer(broker_token(client, mail, ABC_EMAIL))
+    req_id = submit(client, broker).json()["id"]
+    assert sorted(m["to"] for m in approval_emails(mail)) == ["arun@ambujaneotia.com", "rina@ambujaneotia.com"]
+    assert len(admin_emails(mail)) == 1
+    assert [r["Id"] for r in client.get("/admin/lead-requests", headers=portal["rina"]).json()["records"]] == [req_id]
+    assert client.get("/admin/lead-requests", headers=portal["maya"]).json()["records"] == []
+    for action in ("approve", "reject"):
+        assert client.post(f"/admin/lead-requests/{req_id}/{action}", json={"reason": "Not mine"}, headers=portal["maya"]).status_code == 404
+    assert client.post(f"/admin/lead-requests/{req_id}/approve", headers=portal["arun"]).status_code == 200
+
+    # Removed as an HOD: off the project, also when added again later.
+    client.delete(f"/admin/settings/hods/{hods['rina']}", headers=admin)
+    client.post("/admin/settings/hods", json={"name": "Rina", "email": "rina@ambujaneotia.com"}, headers=admin)
+    project = next(p for p in client.get("/admin/projects", headers=admin).json()["records"] if p["Id"] == PROJECT)
+    assert [h["name"] for h in project["hods"]] == ["Arun"]

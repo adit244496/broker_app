@@ -7,7 +7,7 @@ import { useAsync } from '@/hooks/useAsync';
 import type { Hod } from '@/types';
 import { formatDate } from '@/utils/format';
 
-/** HODs get an email with Approve / Deny buttons for every new broker registration and lead, as admins do. */
+/** HODs get an email with Approve / Deny buttons for every new broker registration, and for the leads of their projects. */
 export function HodCard({ emailReady, onStatus }: { emailReady: boolean; onStatus: (s: SectionStatus) => void }) {
   const hods = useAsync(() => settingsApi.listHods());
   const [list, setList] = useState<Hod[]>();
@@ -40,8 +40,8 @@ export function HodCard({ emailReady, onStatus }: { emailReady: boolean; onStatu
       setNotice({
         kind: 'success',
         text: hod.hasPassword
-          ? `${hod.name} will be emailed about new registrations and leads, and can sign in to the portal with ${hod.email}.`
-          : `${hod.name} will be emailed about new registrations and leads.`,
+          ? `${hod.name} will be emailed about new registrations, and can sign in to the portal with ${hod.email}.`
+          : `${hod.name} will be emailed about new registrations. For leads, choose their projects under Projects → Approvers.`,
       });
     } catch (err) {
       setNotice({ kind: 'error', text: (err as Error).message });
@@ -86,7 +86,7 @@ export function HodCard({ emailReady, onStatus }: { emailReady: boolean; onStatu
   return (
     <SettingsSection
       title="HOD approvers"
-      description="HODs approve new broker registrations and leads, as admins do: either one can, and the first decision counts. They get an email with Approve and Reject buttons, and can also sign in to this portal if you set a password."
+      description="HODs approve every new broker registration, and the leads of the projects they’re chosen for (Projects → Approvers). Admins can too, and the first decision counts. They get an email with Approve and Reject buttons, and can also sign in to this portal if you set a password."
     >
       <div className="settings-form">
         {!emailReady ? (

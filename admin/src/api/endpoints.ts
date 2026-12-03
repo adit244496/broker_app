@@ -19,6 +19,7 @@ export const endpoints = {
   projectAccess: (id: string) => `/admin/projects/${encodeURIComponent(id)}/access`,
   projectImage: (id: string, kind: 'icon' | 'cover') => `/admin/projects/${encodeURIComponent(id)}/media/${kind}`,
   projectVideos: (id: string) => `/admin/projects/${encodeURIComponent(id)}/videos`,
+  projectHods: (id: string) => `/admin/projects/${encodeURIComponent(id)}/hods`,
   projectSalesManagers: (id: string) => `/admin/projects/${encodeURIComponent(id)}/sales-managers`,
   leadRequests: () => `/admin/lead-requests`,
   approveLeadRequest: (id: string) => `/admin/lead-requests/${encodeURIComponent(id)}/approve`,

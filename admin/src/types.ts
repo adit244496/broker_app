@@ -140,13 +140,21 @@ export interface SalesManager {
   email: string;
 }
 
+/** An HOD who approves a project's leads. */
+export interface ProjectHod {
+  id: number;
+  name: string;
+  email: string;
+}
+
 /** A project Salesforce makes available to the app, with the admin's visibility setting and media. */
 export interface ProjectWithAccess extends ProjectRef {
   location?: string;
   projectType?: string;
   access: ProjectAccess;
   media: ProjectMedia;
-  /** Who approves its leads besides the admins. */
+  /** Who approve its leads besides the admins. */
+  hods: ProjectHod[];
   salesManagers: SalesManager[];
 }
 
@@ -174,6 +182,8 @@ export interface LeadRequest extends Enquiry {
   details: { label: string; value: string }[];
   /** The customer is already registered: approving needs an explicit "approve anyway". */
   isDuplicate: boolean;
+  /** The site visit date the broker asked for, YYYY-MM-DD. */
+  requestedVisit?: string;
   earlier: EarlierSubmission[];
   approvalStatus: LeadRequestStatus;
   rejectionReason?: string;

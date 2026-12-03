@@ -9,12 +9,6 @@ export const validators = {
   number: (v?: string) => (/^-?\d+(\.\d+)?$/.test(v ?? '') ? undefined : 'Enter a number'),
   pin: (v?: string) => (/^\d{6}$/.test(v ?? '') ? undefined : 'Enter a 6-digit PIN code'),
   url: (v?: string) => (/^(https?:\/\/)?[\w-]+(\.[\w-]+)+\S*$/i.test(v ?? '') ? undefined : 'Enter a valid website'),
-  date: (v?: string) => {
-    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(v ?? '');
-    if (!m) return 'Use DD/MM/YYYY';
-    const d = new Date(+m[3]!, +m[2]! - 1, +m[1]!);
-    return d.getDate() === +m[1]! && d.getMonth() === +m[2]! - 1 ? undefined : 'Enter a valid date';
-  },
 };
 
 type Rule = (v?: string) => string | undefined;
@@ -36,11 +30,4 @@ export function validate<T extends Record<string, any>>(values: T, schema: Parti
     }
   }
   return errors;
-}
-
-/** DD/MM/YYYY -> YYYY-MM-DD (Salesforce Date format). */
-export function toSfDate(ddmmyyyy?: string) {
-  if (!ddmmyyyy) return undefined;
-  const [d, m, y] = ddmmyyyy.split('/');
-  return `${y}-${m}-${d}`;
 }

@@ -75,7 +75,7 @@ def default_fields() -> list[LeadField]:
         _core("mobile", "Mobile", "MobilePhone", "mobile", "phone", True, placeholder="10-digit mobile"),
         _core("email", "Email", "Email", "email", "email", False),
         _core("project", "Project", get_settings().salesforce_lead_project_field, "projectId", "project", True),
-        _core("site_visit_date", "Site visit date", "Preferred_Site_Visit_Date__c", "", "date", False),
+        _core("site_visit_date", "Site visit date", "Preferred_Site_Visit_Date__c", "", "date", True),
         _core("address", "Customer address", "Street", "", "textarea", False),
         # Accepted by Salesforce's endpoint, hidden until an admin switches them on.
         _extra("salutation", "Salutation", "Salutation", "salutation", "picklist", options=["Mr.", "Ms.", "Mrs.", "Dr."]),
@@ -102,7 +102,7 @@ def endpoint_keys(fields: list[LeadField]) -> dict[str, str]:
 NOT_SENT = {"leadsource", "autoassign", "isautocalling", "ownerid", "channelpartneraccountid", "company", "status"}
 
 # Core fields whose "required" can't be switched off: the lead is useless (or can't be de-duplicated) without them.
-ALWAYS_REQUIRED = {"first_name", "last_name", "mobile", "project"}
+ALWAYS_REQUIRED = {"first_name", "last_name", "mobile", "project", "site_visit_date"}
 
 
 def load(db: Session) -> list[LeadField]:
@@ -116,6 +116,8 @@ def load(db: Session) -> list[LeadField]:
         if "endpointKey" not in f and f.get("key") in defaults and f.get("sfField") == defaults[f["key"]].sfField:
             f["endpointKey"] = defaults[f["key"]].endpointKey
     saved = [LeadField(**f) for f in raw]
+    for f in saved:
+        f.required = f.required or f.key in ALWAYS_REQUIRED  # also on forms saved before it was always required
     # A core field added in a later version, missing from an older saved form, is put back.
     keys = {f.key for f in saved}
     return saved + [f for f in default_fields() if f.core and f.key not in keys]

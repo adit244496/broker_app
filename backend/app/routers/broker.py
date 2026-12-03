@@ -12,7 +12,7 @@ from typing import Annotated, Any
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from app import account_form, lead_approvals, lead_form, lead_store, rera, status_visibility
 from app.deps import Broker, Db, Salesforce
@@ -153,8 +153,9 @@ def create_enquiry(
 ):
     """
     Submits a lead from the admin-defined lead form. It waits for an admin or one of the project's sales managers to
-    approve it; only then is it created in Salesforce. A customer who is already registered (same mobile) can be
-    submitted too: the reviewers see it flagged with the history, the broker isn't told who has the customer. The
+    approve it; only then is it created in Salesforce. A customer who is already registered (same mobile) is
+    locked for LEAD_LOCK_DAYS from the newest lead (409); after that they can be submitted, and the reviewers see it
+    flagged with the history. The broker isn't told who has the customer. The
     broker's Salesforce Account Id is added here, never taken from the app.
     """
     _require_rera(db, sf, ctx)
@@ -173,6 +174,20 @@ def create_enquiry(
 
     partner = db.get(PartnerRecord, ctx.account_id)
     first, last = (sf_values.get(by_key[k].sfField) or None for k in ("first_name", "last_name"))
+    history = lead_approvals.customer_history(db, sf, mobile)
+    locked = lead_approvals.lock(history)
+    if locked:
+        newest, until = locked
+        again = f"You can submit them again from {until.astimezone(lead_approvals.IST).strftime('%d %b %Y')}."
+        managers = [(m.name, m.email) for m in lead_approvals.managers_for(db, project_id)]
+        if managers:
+            tasks.add_task(lead_approvals.send_lock_alert, mailer, managers, broker=(partner.name if partner else None) or ctx.account_id,
+                           customer=" ".join(str(x) for x in (first, last) if x), mobile=mobile, project=project.get("Name"), until=until, history=history)
+        own = newest["partnerId"] == ctx.account_id
+        message = "You have already submitted this customer." if own else "This customer is already registered with Ambuja Neotia."
+        # Returned, not raised: background tasks (the email) only run with a returned response.
+        return JSONResponse({"message": f"{message} {again}"}, status_code=409, background=tasks)
+
     email_field = by_key.get("email")
     req = lead_approvals.create(
         db, partner_id=ctx.account_id, partner_name=partner.name if partner else None, project=project, values=sf_values,

@@ -190,17 +190,23 @@ leads whose Opportunity stage is Booked or Closed Won (Booking Cancelled doesn't
 **3. Leads.** Nothing a broker submits goes to Salesforce until it's approved (`app/lead_approvals.py`):
 
 1. `POST /enquiries` keeps the lead in our `lead_requests` table ("LRQ…" Id, shown to the broker as "Awaiting approval")
-   and emails every active admin and HOD and the project's sales managers (portal: Projects → Sales managers) all its details
+   and emails every active admin, and the project's HODs and sales managers (portal: Projects → Approvers), all its details
    with Approve/Reject links (`/lead-review`). Admins can also decide on the portal's Leads page. The first decision
    counts. Without working SMTP no emails go out, and only the portal works.
-2. A customer who is already registered (same mobile number, any project or broker) is accepted too, but the email, the
+2. **Lock:** for `LEAD_LOCK_DAYS` (30) after a customer's newest lead was created, nobody can submit the same mobile number
+   again (409, with the date it opens up; never whose lead it is). A submission still waiting locks them too, a rejected one
+   doesn't. The project's sales managers are emailed the attempt. Leads that only exist in Salesforce aren't known here, so
+   they can't lock.
+   After that, a duplicate (same mobile number, any project or broker) is accepted, but the email, the
    review page and the portal flag it as a **duplicate** with the history of the existing leads and submissions.
    Approving it needs an explicit "Approve duplicate anyway". The broker never sees who has the customer.
 3. Approving creates the lead in Salesforce. If Salesforce refuses it as a duplicate we didn't know of (409), the request
    is flagged and waits for that confirmation. An accepted duplicate is sent with `"allowDuplicate": true`
    (`SALESFORCE_LEAD_ALLOW_DUPLICATE_KEY`), or the `Sforce-Duplicate-Rule-Header` with the standard REST API.
    **Salesforce's leads endpoint has to honour `allowDuplicate`**; until it does, the lead stays waiting with that reason.
-4. Rejecting needs a reason, which the broker sees. The lead never reaches Salesforce.
+4. When approving, the reviewer can suggest another site visit date. Salesforce is given that date if the form's site visit
+   date has an endpoint key; our copy keeps the broker's date with it, and the broker is told.
+5. Rejecting needs a reason, which the broker sees. The lead never reaches Salesforce.
 
 ## Lead form
 
@@ -306,7 +312,8 @@ HOD's password (`PUT /admin/settings/hods/{id}/password`), and any portal user c
 
 When a broker registers, every HOD and every active admin is emailed the details with **Approve** and **Deny** buttons.
 Either can decide, there or in the portal, and the first decision counts: approving creates the account in Salesforce,
-and after a rejection nothing reaches Salesforce. New leads work the same way (HODs, admins and sales managers). A button opens
+and after a rejection nothing reaches Salesforce. New leads work the same way, but only go to the HODs
+assigned to the project (portal: Projects → Approvers, several per project), besides the admins and sales managers. A button opens
 `GET /hod/review` (shows the registration only; mail scanners that open links decide nothing); the reviewer confirms
 on that page (`POST /hod/review`, a reason is required to deny). Every decision is audited and retires the open links
 for that registration. Links are single-use, stored only as hashes, and expire after `REVIEW_LINK_DAYS` (7). Links use

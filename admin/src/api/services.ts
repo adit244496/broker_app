@@ -28,6 +28,7 @@ import type {
   ProjectWithAccess,
   LeadRequest,
   LeadRequestStatus,
+  ProjectHod,
   SalesManager,
 } from '@/types';
 import { env, request, requestFile } from './client';
@@ -243,7 +244,12 @@ export const projectApi = {
     const res = await request<{ media: Record<string, any> }>(endpoints.projectVideos(id), { method: 'PUT', body: { videos } });
     return map.projectMediaFromApi(res.media);
   },
-  /** Replaces the project's sales managers (none = only admins approve its leads). */
+  /** Replaces the HODs who approve the project's leads. */
+  async setHods(id: string, hodIds: number[]): Promise<ProjectHod[]> {
+    if (env.useMock) return mock.setProjectHods(id, hodIds);
+    return (await request<{ hods: ProjectHod[] }>(endpoints.projectHods(id), { method: 'PUT', body: { hodIds } })).hods;
+  },
+  /** Replaces the project's sales managers. */
   async setSalesManagers(id: string, managers: SalesManager[]): Promise<SalesManager[]> {
     if (env.useMock) return mock.setSalesManagers(id, managers);
     const res = await request<{ salesManagers: SalesManager[] }>(endpoints.projectSalesManagers(id), {
@@ -266,10 +272,13 @@ export const leadRequestApi = {
     const res = await request<ListResponse>(endpoints.leadRequests(), { query: { status } });
     return res.records.map(map.leadRequestFromApi);
   },
-  /** A duplicate is only approved with `acceptDuplicate` (the server refuses it otherwise). */
-  async approve(id: string, acceptDuplicate: boolean): Promise<LeadRequest> {
+  /** A duplicate is only approved with `acceptDuplicate`. `visitDate` (YYYY-MM-DD): another site visit date to suggest. */
+  async approve(id: string, acceptDuplicate: boolean, visitDate?: string): Promise<LeadRequest> {
     if (env.useMock) return mock.approveLeadRequest(id, acceptDuplicate);
-    const res = await request<{ record: Record<string, any> }>(endpoints.approveLeadRequest(id), { method: 'POST', body: { acceptDuplicate } });
+    const res = await request<{ record: Record<string, any> }>(endpoints.approveLeadRequest(id), {
+      method: 'POST',
+      body: { acceptDuplicate, visitDate: visitDate || null },
+    });
     return map.leadRequestFromApi(res.record);
   },
   async reject(id: string, reason: string): Promise<LeadRequest> {

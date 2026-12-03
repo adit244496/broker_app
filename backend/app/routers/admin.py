@@ -352,6 +352,7 @@ def list_projects(ctx: Admin, db: Db, sf: Salesforce):
     access = access_by_project(db)
     media = media_by_project(db)
     managers = lead_approvals.managers_by_project(db)
+    hods = lead_approvals.hods_by_project(db)
     return {
         "records": [
             {
@@ -362,6 +363,7 @@ def list_projects(ctx: Admin, db: Db, sf: Salesforce):
                 "access": access.get(p["Id"], Access()).as_json(),
                 "media": {**media_json(media.get(p["Id"])), "salesforceImageUrl": p.get("Cover_Image_URL__c")},
                 # They approve the project's leads, as every admin can.
+                "hods": [lead_approvals.hod_json(h) for h in hods.get(p["Id"], [])],
                 "salesManagers": [lead_approvals.manager_json(m) for m in managers.get(p["Id"], [])],
             }
             for p in sf.list_projects()
@@ -468,10 +470,28 @@ def update_sales_managers(project_id: str, body: SalesManagersIn, ctx: Admin, db
     return {"Id": project["Id"], "salesManagers": [lead_approvals.manager_json(m) for m in rows]}
 
 
+class ProjectHodsIn(BaseModel):
+    hodIds: list[int] = Field(default_factory=list, max_length=100)
+
+
+@router.put("/projects/{project_id}/hods")
+def update_project_hods(project_id: str, body: ProjectHodsIn, ctx: Admin, db: Db, sf: Salesforce):
+    """Replaces the HODs who are emailed the project's leads and see them in the portal. Leads already waiting show up
+    in the portal for a new HOD, without an email."""
+    project = _project_or_404(sf, project_id)
+    try:
+        hods = lead_approvals.set_hods(db, project, set(body.hodIds), ctx.admin)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    db.commit()
+    return {"Id": project["Id"], "hods": [lead_approvals.hod_json(h) for h in hods]}
+
+
 @router.get("/lead-requests")
 def list_lead_requests(ctx: Reviewer, db: Db, sf: Salesforce, status: Annotated[str, Query(pattern="^(Pending|Approved|Rejected)?$")] = "Pending"):
-    """Leads waiting for approval (duplicates flagged, with the customer's history) or decided. `status` empty = all."""
-    requests = lead_approvals.list_requests(db, status or None)
+    """Leads waiting for approval (duplicates flagged, with the customer's history) or decided. `status` empty = all.
+    HODs get those of their projects."""
+    requests = [r for r in lead_approvals.list_requests(db, status or None) if lead_approvals.may_review(db, ctx.admin, r)]
     leads = sf.list_enquiries() if any(r.status == lead_approvals.PENDING for r in requests) else []
     return {"records": [
         lead_approvals.admin_record(db, r, lead_approvals.earlier_submissions(db, sf, r, leads) if r.status == lead_approvals.PENDING else None)
@@ -479,15 +499,17 @@ def list_lead_requests(ctx: Reviewer, db: Db, sf: Salesforce, status: Annotated[
     ]}
 
 
-def _request_or_404(db: Db, request_id: str):
+def _request_or_404(db: Db, ctx: Reviewer, request_id: str):
     req = lead_approvals.get(db, request_id)
-    if not req:
+    if not req or not lead_approvals.may_review(db, ctx.admin, req):
         raise HTTPException(404, "Lead request not found")
     return req
 
 
 class ApproveLeadIn(BaseModel):
     acceptDuplicate: bool = False
+    # Another site visit date, suggested to the broker.
+    visitDate: str | None = Field(default=None, max_length=10)
 
 
 @router.post("/lead-requests/{request_id}/approve")
@@ -495,12 +517,14 @@ def approve_lead_request(
     request_id: str, ctx: Reviewer, db: Db, sf: Salesforce, push: Annotated[PushSender, Depends(get_push)], body: ApproveLeadIn | None = None,
 ):
     """Creates the lead in Salesforce. A duplicate needs acceptDuplicate: true (409 otherwise)."""
-    req = _request_or_404(db, request_id)
+    req = _request_or_404(db, ctx, request_id)
     try:
         lead_approvals.decide(db, sf, push, req, True, by=ctx.admin.name, admin_id=ctx.admin.id, reason=None, via=_via(ctx),
-                              accept_duplicate=bool(body and body.acceptDuplicate))
+                              accept_duplicate=bool(body and body.acceptDuplicate), visit_date=body.visitDate if body else None)
     except lead_approvals.NotPending:
         raise HTTPException(409, f"This lead was already {req.status.lower()}.") from None
+    except lead_approvals.BadVisitDate as e:
+        raise HTTPException(422, str(e)) from None
     except lead_approvals.IsDuplicate:
         db.commit()
         raise HTTPException(409, "This customer is already registered. Check the history, then approve it as a duplicate or reject it.") from None
@@ -513,7 +537,7 @@ def approve_lead_request(
 
 @router.post("/lead-requests/{request_id}/reject")
 def reject_lead_request(request_id: str, body: RejectIn, ctx: Reviewer, db: Db, sf: Salesforce, push: Annotated[PushSender, Depends(get_push)]):
-    req = _request_or_404(db, request_id)
+    req = _request_or_404(db, ctx, request_id)
     try:
         lead_approvals.decide(db, sf, push, req, False, by=ctx.admin.name, admin_id=ctx.admin.id, reason=body.reason.strip(), via=_via(ctx))
     except lead_approvals.NotPending:

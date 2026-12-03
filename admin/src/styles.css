@@ -481,3 +481,7 @@ td .sub { display: block; color: var(--text-muted); font-size: 12px; }
 .broker-documents h3 { margin: 0 0 6px; font-size: 14px; }
 .broker-documents ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; }
 .broker-documents li { display: flex; justify-content: space-between; align-items: center; gap: 12px; border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
+
+.approvers-title { margin: 6px 0 0; font-size: 14px; }
+.visit-date { display: inline-flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.lead-request .row-actions { flex-wrap: wrap; align-items: flex-end; }

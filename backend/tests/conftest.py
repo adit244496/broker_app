@@ -152,3 +152,20 @@ def approved_lead(client, broker, fields: dict) -> str:
     done = client.post(f"/admin/lead-requests/{res.json()['id']}/approve", headers=bearer(admin_token(client)), json={"acceptDuplicate": True})
     assert done.status_code == 200, done.text
     return done.json()["record"]["Lead_Id"]
+
+
+def age(sf, record_id: str, days: int) -> None:
+    """Moves a lead's or waiting submission's creation back, e.g. past the duplicate lock."""
+    from datetime import timedelta
+
+    from app.db import utcnow
+    from app.models import LeadRecord, LeadRequest
+
+    then = utcnow() - timedelta(days=days)
+    with SessionLocal() as db:
+        row = db.get(LeadRequest, record_id) or db.get(LeadRecord, record_id)
+        row.created_at = then
+        db.commit()
+    for e in sf._enquiries:
+        if e["Id"] == record_id:
+            e["CreatedDate"] = then.isoformat()

@@ -4,11 +4,12 @@ import { Alert, KeyboardAvoidingView, Platform, ScrollView, Text } from 'react-n
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiError } from '@/api/client';
 import { enquiryApi, leadFormApi, projectApi } from '@/api/services';
+import { DateField, todayIso } from '@/components/DateField';
 import { Button, ChipSelect, ErrorState, FormField, Loading, s } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
 import { spacing } from '@/theme';
 import type { LeadField, LeadValues, Project } from '@/types/models';
-import { toSfDate, validators as v } from '@/utils/validation';
+import { validators as v } from '@/utils/validation';
 
 type Errors = Record<string, string | undefined>;
 
@@ -17,7 +18,7 @@ function checkField(f: LeadField, value = ''): string | undefined {
   if (!value.trim()) return f.required ? `${f.label} is required` : undefined;
   if (f.type === 'phone') return v.mobile(value);
   if (f.type === 'email') return v.email(value.trim());
-  if (f.type === 'date') return v.date(value);
+  if (f.key === 'site_visit_date' && value < todayIso()) return 'Choose today or a later date';
   if (f.type === 'number') return /^-?\d+(\.\d+)?$/.test(value.trim()) ? undefined : 'Enter a number';
   return undefined;
 }
@@ -60,7 +61,7 @@ export default function CreateLeadScreen() {
     const payload: LeadValues = {};
     for (const f of fields) {
       const value = values[f.key]?.trim();
-      if (value) payload[f.key] = f.type === 'date' ? (toSfDate(value) ?? value) : value;
+      if (value) payload[f.key] = value; // dates are YYYY-MM-DD already
     }
     setSubmitting(true);
     try {
@@ -71,7 +72,7 @@ export default function CreateLeadScreen() {
           : ['Lead created', `${lead.enquiryNumber ?? 'Your lead'} has been submitted to Ambuja Neotia.`];
       Alert.alert(title, message, [{ text: 'OK', onPress: () => router.back() }]);
     } catch (e) {
-      // 409: Salesforce already has a lead for this customer and project.
+      // 409: the customer was submitted in the last 30 days (by anyone).
       const title = e instanceof ApiError && e.status === 409 ? 'Lead already exists' : 'Could not create lead';
       Alert.alert(title, (e as Error).message);
     } finally {
@@ -142,7 +143,16 @@ function LeadInput({
     case 'email':
       return <FormField {...common} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} />;
     case 'date':
-      return <FormField {...common} keyboardType="numbers-and-punctuation" maxLength={10} placeholder="DD/MM/YYYY" />;
+      return (
+        <DateField
+          label={f.label}
+          required={f.required}
+          value={value}
+          onChange={onChange}
+          error={error}
+          min={f.key === 'site_visit_date' ? todayIso() : undefined}
+        />
+      );
     case 'number':
       return <FormField {...common} keyboardType="decimal-pad" />;
     case 'textarea':

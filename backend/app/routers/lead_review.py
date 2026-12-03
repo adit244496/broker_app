@@ -3,6 +3,7 @@ The pages behind the Approve/Reject buttons in the lead approval email (admins, 
 lead; the decision needs a click on the page, so mail scanners that open links don't approve anything.
 """
 
+from datetime import datetime
 from html import escape
 from typing import Annotated
 
@@ -39,7 +40,8 @@ def _decided_page(req: LeadRequest) -> HTMLResponse:
     return _page("Already decided", f"<h1>Already rejected</h1><p>This lead was rejected{by}.{reason}</p>")
 
 
-def _review(db: Db, sf: Salesforce, token: str, link: LeadReviewLink, req: LeadRequest, action: str = "", note: str = "", status: int = 200) -> HTMLResponse:
+def _review(db: Db, sf: Salesforce, token: str, link: LeadReviewLink, req: LeadRequest, action: str = "", note: str = "", status: int = 200,
+            visit_date: str = "") -> HTMLResponse:
     earlier = lead_approvals.earlier_submissions(db, sf, req)
     duplicate = lead_approvals.is_duplicate(earlier)
     cells = "".join(f"<tr><td>{escape(k)}</td><td><strong>{escape(v)}</strong></td></tr>" for k, v in lead_approvals.display_rows(db, req))
@@ -57,6 +59,8 @@ def _review(db: Db, sf: Salesforce, token: str, link: LeadReviewLink, req: LeadR
 <table>{cells}</table>
 <form method="post" action="lead-review" class="{'focus' if action == 'approve' else ''}">
   <input type="hidden" name="token" value="{t}"><input type="hidden" name="decision" value="approve">{accept}
+  <p><label for="visit_date"><strong>Suggest a new site visit date</strong> <span class="muted">(optional; leave empty to keep the broker's date)</span></label><br>
+  <input type="date" id="visit_date" name="visit_date" min="{datetime.now(lead_approvals.IST).date().isoformat()}" value="{escape(visit_date)}" style="font:inherit;padding:8px;border:1px solid #D2DEEF;border-radius:10px;margin-top:6px"></p>
   <button class="approve" type="submit">{label}</button>
 </form>
 <form method="post" action="lead-review" class="{'focus' if action == 'reject' else ''}">
@@ -88,6 +92,7 @@ def submit_review(
     decision: Annotated[str, Form(pattern="^(approve|reject)$")],
     reason: Annotated[str, Form(max_length=500)] = "",
     accept_duplicate: Annotated[bool, Form()] = False,
+    visit_date: Annotated[str, Form(max_length=10)] = "",
 ):
     found = _usable(db, token)
     if isinstance(found, HTMLResponse):
@@ -101,13 +106,16 @@ def submit_review(
         return _page("Reason needed", "<h1>Please give a reason</h1><p>Go back and enter why the lead is rejected.</p>", 422)
     try:
         lead_approvals.decide(db, sf, push, req, approve, by=link.manager_name, admin_id=link.admin_id, reason=reason or None,
-                              via=f"email ({link.manager_email})", accept_duplicate=accept_duplicate)
+                              via=f"email ({link.manager_email})", accept_duplicate=accept_duplicate, visit_date=visit_date)
     except lead_approvals.NotPending:
         return _decided_page(req)
+    except lead_approvals.BadVisitDate as e:
+        db.rollback()
+        return _review(db, sf, token, link, req, "approve", f'<p class="bad"><strong>{escape(str(e))}</strong></p>', 422)
     except lead_approvals.IsDuplicate:
         db.commit()  # keeps what Salesforce told us, so the page now shows it
         return _review(db, sf, token, link, req, "approve", '<p class="bad"><strong>Not sent yet: this customer is already registered.</strong> '
-                       "Check the history, then approve it anyway or reject it.</p>", 409)
+                       "Check the history, then approve it anyway or reject it.</p>", 409, visit_date)
     except lead_approvals.NotSynced as e:
         db.commit()  # keeps the sync error, for the next try
         return _page("Not sent yet", f"<h1>Salesforce didn't accept the lead</h1><p>{escape(str(e))}</p>"

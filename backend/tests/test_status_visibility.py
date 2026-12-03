@@ -5,7 +5,7 @@ from app.models import AuditLog
 from app.status_visibility import Visibility, annotate, visible_history
 from conftest import ABC_EMAIL, admin_token, approved_lead, bearer, broker_token, signed
 
-LEAD = {"first_name": "Asha", "last_name": "Roy", "mobile": "9876504444", "project": "a0P002"}
+LEAD = {"first_name": "Asha", "last_name": "Roy", "mobile": "9876504444", "project": "a0P002", "site_visit_date": "2030-01-15"}
 
 
 def lead_update(client, lead_id, **body):
@@ -112,7 +112,8 @@ def test_salesforce_changes_to_leads_and_opportunities_reach_the_app(client, mai
     monkeypatch.setattr(sf, "enquiry_status_history", LocalLeads().history)
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
     lead_id = approved_lead(client, broker, {
-        "first_name": "Asha", "last_name": "Roy", "mobile": "9876507777", "email": "asha@example.com", "project": "a0P002"})
+        "first_name": "Asha", "last_name": "Roy", "mobile": "9876507777", "email": "asha@example.com", "project": "a0P002",
+        "site_visit_date": "2030-01-15"})
     salesforce = {"status": "New", "opportunityId": None, "stage": None}
 
     def leads_get(partner_id):

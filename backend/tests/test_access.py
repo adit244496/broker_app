@@ -27,6 +27,7 @@ def test_created_enquiry_belongs_to_the_logged_in_broker(client, mail):
             "LastName": "Roy",
             "MobilePhone": "9876501234",
             "Project__c": "a0P001",
+            "Preferred_Site_Visit_Date__c": "2030-01-15",
             "Channel_Partner__c": "001A2",  # ignored
             "Email": "",
         },
@@ -36,12 +37,13 @@ def test_created_enquiry_belongs_to_the_logged_in_broker(client, mail):
 
 
 def _new_lead(**overrides):
-    return {"FirstName": "Asha", "LastName": "Roy", "MobilePhone": "9876501234", "Project__c": "a0P001", **overrides}
+    return {"FirstName": "Asha", "LastName": "Roy", "MobilePhone": "9876501234", "Project__c": "a0P001",
+            "Preferred_Site_Visit_Date__c": "2030-01-15", **overrides}
 
 
 def test_broker_can_submit_a_registered_customer_without_learning_whose(client, sf, mail):
     token = bearer(broker_token(client, mail, ABC_EMAIL))
-    theirs = sf.list_enquiries(partner_id="001A2")[0]
+    theirs = min(sf.list_enquiries(partner_id="001A2"), key=lambda e: e["CreatedDate"])  # old: no longer locked
     before = len(sf.list_enquiries())
     res = client.post("/enquiries", headers=token, json=_new_lead(MobilePhone=theirs["MobilePhone"], Project__c="a0P002"))
     assert res.status_code == 201 and res.json()["pendingApproval"] is True

@@ -148,6 +148,7 @@ export default function EnquiryDetailScreen() {
         {e.siteVisitDate ? (
           <InfoRow label="Site Visit" value={formatDate(e.siteVisitDate, e.siteVisitDate.length > 10)} />
         ) : null}
+        {e.suggestedVisitDate ? <InfoRow label="Suggested Site Visit (by Ambuja Neotia)" value={formatDate(e.suggestedVisitDate)} /> : null}
         <InfoRow label="Preferred Site Visit" value={formatDate(e.preferredVisitDate)} />
         <InfoRow label="Channel Partner" value={e.brokerName} />
         <InfoRow label="Remarks" value={e.remarks} />

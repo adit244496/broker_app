@@ -2,9 +2,9 @@ import { useMemo, useState } from 'react';
 import { brokerApi, projectApi } from '@/api/services';
 import { BrokerStatusBadge, Card, EmptyState, ErrorState, Loading, PageHeader } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
-import type { BrokerWithStats, ProjectAccess, ProjectMedia, ProjectWithAccess, SalesManager } from '@/types';
+import type { BrokerWithStats, ProjectAccess, ProjectMedia, ProjectWithAccess } from '@/types';
 import { ProjectMediaEditor } from './ProjectMediaEditor';
-import { managersLabel, SalesManagersEditor } from './SalesManagersEditor';
+import { ApproversEditor, type Approvers } from './ApproversEditor';
 
 /** "All brokers", "3 brokers", "Hidden from all brokers". */
 export function accessLabel(access: ProjectAccess) {
@@ -37,8 +37,8 @@ export function ProjectsPage() {
   const brokers = useAsync(() => brokerApi.list());
   const [saved, setSaved] = useState<Record<string, ProjectAccess>>({});
   const [savedMedia, setSavedMedia] = useState<Record<string, ProjectMedia>>({});
-  const [savedManagers, setSavedManagers] = useState<Record<string, SalesManager[]>>({});
-  // "access:<id>", "media:<id>" or "managers:<id>": which editor is open, for which project.
+  const [savedApprovers, setSavedApprovers] = useState<Record<string, Approvers>>({});
+  // "access:<id>", "media:<id>" or "approvers:<id>": which editor is open, for which project.
   const [editing, setEditing] = useState<string>();
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string }>();
 
@@ -46,12 +46,12 @@ export function ProjectsPage() {
     ...p,
     access: saved[p.id] ?? p.access,
     media: savedMedia[p.id] ?? p.media,
-    salesManagers: savedManagers[p.id] ?? p.salesManagers,
+    ...savedApprovers[p.id],
   }));
   const current = rows.find((p) => editing === `access:${p.id}`);
   const mediaProject = rows.find((p) => editing === `media:${p.id}`);
-  const managersProject = rows.find((p) => editing === `managers:${p.id}`);
-  const open = (what: 'access' | 'media' | 'managers', id: string) => {
+  const approversProject = rows.find((p) => editing === `approvers:${p.id}`);
+  const open = (what: 'access' | 'media' | 'approvers', id: string) => {
     setNotice(undefined);
     setEditing(`${what}:${id}`);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -85,19 +85,20 @@ export function ProjectsPage() {
         />
       ) : null}
 
-      {managersProject ? (
-        <SalesManagersEditor
-          key={managersProject.id}
-          project={managersProject}
+      {approversProject ? (
+        <ApproversEditor
+          key={approversProject.id}
+          project={approversProject}
           onCancel={() => setEditing(undefined)}
-          onSaved={(managers) => {
-            setSavedManagers((m) => ({ ...m, [managersProject.id]: managers }));
+          onSaved={(approvers) => {
+            setSavedApprovers((a) => ({ ...a, [approversProject.id]: approvers }));
             setEditing(undefined);
+            const names = [...approvers.hods, ...approvers.salesManagers].map((x) => x.name);
             setNotice({
               kind: 'success',
-              text: managers.length
-                ? `${managersProject.name}: new leads are now emailed to ${managers.map((m) => m.name).join(', ')} and to admins and HODs for approval.`
-                : `${managersProject.name}: only admins and HODs approve its leads now.`,
+              text: names.length
+                ? `${approversProject.name}: new leads are now emailed to ${names.join(', ')} and the admins for approval.`
+                : `${approversProject.name}: only admins approve its leads now.`,
             });
           }}
         />
@@ -148,11 +149,8 @@ export function ProjectsPage() {
                       <AccessBadge access={p.access} />
                     </td>
                     <td>
-                      {p.salesManagers.length ? (
-                        <span title={p.salesManagers.map((m) => `${m.name} <${m.email}>`).join('\n')}>{managersLabel(p.salesManagers)}</span>
-                      ) : (
-                        <span className="muted">{managersLabel(p.salesManagers)}</span>
-                      )}
+                      {p.hods.length ? p.hods.map((h) => h.name).join(', ') : <span className="danger-text">No HOD</span>}
+                      {p.salesManagers.length ? <span className="sub">Sales: {p.salesManagers.map((m) => m.name).join(', ')}</span> : null}
                     </td>
                     <td className="num">
                       <div className="row-actions">
@@ -162,8 +160,8 @@ export function ProjectsPage() {
                         <button className="btn btn-secondary" disabled={editing === `access:${p.id}`} onClick={() => open('access', p.id)}>
                           Visibility
                         </button>
-                        <button className="btn btn-secondary" disabled={editing === `managers:${p.id}`} onClick={() => open('managers', p.id)}>
-                          Sales managers
+                        <button className="btn btn-secondary" disabled={editing === `approvers:${p.id}`} onClick={() => open('approvers', p.id)}>
+                          Approvers
                         </button>
                       </div>
                     </td>

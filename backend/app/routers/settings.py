@@ -1,7 +1,7 @@
 """Admin settings: the SMTP, Gupshup SMS and Gupshup WhatsApp accounts login codes are sent from, and the HODs who approve registrations."""
 
 from fastapi import APIRouter, HTTPException
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.config import get_settings
@@ -13,7 +13,7 @@ from app.partners import MOBILE_RE, normalize_mobile
 from app.sms import GupshupSms, SmsError
 from app.whatsapp import GupshupWhatsApp, WhatsAppError
 from app.salesforce.base import SalesforceError
-from app.models import HOD, AdminUser, AppSetting, AuditLog, ReviewLink
+from app.models import HOD, AdminUser, AppSetting, AuditLog, ProjectHod, ReviewLink
 from app.notify import EmailError, SmtpEmail
 from app.routers.admin import PORTAL_MIN_PASSWORD, revoke_portal_sessions
 from app.security import encrypt_secret, hash_password
@@ -456,6 +456,7 @@ def remove_hod(hod_id: int, ctx: Admin, db: Db):
     revoke_portal_sessions(db, user.id)
     # Their unused Approve/Deny links stop working straight away.
     db.execute(update(ReviewLink).where(ReviewLink.hod_id == hod_id, ReviewLink.used_at.is_(None)).values(used_at=utcnow()))
+    db.execute(delete(ProjectHod).where(ProjectHod.hod_id == hod_id))
     db.add(AuditLog(admin_id=ctx.admin.id, action="hod_remove", detail=user.email))
     db.commit()
 

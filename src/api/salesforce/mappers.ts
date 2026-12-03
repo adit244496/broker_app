@@ -97,6 +97,7 @@ export const enquiryFromSf = (r: SfRecord): Enquiry => ({
   configuration: r.Configuration__c,
   budget: r.Budget__c,
   preferredVisitDate: r.Preferred_Site_Visit_Date__c,
+  suggestedVisitDate: r.Suggested_Site_Visit_Date__c ?? undefined,
   siteVisitDate: r.Site_Visit_Date__c ?? undefined,
   opportunityId: r.Opportunity_Id ?? undefined,
   // Older servers don't send these: everything is visible there.

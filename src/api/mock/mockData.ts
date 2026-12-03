@@ -274,7 +274,7 @@ const LEAD_FORM: LeadField[] = [
   field('mobile', 'Mobile', 'MobilePhone', 'phone', true, { placeholder: '10-digit mobile' }),
   field('email', 'Email', 'Email', 'email'),
   field('project', 'Project', 'Project__c', 'project', true),
-  field('site_visit_date', 'Site visit date', 'Preferred_Site_Visit_Date__c', 'date'),
+  field('site_visit_date', 'Site visit date', 'Preferred_Site_Visit_Date__c', 'date', true),
   field('address', 'Customer address', 'Street', 'textarea'),
   // Configuration, Budget and Remarks are hidden by default (admins can switch them on in the portal).
 ];

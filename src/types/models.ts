@@ -76,6 +76,8 @@ export interface Enquiry {
   configuration?: string;
   budget?: string;
   preferredVisitDate?: string;
+  /** Another site visit date Ambuja Neotia suggested when approving the lead, YYYY-MM-DD. */
+  suggestedVisitDate?: string;
   /** The site visit Salesforce scheduled (date, or date and time), synced with the lead status. */
   siteVisitDate?: string;
   /** Set once Salesforce converts the lead into an Opportunity. */

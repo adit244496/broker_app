@@ -303,6 +303,15 @@ class ProjectSalesManager(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ProjectHod(Base):
+    """An HOD who approves a project's leads (Projects -> Approvers). Registrations aren't per project: every HOD gets those."""
+
+    __tablename__ = "project_hods"
+
+    sf_project_id: Mapped[str] = mapped_column(String(18), primary_key=True)
+    hod_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id"), primary_key=True, index=True)
+
+
 class LeadRequest(Base):
     """
     A lead a broker submitted, held here until an admin or one of the project's sales managers decides. Approving
@@ -334,6 +343,8 @@ class LeadRequest(Base):
     # The lead Salesforce refused this one over (409, same mobile), or "unknown". Duplicates we know of ourselves are
     # looked up when needed.
     duplicate_lead_id: Mapped[str | None] = mapped_column(String(18))
+    # The site visit date the reviewer suggested instead of the broker's (YYYY-MM-DD), when approving.
+    suggested_visit_date: Mapped[str | None] = mapped_column(String(10))
     # Approved although the customer was already registered.
     duplicate_accepted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -5,7 +5,7 @@ import { useAuth } from '@/auth';
 import { Card, ErrorState } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
 import type { EarlierSubmission, LeadRequest } from '@/types';
-import { formatDate } from '@/utils/format';
+import { formatDate, toDateKey } from '@/utils/format';
 
 const DUPLICATE_REASON = 'This customer is already registered with Ambuja Neotia.';
 const name = (r: LeadRequest) => `${r.firstName ?? ''} ${r.lastName}`.trim();
@@ -20,6 +20,8 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
   const [busy, setBusy] = useState<string>();
   const [rejecting, setRejecting] = useState<string>();
   const [reason, setReason] = useState('');
+  // Site visit dates to suggest instead of the broker's, by request.
+  const [visits, setVisits] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string }>();
 
   const rows = requests.data ?? [];
@@ -51,7 +53,11 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
 
   const approve = (r: LeadRequest) => {
     if (r.isDuplicate && !window.confirm(`${name(r)} (${r.mobile}) is already registered. Create a second lead in Salesforce anyway?`)) return;
-    void run(r, () => leadRequestApi.approve(r.id, r.isDuplicate), `${name(r)}'s lead was approved and sent to Salesforce.`);
+    void run(
+      r,
+      () => leadRequestApi.approve(r.id, r.isDuplicate, visits[r.id]),
+      `${name(r)}'s lead was approved and sent to Salesforce.${visits[r.id] ? ` The broker is told of the new site visit date, ${formatDate(visits[r.id])}.` : ''}`,
+    );
   };
 
   const reject = (r: LeadRequest) => {
@@ -81,6 +87,7 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
               <span className="sub">
                 {r.mobile} · {r.projectName} · {user?.role === 'hod' ? r.brokerName : <Link to={`/brokers/${r.brokerId}`}>{r.brokerName}</Link>} · {formatDate(r.createdDate)}
               </span>
+              {r.requestedVisit ? <span className="sub">Site visit requested: {formatDate(r.requestedVisit)}</span> : null}
             </div>
             {rejecting === r.id ? (
               <div className="reject-inline">
@@ -102,6 +109,16 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
               </div>
             ) : (
               <div className="row-actions">
+                <label className="visit-date">
+                  Suggest a new visit date (optional)
+                  <input
+                    className="input"
+                    type="date"
+                    min={toDateKey(new Date())}
+                    value={visits[r.id] ?? ''}
+                    onChange={(e) => setVisits((v) => ({ ...v, [r.id]: e.target.value }))}
+                  />
+                </label>
                 <button className={`btn ${r.isDuplicate ? 'btn-secondary' : 'btn-primary'}`} disabled={!!busy} onClick={() => approve(r)}>
                   {busy === r.id ? 'Approving…' : r.isDuplicate ? 'Approve duplicate anyway' : 'Approve'}
                 </button>

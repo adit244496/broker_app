@@ -27,7 +27,7 @@ def test_default_form_has_what_salesforce_asked_for(client, mail):
     by_key = {f["key"]: f for f in fields}
     assert {"first_name", "last_name", "mobile", "email", "project", "site_visit_date", "address"} <= by_key.keys()
     assert by_key["site_visit_date"]["sfField"] == "Preferred_Site_Visit_Date__c" and by_key["site_visit_date"]["type"] == "date"
-    assert by_key["mobile"]["required"] and by_key["project"]["required"]
+    assert by_key["mobile"]["required"] and by_key["project"]["required"] and by_key["site_visit_date"]["required"]
     assert "Channel_Partner__c" not in {f["sfField"] for f in fields}  # set by the backend, never by the broker
 
 
@@ -100,10 +100,10 @@ def test_form_rules(client):
 
     # Core rules are enforced even if the request tries to change them.
     for f in fields:
-        if f["key"] in ("first_name", "project"):
+        if f["key"] in ("first_name", "project", "site_visit_date"):
             f.update(required=False, sfField="Hacked__c" if f["key"] == "project" else f["sfField"], enabled=False)
     saved = {f["key"]: f for f in save(client, admin, fields).json()["fields"]}
-    assert saved["first_name"]["required"] and saved["first_name"]["enabled"]
+    assert saved["first_name"]["required"] and saved["first_name"]["enabled"] and saved["site_visit_date"]["required"]
     assert saved["project"]["sfField"] == "Project__c"
 
     reset = client.post("/admin/settings/lead-form/reset", headers=admin).json()
@@ -431,3 +431,20 @@ def test_opportunity_created_without_converting_the_lead_is_matched_by_mobile(cl
     client.get("/enquiries", headers=broker)
     lead = LocalLeads().get(lead_id)
     assert lead["Opportunity_Id"] == "006C100000KJwcfIAD" and lead["Opportunity_Stage"] == "Visit Done"
+
+
+def test_site_visit_date_is_required_on_forms_saved_before_too(client, mail):
+    import json
+
+    from app.db import SessionLocal
+    from app.models import AppSetting
+
+    admin = bearer(admin_token(client))
+    save(client, admin, admin_form(client, admin))
+    with SessionLocal() as db:
+        row = db.get(AppSetting, "lead_form")
+        row.value = json.dumps([{**f, "required": f["required"] and f["key"] != "site_visit_date"} for f in json.loads(row.value)])
+        db.commit()
+    broker = bearer(broker_token(client, mail, ABC_EMAIL))
+    res = client.post("/enquiries", headers=broker, json={"fields": {**LEAD, "site_visit_date": ""}})
+    assert res.status_code == 422 and "Site visit date is required." in res.json()["message"]

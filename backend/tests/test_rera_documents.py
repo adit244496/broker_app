@@ -11,7 +11,8 @@ EMAIL = "new@applied.in"
 BROKER = {"account_name": "Applied Realty", "mobile": "9811155500", "email": EMAIL, "pan": "ABCDE1234F"}
 PDF = b"%PDF-1.7 test document"
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 20
-LEAD = {"first_name": "Asha", "last_name": "Roy", "mobile": "9876501234", "email": "a@x.in", "project": "a0P002"}
+LEAD = {"first_name": "Asha", "last_name": "Roy", "mobile": "9876501234", "email": "a@x.in", "project": "a0P002",
+        "site_visit_date": "2030-01-15"}
 
 
 def register(client, documents=None, push_token=None, **changes):
@@ -162,6 +163,8 @@ def test_hods_get_and_decide_new_leads(client, mail, sf):
 
     admin = bearer(admin_token(client))
     hod_h = hod(client, admin)
+    [rina] = client.get("/admin/settings/hods", headers=admin).json()["records"]
+    assert client.put("/admin/projects/a0P002/hods", json={"hodIds": [rina["id"]]}, headers=admin).status_code == 200
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
     first = client.post("/enquiries", json={"fields": LEAD}, headers=broker).json()["id"]
     email = next(m for m in mail.sent if m["to"] == "rina@ambujaneotia.com" and m["subject"].startswith("Lead approval needed"))

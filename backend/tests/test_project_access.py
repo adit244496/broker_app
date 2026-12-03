@@ -15,7 +15,8 @@ def _set(client, admin, project, restricted, broker_ids=()):
 
 
 def _lead(project):
-    return {"FirstName": "Asha", "LastName": "Roy", "MobilePhone": "9876501234", "Project__c": project}
+    return {"FirstName": "Asha", "LastName": "Roy", "MobilePhone": "9876501234", "Project__c": project,
+            "Preferred_Site_Visit_Date__c": "2030-01-15"}
 
 
 def test_projects_are_open_to_all_brokers_by_default(client, mail):

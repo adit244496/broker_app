@@ -31,6 +31,7 @@ import type {
   ProjectWithAccess,
   LeadRequest,
   LeadRequestStatus,
+  ProjectHod,
   SalesManager,
 } from '@/types';
 import { ENQUIRY_STATUSES } from '@/types';
@@ -263,7 +264,7 @@ const defaultLeadFields = (): LeadField[] =>
     leadField('mobile', 'Mobile', 'MobilePhone', 'phone', true),
     leadField('email', 'Email', 'Email', 'email'),
     leadField('project', 'Project', 'Project__c', 'project', true),
-    leadField('site_visit_date', 'Site visit date', 'Preferred_Site_Visit_Date__c', 'date'),
+    leadField('site_visit_date', 'Site visit date', 'Preferred_Site_Visit_Date__c', 'date', true),
     leadField('address', 'Customer address', 'Street', 'textarea'),
     // Accepted by Salesforce's endpoint, hidden until an admin switches them on.
     leadField('salutation', 'Salutation', 'Salutation', 'picklist', false, ['Mr.', 'Ms.', 'Mrs.', 'Dr.'], false),
@@ -680,6 +681,7 @@ export const mock = {
         projectType: 'Residential',
         access: a ? { restricted: a.restricted, brokerIds: [...a.brokerIds] } : { restricted: false, brokerIds: [] },
         media: mediaFor(p.id),
+        hods: (projectHods.get(p.id) ?? []).filter((h) => hods.some((x) => x.id === h.id)),
         salesManagers: (salesManagers.get(p.id) ?? []).map((m) => ({ ...m })),
       };
     });
@@ -732,6 +734,14 @@ export const mock = {
     return { ...saved, brokerIds: [...saved.brokerIds] };
   },
 
+  async setProjectHods(id: string, hodIds: number[]): Promise<ProjectHod[]> {
+    await delay(300);
+    requireAdmin();
+    const saved = hods.filter((h) => hodIds.includes(h.id)).map(({ id: hodId, name, email }) => ({ id: hodId, name, email }));
+    projectHods.set(id, saved);
+    return saved;
+  },
+
   async setSalesManagers(id: string, managers: SalesManager[]): Promise<SalesManager[]> {
     await delay(400);
     requireAdmin();
@@ -775,6 +785,7 @@ export const mock = {
 };
 
 const salesManagers = new Map<string, SalesManager[]>();
+const projectHods = new Map<string, ProjectHod[]>();
 
 // A new lead and a duplicate waiting for approval, so the Leads page shows what they look like.
 const leadRequests: LeadRequest[] = [
