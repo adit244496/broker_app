@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, false
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base, utcnow
@@ -14,7 +14,7 @@ HOD = "hod"
 
 class AdminUser(Base):
     """
-    Staff. "admin" runs the portal. "hod" gives the first approval to new broker registrations, from the
+    Staff. "admin" runs the portal. "hod" approves new broker registrations and leads (as admins do), from the
     email links or by signing in to the portal (Approvals only) once an admin has set a password for them
     (empty password_hash = email links only).
     """
@@ -112,9 +112,8 @@ class AppSetting(Base):
 
 class ReviewLink(Base):
     """
-    An Approve/Deny link emailed to one reviewer for one registration: an HOD (first approval) or an
-    admin (final approval). Only the token's hash is stored; it works once and expires. Each decision
-    retires every open link for the registration.
+    An Approve/Deny link emailed to one reviewer (HOD or admin) for one registration. Only the token's hash is
+    stored; it works once and expires. The first decision retires every open link for the registration.
     """
 
     __tablename__ = "review_links"
@@ -192,8 +191,7 @@ class Registration(Base):
     email: Mapped[str] = mapped_column(String(254), index=True)
     # "Pending Approval" | "Approved" | "Rejected"
     status: Mapped[str] = mapped_column(String(30), default="Pending Approval")
-    # While pending, whose approval it waits for: "hod" first, then "admin" (only an admin's approval
-    # creates the account in Salesforce).
+    # These three are from the former two-step approval (HOD, then admin). Either one decides now; not used any more.
     stage: Mapped[str] = mapped_column(String(10), default="hod")
     hod_approved_by: Mapped[str | None] = mapped_column(String(255))
     hod_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -204,6 +202,23 @@ class Registration(Base):
     sync_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BrokerDocument(Base):
+    """A file a broker uploaded for one of their numbers (app/broker_documents.py). Only reviewers can open it."""
+
+    __tablename__ = "broker_documents"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # Given to the app on upload; the registration names it to attach the file.
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    registration_id: Mapped[str | None] = mapped_column(String(18), index=True)  # none = uploaded, not submitted yet
+    field_key: Mapped[str] = mapped_column(String(40))  # account form field: rera_no, pan, ...
+    filename: Mapped[str] = mapped_column(String(200))
+    content_type: Mapped[str] = mapped_column(String(40))
+    size: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)  # read only when someone opens it
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class LeadRecord(Base):
@@ -325,7 +340,7 @@ class LeadRequest(Base):
 
 
 class LeadReviewLink(Base):
-    """An Approve/Reject link emailed to one admin or sales manager for one lead request. Hash only; works once, expires."""
+    """An Approve/Reject link emailed to one admin, HOD or sales manager for one lead request. Hash only; works once, expires."""
 
     __tablename__ = "lead_review_links"
 
@@ -334,7 +349,7 @@ class LeadReviewLink(Base):
     request_id: Mapped[str] = mapped_column(String(18), ForeignKey("lead_requests.id"), index=True)
     manager_name: Mapped[str] = mapped_column(String(200))
     manager_email: Mapped[str] = mapped_column(String(254))
-    admin_id: Mapped[int | None] = mapped_column(Integer)  # set when the reviewer is an admin
+    admin_id: Mapped[int | None] = mapped_column(Integer)  # set when the reviewer is an admin or HOD
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

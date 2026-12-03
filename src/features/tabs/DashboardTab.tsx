@@ -50,6 +50,15 @@ export function DashboardTab() {
       <Text style={styles.hello}>Hello{user ? `, ${user.name}` : ''} 👋</Text>
       <Text style={styles.sub}>Here’s how your leads are progressing</Text>
 
+      {d.reraPending ? (
+        <View style={styles.rera}>
+          <Ionicons name="hourglass-outline" size={20} color={colors.accentText} />
+          <Text style={styles.reraText}>
+            RERA approval pending (application {d.reraPending}). You can submit leads once it’s approved: share your RERA number with Ambuja Neotia when you receive it.
+          </Text>
+        </View>
+      ) : null}
+
       <View style={styles.grid}>
         {stats.map((st) => (
           <Card key={st.label} style={styles.stat}>
@@ -63,7 +72,7 @@ export function DashboardTab() {
       </View>
 
       <View style={styles.actions}>
-        <Button title="Create New Lead" icon="add-circle" style={{ flex: 1 }} onPress={() => router.push('/enquiries/new')} />
+        <Button title="Create New Lead" icon="add-circle" disabled={!!d.reraPending} style={{ flex: 1 }} onPress={() => router.push('/enquiries/new')} />
       </View>
 
       <SectionTitle>Lead pipeline</SectionTitle>
@@ -137,6 +146,8 @@ function Pipeline({ rows, onPress }: { rows: { stage: string; count: number }[];
 const styles = StyleSheet.create({
   hello: { fontSize: 26, fontWeight: '800', color: colors.text },
   sub: { fontSize: 14, color: colors.textMuted, marginTop: 2, marginBottom: spacing.lg },
+  rera: { flexDirection: 'row', gap: spacing.sm, padding: spacing.md, marginBottom: spacing.lg, borderRadius: 12, backgroundColor: colors.accentSoft },
+  reraText: { flex: 1, fontSize: 13.5, lineHeight: 19, color: colors.accentText },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
   stat: { width: '47.5%', padding: spacing.md },
   statIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },

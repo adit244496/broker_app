@@ -1,11 +1,10 @@
 """
-Deciding a broker registration, from the admin portal or an HOD's emailed Approve/Deny link, and
-the email that tells HODs a registration is waiting.
+Deciding a broker registration, from the portal or an emailed Approve/Deny link, and the email that tells
+every HOD and admin a registration is waiting. Either an HOD or an admin decides; the first decision counts.
 """
 
 import logging
-from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from html import escape
 
@@ -18,27 +17,22 @@ from app.models import ADMIN, HOD, AdminUser, AuditLog, ReviewLink
 from app.notify import EmailError, EmailSender, PushSender
 from app import account_form, registrations
 from app.partners import notify_if_ready, sync_partner
+from app.rera import APPLICATION, NUMBER
 from app.salesforce.base import APPROVED, PENDING, REJECTED, Record, SalesforceGateway
 from app.security import hash_token, new_token
 
 log = logging.getLogger("broker_app.reviews")
+
+RERA_NOTE = "Their RERA isn't approved yet (application number only), so they can't submit leads until the RERA number is recorded in the portal."
 
 
 class NotPending(Exception):
     """The registration was already decided (or doesn't exist)."""
 
 
-class WrongStage(Exception):
-    """This reviewer can't approve the registration at its current step (e.g. an admin before the HOD)."""
-
-
-def active_reviewers(db: Session, role: str) -> list[AdminUser]:
-    return list(db.scalars(select(AdminUser).where(AdminUser.role == role, AdminUser.is_active.is_(True))).all())
-
-
-def first_stage(db: Session) -> str:
-    """Where a new registration starts: with the HODs, or with the admins if there's no HOD to approve it."""
-    return registrations.STAGE_HOD if active_reviewers(db, HOD) else registrations.STAGE_ADMIN
+def active_reviewers(db: Session) -> list[AdminUser]:
+    """Every HOD and admin."""
+    return list(db.scalars(select(AdminUser).where(AdminUser.role.in_((ADMIN, HOD)), AdminUser.is_active.is_(True)).order_by(AdminUser.id)))
 
 
 def decide(
@@ -51,37 +45,20 @@ def decide(
     actor: AdminUser,
     reason: str | None = None,
     via: str,
-    on_routed: Callable[[Record, list["ReviewEmail"]], None] | None = None,
 ) -> Record:
     """Approves or rejects a pending registration, records who did it, and retires the registration's email
     links. Caller commits.
 
-    A registration from the app (Id "REG...") is approved in two steps: an HOD's approval sends it to the admins
-    (new email links, through `on_routed`); an admin's approval then creates the account in Salesforce. Either can
-    reject it, and a rejected registration never reaches Salesforce. With no active HOD, an admin's approval is
-    the only one needed. An account already in Salesforce as Pending Approval is updated there in one step."""
+    Approving a registration from the app (Id "REG...") creates the account in Salesforce; a rejected one never
+    reaches it. An account already in Salesforce as Pending Approval is updated there."""
     reg = registrations.get(db, account_id)
     if reg:
+        # Two reviewers can decide at the same moment: the second waits here, then finds it decided.
+        db.refresh(reg, with_for_update=True)
         if reg.status != PENDING:
             raise NotPending
-        if not approve:
-            partner = registrations.reject(reg, reason)
-            _close(db, account_id, False, actor, reason, via)
-            return partner
-        if reg.stage == registrations.STAGE_HOD:
-            if actor.role == HOD:
-                partner = registrations.approve_by_hod(reg, actor.name)
-                _close(db, account_id, True, actor, reason, f"{via}, first approval")
-                admin_emails = create_review_links(db, partner, ADMIN)
-                if on_routed:
-                    on_routed(partner, admin_emails)
-                return partner
-            if active_reviewers(db, HOD):
-                raise WrongStage("This registration is waiting for an HOD's approval first.")
-        elif actor.role != ADMIN:
-            raise WrongStage("This registration is waiting for an admin's final approval.")
-        partner = registrations.approve(db, sf, push, reg)
-        _close(db, account_id, True, actor, reason, via)
+        partner = registrations.approve(db, sf, push, reg) if approve else registrations.reject(reg, reason)
+        _close(db, account_id, approve, actor, reason, via)
         return partner
 
     partner = sf.get_partner(account_id)
@@ -145,25 +122,27 @@ class ReviewEmail:
     name: str
     approve_url: str
     deny_url: str
-    role: str = HOD  # HOD: first approval; ADMIN: final approval, which creates the Salesforce account
+    documents: list[tuple[str, str]] = field(default_factory=list)  # (label, link)
 
 
-def create_review_links(db: Session, partner: Record, role: str = HOD) -> list[ReviewEmail]:
-    """One single-use link per active reviewer with this role (HOD or admin) for this registration. Caller commits."""
+def create_review_links(db: Session, partner: Record, documents: list[dict] | None = None) -> list[ReviewEmail]:
+    """One single-use link per HOD and admin for this registration, which also opens its documents
+    (broker_documents.for_review). Caller commits."""
     settings = get_settings()
     emails = []
-    for hod in active_reviewers(db, role):
+    for reviewer in active_reviewers(db):
         token, token_hash = new_token()
         db.add(
             ReviewLink(
                 token_hash=token_hash,
                 sf_account_id=partner["Id"],
-                hod_id=hod.id,
+                hod_id=reviewer.id,
                 expires_at=utcnow() + timedelta(days=settings.review_link_days),
             )
         )
         base = f"{settings.public_base_url}/hod/review?token={token}"
-        emails.append(ReviewEmail(hod.email, hod.name, f"{base}&action=approve", f"{base}&action=deny", role))
+        docs = [(d["label"], f"{settings.public_base_url}/hod/document?token={token}&id={d['id']}") for d in documents or [] if d["id"]]
+        emails.append(ReviewEmail(reviewer.email, reviewer.name, f"{base}&action=approve", f"{base}&action=deny", docs))
     return emails
 
 
@@ -182,25 +161,24 @@ def send_review_emails(mailer: EmailSender, partner: Record, emails: list[Review
         try:
             mailer.send(e.to, *_review_email(partner, e, account_form.summary(rows)))
         except EmailError as err:
-            log.error("Couldn't email HOD %s about registration %s: %s", e.to, partner.get("Id"), err)
+            log.error("Couldn't email reviewer %s about registration %s: %s", e.to, partner.get("Id"), err)
 
 
 def _review_email(p: Record, e: ReviewEmail, rows: list[tuple[str, str]]) -> tuple[str, str, str]:
     days = get_settings().review_link_days
     name = p.get("Name") or "A new broker"
-    final = e.role == ADMIN
-    hod = p.get("hodApprovedBy")
-    if final:
-        subject = f"Final approval needed: {name}"
-        intro = (f"{name}'s Channel Partner registration was approved by {hod} and needs your final approval. "
-                 if hod else f"{name} has registered as a Channel Partner and needs your approval. ")
-        intro += "Approving creates their account in Salesforce."
-    else:
-        subject = f"New broker registration: {name}"
-        intro = f"{name} has registered as a Channel Partner and is waiting for your approval. An admin gives the final approval."
+    subject = " ".join(f"New broker registration: {name}".split())
+    intro = (f"{name} has registered as a Channel Partner and is waiting for approval. An HOD or an admin can approve: "
+             "the first decision counts, and approving creates their account in Salesforce.")
+    if p.get(APPLICATION) and not p.get(NUMBER):
+        intro += " " + RERA_NOTE
+    document_text = "\n\nDocuments\n" + ("\n".join(f"{k}: {url}" for k, url in e.documents) or "None uploaded")
+    links = "".join(f'<li style="margin:4px 0"><a href="{escape(url)}">{escape(k)}</a></li>' for k, url in e.documents)
+    document_html = f"<p><strong>Documents</strong></p><ul>{links}</ul>" if links else "<p><strong>Documents:</strong> none uploaded</p>"
     text = (
         f"Hello {e.name},\n\n{intro}\n\n"
         + "\n".join(f"{k}: {v}" for k, v in rows if v)
+        + document_text
         + f"\n\nApprove: {e.approve_url}\nDeny: {e.deny_url}\n\nThese links work once and expire in {days} days.\n"
     )
     cells = "".join(
@@ -221,6 +199,7 @@ def _review_email(p: Record, e: ReviewEmail, rows: list[tuple[str, str]]) -> tup
     <p>Hello {escape(e.name)},</p>
     <p>{escape(intro)}</p>
     <table style="border-collapse:collapse;margin:16px 0">{cells}</table>
+    {document_html}
     <p style="margin:24px 0">
       <a href="{escape(e.approve_url)}" style="{button};background:#15803D">Approve</a>
       <a href="{escape(e.deny_url)}" style="{button};background:#B91C1C">Deny</a>

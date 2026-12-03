@@ -55,7 +55,6 @@ export function ProfileTab() {
           <SectionTitle>Business</SectionTitle>
           <Card>
             <InfoRow label="Firm / Account" value={p.company} />
-            {p.profession ? <InfoRow label="Profession" value={p.profession} /> : null}
             <InfoRow label="RERA No" value={p.reraNo} />
             <InfoRow label="PAN" value={p.pan} />
             <InfoRow label="GSTIN" value={p.gstin} />

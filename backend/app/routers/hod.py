@@ -1,5 +1,5 @@
 """
-The pages behind the Approve/Deny buttons in an HOD's registration email. Opening a link only shows
+The pages behind the Approve/Deny buttons in the registration email HODs and admins get. Opening a link only shows
 the registration; the decision needs a click on the page, so mail scanners that open links don't
 approve anyone.
 """
@@ -7,16 +7,16 @@ approve anyone.
 from html import escape
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Form, Query
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Depends, Form, HTTPException, Query
+from fastapi.responses import HTMLResponse, Response
 
-from app import account_form
+from app import account_form, broker_documents, registrations
 from app.db import as_utc, utcnow
 from app.deps import Db, Salesforce
-from app.email_settings import get_email
 from app.models import ADMIN, HOD, AdminUser, ReviewLink
-from app.notify import EmailSender, PushSender, get_push
-from app.reviews import NotPending, WrongStage, decide, find_link, get_record, last_decision, send_review_emails
+from app.notify import PushSender, get_push
+from app.rera import application_waiting
+from app.reviews import RERA_NOTE, NotPending, decide, find_link, get_record, last_decision
 from app.salesforce.base import PENDING
 
 router = APIRouter(prefix="/hod", tags=["HOD review"])
@@ -46,7 +46,7 @@ def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
 
 def _usable(db: Db, token: str) -> tuple[ReviewLink, AdminUser] | HTMLResponse:
     link = find_link(db, token)
-    hod = db.get(AdminUser, link.hod_id) if link else None  # the reviewer: an HOD, or an admin for the final approval
+    hod = db.get(AdminUser, link.hod_id) if link else None  # the reviewer: an HOD or an admin
     if not link or not hod or hod.role not in (HOD, ADMIN) or not hod.is_active:
         return _page("Link not valid", "<h1>This link isn't valid</h1><p>Please use the buttons in the latest email.</p>", 404)
     if link.used_at is None and as_utc(link.expires_at) <= utcnow():
@@ -56,14 +56,6 @@ def _usable(db: Db, token: str) -> tuple[ReviewLink, AdminUser] | HTMLResponse:
             410,
         )
     return link, hod
-
-
-def _step_note(reviewer: AdminUser, partner: dict) -> str:
-    if reviewer.role == ADMIN:
-        by = partner.get("hodApprovedBy")
-        first = f" It was approved by {escape(by)}." if by else ""
-        return f"{first} Yours is the final approval: approving creates the broker's account in Salesforce."
-    return " An admin gives the final approval after you."
 
 
 def _decided_page(db: Db, account_id: str, status: str) -> HTMLResponse:
@@ -92,10 +84,22 @@ def review_page(db: Db, sf: Salesforce, token: Annotated[str, Query(max_length=1
     rows = account_form.summary(account_form.display_rows(account_form.load(db), partner))
     cells = "".join(f"<tr><td>{escape(k)}</td><td><strong>{escape(str(v))}</strong></td></tr>" for k, v in rows if v)
     t = escape(token)
+    reg = registrations.get(db, link.sf_account_id)
+    documents = broker_documents.for_review(db, reg, account_form.load(db)) if reg else []
+    doc_rows = "".join(
+        f"<tr><td>{escape(d['label'])}</td><td>"
+        + (f'<a href="document?token={t}&amp;id={d["id"]}" target="_blank" rel="noopener">{escape(d["filename"])}</a>' if d["id"] else "Not uploaded")
+        + "</td></tr>"
+        for d in documents
+    )
+    doc_table = f"<h2 style='font-size:16px;margin:18px 0 0'>Documents</h2><table>{doc_rows}</table>" if doc_rows else ""
+    rera_note = f'<p class="bad"><strong>{escape(RERA_NOTE)}</strong></p>' if application_waiting(reg) else ""
     body = f"""
 <h1>Broker registration</h1>
-<p>Hello {escape(hod.name)}, please review this Channel Partner registration.{_step_note(hod, partner)}</p>
+<p>Hello {escape(hod.name)}, please review this Channel Partner registration. An HOD or an admin can approve it; approving creates the broker's account in Salesforce.</p>
+{rera_note}
 <table>{cells}</table>
+{doc_table}
 <form method="post" action="review" class="{'focus' if action == 'approve' else ''}">
   <input type="hidden" name="token" value="{t}"><input type="hidden" name="decision" value="approve">
   <button class="approve" type="submit">Approve registration</button>
@@ -109,13 +113,24 @@ def review_page(db: Db, sf: Salesforce, token: Annotated[str, Query(max_length=1
     return _page("Review registration", body)
 
 
+@router.get("/document")
+def review_document(db: Db, token: Annotated[str, Query(max_length=100)], id: int) -> Response:
+    """A document of the registration this link is for, while it's waiting for a decision."""
+    found = _usable(db, token)
+    if isinstance(found, HTMLResponse):
+        return found
+    link, _ = found
+    doc = broker_documents.get(db, id)
+    if link.used_at or not doc or doc.registration_id != link.sf_account_id:
+        raise HTTPException(404, "Document not available. Sign in to the Partner Admin portal to see it.")
+    return broker_documents.as_response(doc)
+
+
 @router.post("/review", response_class=HTMLResponse)
 def submit_review(
     db: Db,
     sf: Salesforce,
     push: Annotated[PushSender, Depends(get_push)],
-    mailer: Annotated[EmailSender, Depends(get_email)],
-    tasks: BackgroundTasks,
     token: Annotated[str, Form(max_length=100)],
     decision: Annotated[str, Form(pattern="^(approve|deny)$")],
     reason: Annotated[str, Form(max_length=500)] = "",
@@ -131,26 +146,14 @@ def submit_review(
     reason = reason.strip()
     if not approve and len(reason) < 3:
         return _page("Reason needed", '<h1>Please give a reason</h1><p>Go back and enter why the registration is denied.</p>', 422)
-    routed: list = []
-
-    def send_to_admins(record: dict, emails: list) -> None:
-        # The HOD approved: every admin is emailed for the final approval, after the response.
-        routed.append(record)
-        rows = account_form.display_rows(account_form.load(db), record)
-        tasks.add_task(send_review_emails, mailer, record, emails, rows)
-
     via = "admin email" if hod.role == ADMIN else "HOD email"
     try:
-        partner = decide(db, sf, push, link.sf_account_id, approve, actor=hod, reason=reason or None, via=via, on_routed=send_to_admins)
+        partner = decide(db, sf, push, link.sf_account_id, approve, actor=hod, reason=reason or None, via=via)
     except NotPending:
         partner = get_record(db, sf, link.sf_account_id)
         return _decided_page(db, link.sf_account_id, partner["Partner_Status__c"] if partner else "")
-    except WrongStage as e:
-        return _page("Not yet", f"<h1>Not your step yet</h1><p>{escape(str(e))}</p>", 409)
     db.commit()
     name = escape(partner.get("Name") or "The broker")
-    if approve and routed:
-        return _page("Approved", f'<h1 class="ok">Approved</h1><p>Thank you. {name}\'s registration now goes to an admin for the final approval.</p>')
     if approve and partner.get("syncError"):
         return _page("Approved", f'<h1 class="ok">Approved</h1><p>{name} is approved, but Salesforce didn\'t accept the account yet: '
                      f'{escape(partner["syncError"])}. It can be retried from the Approvals page in the admin portal.</p>')

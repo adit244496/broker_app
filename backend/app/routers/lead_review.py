@@ -1,5 +1,5 @@
 """
-The pages behind the Approve/Reject buttons in the lead approval email (admins and sales managers). Opening a link only shows the
+The pages behind the Approve/Reject buttons in the lead approval email (admins, HODs and sales managers). Opening a link only shows the
 lead; the decision needs a click on the page, so mail scanners that open links don't approve anything.
 """
 
@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse
 from app import lead_approvals
 from app.db import as_utc, utcnow
 from app.deps import Db, Salesforce
-from app.models import ADMIN, AdminUser, LeadRequest, LeadReviewLink
+from app.models import ADMIN, HOD, AdminUser, LeadRequest, LeadReviewLink
 from app.notify import PushSender, get_push
 from app.routers.hod import _page
 
@@ -23,7 +23,7 @@ def _usable(db: Db, token: str) -> tuple[LeadReviewLink, LeadRequest] | HTMLResp
     link = lead_approvals.find_link(db, token)
     req = db.get(LeadRequest, link.request_id) if link else None
     admin = db.get(AdminUser, link.admin_id) if link and link.admin_id else None
-    removed = bool(link and link.admin_id) and (not admin or not admin.is_active or admin.role != ADMIN)
+    removed = bool(link and link.admin_id) and (not admin or not admin.is_active or admin.role not in (ADMIN, HOD))
     if not link or not req or removed:
         return _page("Link not valid", "<h1>This link isn't valid</h1><p>Please use the buttons in the latest email.</p>", 404)
     if link.used_at is None and as_utc(link.expires_at) <= utcnow():

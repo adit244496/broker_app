@@ -30,7 +30,7 @@ import type {
   LeadRequestStatus,
   SalesManager,
 } from '@/types';
-import { env, request } from './client';
+import { env, request, requestFile } from './client';
 import { endpoints } from './endpoints';
 import * as map from './mappers';
 import { mock } from './mock';
@@ -84,11 +84,25 @@ export const brokerApi = {
     return map.brokerWithStatsFromSf(await request(endpoints.getBroker(id)));
   },
   /** Creates the account in Salesforce. `syncError` is set when Salesforce didn't take it (retry with `sync`). */
-  /** `approvalStage: 'admin'` = an HOD's approval: it now waits for an admin's final approval. */
-  async approve(id: string): Promise<{ syncError?: string; approvalStage?: 'admin' }> {
+  async approve(id: string): Promise<{ syncError?: string }> {
     if (env.useMock) return mock.approveBroker(id);
-    const res = await request<{ syncError?: string; approvalStage?: 'admin' }>(endpoints.approveBroker(id), { method: 'POST' });
-    return { syncError: res.syncError, approvalStage: res.approvalStage };
+    const res = await request<{ syncError?: string }>(endpoints.approveBroker(id), { method: 'POST' });
+    return { syncError: res.syncError };
+  },
+  /** Approved brokers who can't submit leads yet, because they only have a RERA application number. */
+  async listReraPending(): Promise<BrokerWithStats[]> {
+    if (env.useMock) return mock.listReraPending();
+    const res = await request<ListResponse>(endpoints.reraPending());
+    return res.records.map(map.brokerWithStatsFromSf);
+  },
+  /** RERA approved them: with the number recorded they can submit leads. */
+  async recordRera(id: string, reraNo: string) {
+    if (env.useMock) return mock.recordRera(id, reraNo);
+    await request(endpoints.recordRera(id), { method: 'POST', body: { reraNo } });
+  },
+  async openDocument(id: number): Promise<Blob> {
+    if (env.useMock) return new Blob(['Demo document'], { type: 'text/plain' });
+    return requestFile(endpoints.document(id));
   },
   /** Retries creating an approved registration in Salesforce. */
   async sync(id: string) {

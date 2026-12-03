@@ -2,11 +2,13 @@
 // Read APIs return records as `{ records: [...] }` (list) or a single record;
 // adjust the unwrapping below if the Salesforce team's response shape differs.
 
+import { File } from 'expo-file-system';
 import { describeLoginId, isMobileId, type LoginId } from '@/auth/loginId';
 import { env } from '@/config/env';
 import type {
   Enquiry,
   AccountForm,
+  PickedDocument,
   RegistrationValues,
   LeadField,
   LeadValues,
@@ -78,14 +80,25 @@ export const authApi = {
   },
 
   /** Self-registration: waits for HOD/admin approval; the Salesforce account is created once approved. */
-  async register(values: RegistrationValues, pushToken?: string): Promise<RegistrationResult> {
+  async register(values: RegistrationValues, documents: Record<string, string>, pushToken?: string): Promise<RegistrationResult> {
     if (env.useMock) return mock.register(values, pushToken);
     const res = await request<CreateResponse & { status?: RegistrationResult['status'] }>(endpoints.registerBroker(), {
       method: 'POST',
-      body: { fields: values, pushToken },
+      body: { fields: values, documents, pushToken },
       auth: false,
     });
     return { id: res.id, status: res.status ?? 'Pending Approval' };
+  },
+
+  /** Uploads a document for one of the form's numbers; the token goes with the registration (`documents`). */
+  async uploadDocument(field: string, doc: PickedDocument): Promise<string> {
+    if (env.useMock) return 'demo';
+    const form = new FormData();
+    form.append('field', field);
+    form.append('filename', doc.name);
+    // Expo's fetch takes expo-file-system files, not React Native's { uri, name, type }.
+    form.append('file', new File(doc.uri) as unknown as Blob);
+    return (await request<{ token: string }>(endpoints.registrationDocument(), { method: 'POST', body: form, auth: false })).token;
   },
 
   restore(session: Session) {

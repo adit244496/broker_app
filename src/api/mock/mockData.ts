@@ -82,7 +82,6 @@ const brokers: Broker[] = [
     id: '001A1',
     accountName: 'ABC Broker',
     status: 'Active',
-    profession: 'Real Estate Agent',
     cpMobile: '9830012345',
     countryCode: '+91',
     cpEmail: 'contact@abcbroker.in',
@@ -97,7 +96,6 @@ const brokers: Broker[] = [
     id: '001A2',
     accountName: 'Skyline Realty',
     status: 'Active',
-    profession: 'Channel Partner',
     cpMobile: '9831198765',
     countryCode: '+91',
     cpEmail: 'hello@skylinerealty.com',
@@ -110,7 +108,6 @@ const brokers: Broker[] = [
     id: '001A3',
     accountName: 'HomeKey Advisors',
     status: 'Pending Approval',
-    profession: 'Property Consultant',
     cpMobile: '9007711223',
     countryCode: '+91',
     cpEmail: 'info@homekey.in',
@@ -123,7 +120,6 @@ const brokers: Broker[] = [
     id: '001A4',
     accountName: 'Gariahat Property Desk',
     status: 'Approved',
-    profession: 'Property Consultant',
     cpMobile: '9836677889',
     countryCode: '+91',
     cpEmail: 'contact@gariahatpropertydesk.in',
@@ -136,7 +132,6 @@ const brokers: Broker[] = [
     id: '001A5',
     accountName: 'Bluebrick Realty',
     status: 'Rejected',
-    profession: 'Real Estate Agent',
     cpMobile: '9123450987',
     countryCode: '+91',
     cpEmail: 'contact@bluebrickrealty.in',
@@ -227,12 +222,10 @@ const ACCOUNT_FORM: AccountForm = {
   sections: { business: 'Business', contact: 'Contact' },
   fields: [
     accountField('account_name', 'Firm / Account Name', 'text', 'business', { required: true, placeholder: 'e.g. ABC Broker' }),
-    accountField('profession', 'Profession', 'picklist', 'business', {
-      options: ['Real Estate Agent', 'Channel Partner', 'Property Consultant', 'Individual', 'Other'],
-    }),
-    accountField('rera_no', 'RERA No', 'text', 'business', { required: true, placeholder: 'WBRERA/A/KOL/2024/000000' }),
-    accountField('pan', 'PAN', 'pan', 'business', { required: true, placeholder: 'ABCDE1234F' }),
-    accountField('gstin', 'GSTIN', 'gstin', 'business', { placeholder: '19ABCDE1234F1Z5' }),
+    accountField('rera_no', 'RERA No', 'text', 'business', { placeholder: 'WBRERA/A/KOL/2024/000000', document: true }),
+    accountField('rera_application_no', 'RERA Application No', 'text', 'business', { placeholder: "Only if your RERA isn't approved yet", document: true }),
+    accountField('pan', 'PAN', 'pan', 'business', { required: true, document: true, placeholder: 'ABCDE1234F' }),
+    accountField('gstin', 'GSTIN', 'gstin', 'business', { document: true, placeholder: '19ABCDE1234F1Z5' }),
     accountField('website', 'Website', 'url', 'business', { placeholder: 'www.example.com' }),
     accountField('country_code', 'Country Code', 'picklist', 'contact', { options: ['+91'], defaultValue: '+91' }),
     accountField('mobile', 'CP Mobile', 'mobile', 'contact', { required: true, placeholder: '10-digit mobile' }),
@@ -349,6 +342,7 @@ export const mock = {
   },
   async register(v: RegistrationValues, pushToken?: string): Promise<RegistrationResult> {
     await delay(900);
+    if (!v.rera_no && !v.rera_application_no) throw new Error("Enter your RERA No, or the RERA Application No if it isn't approved yet.");
     if (findByEmail(v.email ?? '')) throw new Error('An account with this email already exists. Please log in instead.');
     if (findByMobile(v.mobile ?? '')) {
       throw new Error('An account with this mobile number already exists. Please log in instead.');
@@ -358,7 +352,6 @@ export const mock = {
       cpMobile: v.mobile ?? '',
       cpEmail: (v.email ?? '').toLowerCase(),
       countryCode: v.country_code,
-      profession: v.profession,
       reraNo: v.rera_no ?? '',
       pan: (v.pan ?? '').toUpperCase(),
       gstin: v.gstin,

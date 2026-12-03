@@ -190,7 +190,7 @@ leads whose Opportunity stage is Booked or Closed Won (Booking Cancelled doesn't
 **3. Leads.** Nothing a broker submits goes to Salesforce until it's approved (`app/lead_approvals.py`):
 
 1. `POST /enquiries` keeps the lead in our `lead_requests` table ("LRQ…" Id, shown to the broker as "Awaiting approval")
-   and emails every active admin and the project's sales managers (portal: Projects → Sales managers) all its details
+   and emails every active admin and HOD and the project's sales managers (portal: Projects → Sales managers) all its details
    with Approve/Reject links (`/lead-review`). Admins can also decide on the portal's Leads page. The first decision
    counts. Without working SMTP no emails go out, and only the portal works.
 2. A customer who is already registered (same mobile number, any project or broker) is accepted too, but the email, the
@@ -256,7 +256,7 @@ broker-accounts endpoint expects (`endpointKey`; `block.key` = inside a nested o
 a type (text, long text, mobile, phone, email, number, dropdown, website, PAN, GSTIN, PIN code), a section (business
 or contact), and whether it's required or shown. Name, CP mobile and CP email are core: they can be
 renamed but keep their field and stay required, because login and duplicate checks use them. Type, Is_Broker__c,
-Approval_Status__c, RecordTypeId and OwnerId are set by the backend and can't be form fields.
+Approval_Status__c, RecordTypeId, OwnerId and Profession__c are set by the backend and can't be form fields.
 
 The same definition drives the app's registration screen, the account POST on approval, the fields read from
 Salesforce for each partner (unknown names are skipped, so a typo can't break login), the broker's Profile tab
@@ -275,29 +275,38 @@ Channel Partner record
 type (`SALESFORCE_PARTNER_RECORD_TYPE_ID`, else looked up by name; a different record type in Salesforce's reply is
 logged as an error), OwnerId (`SALESFORCE_PARTNER_OWNER_ID`, if set), and the fixed values
 Type = `SALESFORCE_PARTNER_TYPE` (Channel Partner), Is_Broker__c = Yes, Approval_Status__c = Approved. The broker is then
-notified and can log in. Profession stays in our database until Salesforce's endpoint takes it.
+notified and can log in. Profession__c is always Channel Partner (not asked; Salesforce's endpoint doesn't take it yet).
 
 A rejected registration never reaches Salesforce; the broker sees the reason in the app and may register again.
 If Salesforce refuses an approved account, the registration stays Approved with Salesforce's message, listed on
 the portal's Approvals page under "Approved · not yet in Salesforce" with a **Retry Salesforce** button. Accounts
 created in Salesforce as Pending Approval before this change are still approved or rejected in Salesforce.
 
-## Two-step approval by email: HOD, then admin
+## RERA application and documents
+
+A broker gives their **RERA number**, or the **RERA application number** while RERA hasn't approved them yet (`app/rera.py`;
+switch the field off in the account form to insist on the number). With only an application number they can be approved
+and log in, but `GET /lead-form` and `POST /enquiries` answer 403 until an HOD or admin records the RERA number on the
+portal's Approvals page (`GET /admin/rera-pending`, `POST /admin/brokers/{id}/rera`). Salesforce has no endpoint to update an
+account, so the number must be entered there by hand.
+
+For each number (RERA, RERA application, PAN, GSTIN) the broker can upload a PDF, JPG or PNG up to 5 MB, optional
+(`app/broker_documents.py`). The app sends each file to `POST /auth/register/documents` (no login yet, rate limited) and names
+the returned token in the registration. Files are kept in the database (`broker_documents`), never in the public media
+folder; only reviewers open them, in the portal (`GET /admin/documents/{id}`) or from their approval email while the
+registration is undecided (`GET /hod/document`). Files never submitted are deleted after a day.
+
+## Approval by email: HOD or admin
 
 Admins list HODs in the portal (**Settings → HOD approvers**: name + email, and optionally a portal password).
-An HOD with a password can sign in to the portal, where they see only **Approvals** (registrations waiting for their
-first approval) and **Change password**; every other admin endpoint refuses HOD sessions. Admins set or reset an
+An HOD with a password can sign in to the portal, where they see only **Approvals** (registrations, new leads and RERA
+numbers waiting) and **Change password**; every other admin endpoint refuses HOD sessions. Admins set or reset an
 HOD's password (`PUT /admin/settings/hods/{id}/password`), and any portal user changes their own
 (`POST /admin/auth/password`, current password required, 8+ characters); both sign the user out elsewhere.
-A registration needs two approvals before it reaches Salesforce (`registrations.stage`: `hod`, then `admin`):
 
-1. When a broker registers, every HOD is emailed the details with **Approve** and **Deny** buttons.
-2. When an HOD approves, the registration stays Pending Approval for the broker, the HODs' links stop working,
-   and every active admin is emailed ("Final approval needed") with their own Approve / Deny buttons.
-3. When an admin approves (from that email or the portal's Approvals page), the account is created in Salesforce.
-
-Rejecting at either step ends it; nothing reaches Salesforce. Admins can reject while it waits for an HOD, but not
-approve (409) unless no HOD is set up, in which case registrations go straight to the admins. A button opens
+When a broker registers, every HOD and every active admin is emailed the details with **Approve** and **Deny** buttons.
+Either can decide, there or in the portal, and the first decision counts: approving creates the account in Salesforce,
+and after a rejection nothing reaches Salesforce. New leads work the same way (HODs, admins and sales managers). A button opens
 `GET /hod/review` (shows the registration only; mail scanners that open links decide nothing); the reviewer confirms
 on that page (`POST /hod/review`, a reason is required to deny). Every decision is audited and retires the open links
 for that registration. Links are single-use, stored only as hashes, and expire after `REVIEW_LINK_DAYS` (7). Links use

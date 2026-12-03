@@ -28,7 +28,6 @@ export const brokerFromSf = (r: SfRecord): Broker => ({
   id: r.Id,
   accountName: r.Name,
   status: r.Partner_Status__c ?? 'Pending Approval',
-  profession: r.Profession__c,
   subSource: r.Sub_Source__c,
   website: r.Website,
   description: r.Description,
@@ -69,7 +68,6 @@ export const brokerToSf = (b: NewBrokerInput, pushToken?: string): SfRecord => (
   // Expo push token: Salesforce uses it to notify the broker once they're added.
   Push_Token__c: pushToken,
   Name: b.accountName,
-  Profession__c: b.profession,
   Sub_Source__c: b.subSource,
   Website: b.website,
   Description: b.description,
@@ -161,6 +159,7 @@ export const projectFromSf = (r: SfRecord): Project => ({
 // ---------- Dashboard / Profile ----------
 
 export const dashboardFromSf = (r: SfRecord): DashboardSummary => ({
+  reraPending: r.reraPending ?? undefined,
   totalEnquiries: r.totalEnquiries ?? 0,
   siteVisits: r.siteVisits ?? 0,
   visitsConfirmed: r.visitsConfirmed ?? 0,
@@ -184,7 +183,6 @@ export const profileFromSf = (r: SfRecord): UserProfile => ({
   reraNo: r.RERA_NO__c,
   pan: r.PAN__c,
   gstin: r.GSTIN__c ?? undefined,
-  profession: r.Profession__c ?? undefined,
   website: r.Website ?? undefined,
   cpAddress: r.CP_Address__c ?? undefined,
   brokerId: r.Channel_Partner__c,
@@ -203,7 +201,6 @@ export const profileFromBroker = (b: Broker): UserProfile => ({
   reraNo: b.reraNo,
   pan: b.pan,
   gstin: b.gstin,
-  profession: b.profession,
   website: b.website,
   landline: b.phone,
   cpAddress: b.cpAddress,

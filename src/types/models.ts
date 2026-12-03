@@ -12,7 +12,6 @@ export interface Broker {
   id: string;
   accountName: string;
   status: BrokerStatus;
-  profession?: string;
   subSource?: string;
   website?: string;
   description?: string;
@@ -174,6 +173,8 @@ export interface Project {
 
 /** Counts cover only the logged-in broker's enquiries. */
 export interface DashboardSummary {
+  /** RERA application number, while the broker can't submit leads because RERA hasn't approved them yet. */
+  reraPending?: string;
   totalEnquiries: number;
   siteVisits: number;
   /** Visit confirmed, date still ahead (or not set). */
@@ -217,11 +218,20 @@ export interface AccountFormField {
   options: string[];
   placeholder?: string | null;
   defaultValue?: string | null;
+  /** A number the broker can upload a document for. */
+  document?: boolean;
 }
 
 export interface AccountForm {
   fields: AccountFormField[];
   sections: Record<AccountSection, string>;
+}
+
+/** A file picked for one of the registration form's numbers. */
+export interface PickedDocument {
+  uri: string;
+  name: string;
+  size?: number;
 }
 
 /** Registration values by form field key. */
@@ -245,7 +255,6 @@ export interface UserProfile {
   reraNo?: string;
   pan?: string;
   gstin?: string;
-  profession?: string;
   website?: string;
   /** Landline (Account.Phone); `phone` is the CP mobile. */
   landline?: string;

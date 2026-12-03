@@ -10,6 +10,7 @@ export const endpoints = {
   verifyOtp: () => `/auth/otp/verify`,
   passwordLogin: () => `/auth/password-login`,
   setPassword: () => `/auth/password`,
+  registrationDocument: () => `/auth/register/documents`,
   registerBroker: () => `/auth/register`,
   accountForm: () => `/auth/account-form`,
   logout: () => `/auth/logout`,

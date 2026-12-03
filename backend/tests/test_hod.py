@@ -1,11 +1,11 @@
-"""HODs approve or deny new registrations from emailed links."""
+"""HODs and admins are both emailed new registrations; either one approves or denies them."""
 
 import re
 from datetime import timedelta
 
 from app.db import SessionLocal, utcnow
 from app.models import AuditLog, ReviewLink
-from conftest import admin_token, bearer
+from conftest import ADMIN_EMAIL, admin_token, bearer
 
 BROKER = {
     "Name": "Test Realty",
@@ -23,7 +23,12 @@ def add_hod(client, admin, name="Rina Sen", email="rina.sen@ambujaneotia.com"):
 
 
 def review_emails(mail):
-    return [m for m in mail.sent if m["subject"].startswith("New broker registration")]
+    """The HODs' emails; admins get the same one (admin_emails)."""
+    return [m for m in mail.sent if m["subject"].startswith("New broker registration") and m["to"] != ADMIN_EMAIL]
+
+
+def admin_emails(mail):
+    return [m for m in mail.sent if m["subject"].startswith("New broker registration") and m["to"] == ADMIN_EMAIL]
 
 
 def token_of(message, action="approve"):
@@ -40,9 +45,9 @@ def status_in_app(client):
     return client.post("/auth/check-email", json={"email": BROKER["CP_Email__c"]}).json()["account"]
 
 
-def test_no_hods_no_email(client, mail):
+def test_admins_are_emailed_with_or_without_hods(client, mail):
     register(client, mail)
-    assert review_emails(mail) == []
+    assert review_emails(mail) == [] and len(admin_emails(mail)) == 1
 
 
 def test_every_hod_is_emailed_with_approve_and_deny_links(client, mail):
@@ -67,66 +72,42 @@ def test_opening_the_link_does_not_decide(client, mail):
     assert status_in_app(client)["Partner_Status__c"] == "Pending Approval"
 
 
-def final_emails(mail):
-    return [m for m in mail.sent if m["subject"].startswith("Final approval needed")]
-
-
-def test_hod_then_admin_approve_and_only_then_salesforce_gets_the_account(client, mail, sf):
+def test_an_hods_approval_creates_the_account(client, mail, sf):
     admin = bearer(admin_token(client))
     add_hod(client, admin)
     add_hod(client, admin, "Arun Das", "arun.das@ambujaneotia.com")
     account_id = register(client, mail)
     rina, arun = sorted(review_emails(mail), key=lambda m: m["to"], reverse=True)
-    assert final_emails(mail) == []
-
-    # 1. An HOD approves: still pending, nothing in Salesforce, the admins are emailed.
     res = client.post("/hod/review", data={"token": token_of(rina), "decision": "approve"})
-    assert res.status_code == 200 and "goes to an admin for the final approval" in res.text
-    assert sf.find_partner_by_email(BROKER["CP_Email__c"]) is None
-    assert status_in_app(client)["Partner_Status__c"] == "Pending Approval"
-    [final] = final_emails(mail)
-    assert final["to"] == "admin@ambujaneotia.com" and final["subject"] == "Final approval needed: Test Realty"
-    assert "approved by Rina Sen" in final["text"] and "creates their account in Salesforce" in final["text"]
-    pending = client.get("/admin/brokers", params={"status": "Pending Approval"}, headers=admin).json()["records"]
-    [row] = [r for r in pending if r["Id"] == account_id]
-    assert row["approvalStage"] == "admin" and row["hodApprovedBy"] == "Rina Sen"
-
-    # The HODs' links now just say who decided.
-    other = client.get(f"/hod/review?token={token_of(arun, 'deny')}&action=deny")
-    assert "approved by Rina Sen" in other.text
-
-    # 2. The admin approves from the email: only now is the account created in Salesforce.
-    page = client.get(f"/hod/review?token={token_of(final)}&action=approve")
-    assert "approved by Rina Sen" in page.text and "final approval" in page.text
-    res = client.post("/hod/review", data={"token": token_of(final), "decision": "approve"})
     assert res.status_code == 200 and "created in Salesforce" in res.text
     created = sf.find_partner_by_email(BROKER["CP_Email__c"])
     assert created["Approval_Status__c"] == "Approved" and created["Type"] == "Channel Partner" and created["Is_Broker__c"] == "Yes"
     assert status_in_app(client)["Partner_Status__c"] == "Active"
+    # Everyone else's link, the admin's too, now just says who decided.
+    for m in (arun, admin_emails(mail)[0]):
+        assert "approved by Rina Sen" in client.get(f"/hod/review?token={token_of(m, 'deny')}&action=deny").text
     with SessionLocal() as db:
-        details = [e.detail for e in db.query(AuditLog).filter_by(action="approve", sf_account_id=account_id).order_by(AuditLog.id)]
-        assert details == ["via HOD email, first approval", "via admin email"]
-    pending = client.get("/admin/brokers", params={"status": "Pending Approval"}, headers=admin).json()["records"]
-    assert account_id not in {r["Id"] for r in pending}
+        assert [e.detail for e in db.query(AuditLog).filter_by(action="approve", sf_account_id=account_id)] == ["via HOD email"]
 
 
-def test_admin_can_approve_in_the_portal_after_the_hod(client, mail, sf):
+def test_an_admin_can_approve_without_waiting_for_the_hod(client, mail, sf):
     admin = bearer(admin_token(client))
     add_hod(client, admin)
-    account_id = register(client, mail)
-    early = client.post(f"/admin/brokers/{account_id}/approve", headers=admin)
-    assert early.status_code == 409 and "waiting for an HOD" in early.json()["message"]
-    client.post("/hod/review", data={"token": token_of(review_emails(mail)[0]), "decision": "approve"})
-    res = client.post(f"/admin/brokers/{account_id}/approve", headers=admin).json()
-    assert res["status"] == "Active" and res["salesforceId"].startswith("001")
-    # The admin's emailed link is retired by the portal decision.
-    assert "Already approved" in client.get(f"/hod/review?token={token_of(final_emails(mail)[0])}").text
+    register(client, mail)
+    res = client.post("/hod/review", data={"token": token_of(admin_emails(mail)[0]), "decision": "approve"})
+    assert "created in Salesforce" in res.text and sf.find_partner_by_email(BROKER["CP_Email__c"])
+    assert "Already approved" in client.get(f"/hod/review?token={token_of(review_emails(mail)[0])}").text
 
 
-def test_without_hods_registrations_go_straight_to_the_admins(client, mail):
+def test_registrations_an_hod_already_approved_before_can_be_finished_by_either(client, mail):
+    """Waiting for "the admin's final approval" when the two steps became one."""
+    from app.models import Registration
+
     admin = bearer(admin_token(client))
     account_id = register(client, mail)
-    assert review_emails(mail) == [] and len(final_emails(mail)) == 1
+    with SessionLocal() as db:
+        db.get(Registration, account_id).stage = "admin"
+        db.commit()
     assert client.post(f"/admin/brokers/{account_id}/approve", headers=admin).json()["status"] == "Active"
 
 
@@ -212,19 +193,19 @@ def test_admin_sets_a_password_and_the_hod_signs_in_to_approvals_only(client, ma
     for path in ("/admin/overview", "/admin/enquiries", "/admin/projects", "/admin/settings/hods", "/admin/settings/email"):
         assert client.get(path, headers=hod_h).status_code == 401, path
 
-    # They see only registrations waiting for them, and can approve one (it then goes to the admins).
+    # They see only registrations waiting for a decision, and their approval creates the account.
     account_id = register(client, mail)
     pending = client.get("/admin/brokers", params={"status": "Pending Approval"}, headers=hod_h).json()["records"]
     assert [r["Id"] for r in pending] == [account_id]
     assert client.get("/admin/brokers", params={"status": "Active"}, headers=hod_h).json()["records"] == []
     assert client.get("/admin/brokers/001A1", headers=hod_h).status_code == 404
     res = client.post(f"/admin/brokers/{account_id}/approve", headers=hod_h)
-    assert res.status_code == 200 and res.json()["approvalStage"] == "admin"
-    assert sf.find_partner_by_email(BROKER["CP_Email__c"]) is None
-    assert len([m for m in mail.sent if m["subject"].startswith("Final approval needed")]) == 1
-    # Now waiting for an admin: no longer theirs to approve or reject.
+    assert res.status_code == 200 and res.json()["status"] == "Active"
+    assert sf.find_partner_by_email(BROKER["CP_Email__c"])
+    # Decided: no longer theirs to see or change, and accounts in Salesforce never are.
     assert client.get("/admin/brokers", headers=hod_h).json()["records"] == []
-    assert client.post(f"/admin/brokers/{account_id}/reject", json={"reason": "Changed my mind"}, headers=hod_h).status_code == 403
+    assert client.post(f"/admin/brokers/{account_id}/reject", json={"reason": "Changed my mind"}, headers=hod_h).status_code == 409
+    assert client.post("/admin/brokers/001A3/approve", headers=hod_h).status_code == 403
 
 
 def test_hod_changes_their_own_password(client):

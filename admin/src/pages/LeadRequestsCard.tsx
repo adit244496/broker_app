@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { leadRequestApi } from '@/api/services';
+import { useAuth } from '@/auth';
 import { Card, ErrorState } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
 import type { EarlierSubmission, LeadRequest } from '@/types';
@@ -10,10 +11,11 @@ const DUPLICATE_REASON = 'This customer is already registered with Ambuja Neotia
 const name = (r: LeadRequest) => `${r.firstName ?? ''} ${r.lastName}`.trim();
 
 /**
- * Every lead brokers submitted that nobody has approved or rejected yet (admins here, or admins and sales managers
- * from their email). Approving creates it in Salesforce. Hidden when nothing is waiting.
+ * Every lead brokers submitted that nobody has approved or rejected yet (admins and HODs here,
+ * or they and the project's sales managers from their email). Approving creates it in Salesforce. Hidden when nothing is waiting.
  */
 export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
+  const { user } = useAuth();
   const requests = useAsync(() => leadRequestApi.list('Pending'));
   const [busy, setBusy] = useState<string>();
   const [rejecting, setRejecting] = useState<string>();
@@ -23,7 +25,7 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
   const rows = requests.data ?? [];
   if (requests.error && !requests.data) {
     return (
-      <Card title="Waiting for approval" className="lead-requests">
+      <Card title="Leads waiting for approval" className="lead-requests">
         <ErrorState message={requests.error} onRetry={requests.reload} />
       </Card>
     );
@@ -63,8 +65,8 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
   return (
     <Card
       className="lead-requests"
-      title={`Waiting for approval${rows.length ? ` (${rows.length})` : ''}`}
-      note="New leads only go to Salesforce once you, or a sales manager of the project, approve them."
+      title={`Leads waiting for approval${rows.length ? ` (${rows.length})` : ''}`}
+      note="New leads only go to Salesforce once an admin, an HOD or a sales manager of the project approves them."
     >
       {notice ? (
         <div className={`alert alert-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>
@@ -77,7 +79,7 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
             <div>
               <strong>{name(r)}</strong> {r.isDuplicate ? <span className="badge duplicate-badge">Duplicate</span> : null}
               <span className="sub">
-                {r.mobile} · {r.projectName} · <Link to={`/brokers/${r.brokerId}`}>{r.brokerName}</Link> · {formatDate(r.createdDate)}
+                {r.mobile} · {r.projectName} · {user?.role === 'hod' ? r.brokerName : <Link to={`/brokers/${r.brokerId}`}>{r.brokerName}</Link>} · {formatDate(r.createdDate)}
               </span>
             </div>
             {rejecting === r.id ? (

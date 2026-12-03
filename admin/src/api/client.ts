@@ -116,6 +116,21 @@ export async function request<T>(path: string, { method = 'GET', body, query, au
   }
 }
 
+/** A private file (a broker's document), which needs the login: fetched here rather than linked to. */
+export async function requestFile(path: string): Promise<Blob> {
+  let res: Response;
+  try {
+    res = await fetch(`${env.apiBaseUrl}${path}`, { headers: currentToken ? { Authorization: `Bearer ${currentToken}` } : {} });
+  } catch {
+    throw new ApiError('Network error. Check your connection and try again.');
+  }
+  if (!res.ok) {
+    if (res.status === 401) onUnauthorized?.();
+    throw new ApiError(extractSalesforceError(safeJson(await res.text())) ?? `Request failed (${res.status})`, res.status);
+  }
+  return res.blob();
+}
+
 function safeJson(text: string): unknown {
   try {
     return JSON.parse(text);

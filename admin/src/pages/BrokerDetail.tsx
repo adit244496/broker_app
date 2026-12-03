@@ -52,6 +52,12 @@ export function BrokerDetailPage() {
         }
       />
 
+      {b.reraPending ? (
+        <div className="alert alert-warning" role="status">
+          RERA not approved yet, so this broker can’t submit leads. {b.status === 'Pending Approval' ? null : <Link to="/approvals">Record their RERA number</Link>}
+        </div>
+      ) : null}
+
       <div className="stats">
         <StatTile label="Leads" value={s.enquiries} hint="All time" />
         <StatTile label="Open" value={s.open} hint="Not yet booked or lost" />

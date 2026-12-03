@@ -1,8 +1,8 @@
 """
-Approval of new leads. Nothing a broker submits goes to Salesforce until an admin or a sales manager approves it.
+Approval of new leads. Nothing a broker submits goes to Salesforce until an admin, an HOD or a sales manager approves it.
 
-Each submission is kept here as a LeadRequest ("LRQ..." Id), and every active admin plus the project's sales managers
-(Projects -> Sales managers in the portal) are emailed all its details with Approve/Reject links. Admins can also
+Each submission is kept here as a LeadRequest ("LRQ..." Id), and every active admin and HOD plus the project's sales managers
+(Projects -> Sales managers in the portal) are emailed all its details with Approve/Reject links. Admins and HODs can also
 decide in the portal. The first decision counts: approving creates the lead in Salesforce (it then becomes a normal
 LeadRecord), rejecting keeps it out of Salesforce and the broker sees the reason.
 
@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from app import lead_form, lead_store
 from app.config import get_settings
 from app.db import as_utc, utcnow
-from app.models import ADMIN, AdminUser, AuditLog, LeadRecord, LeadRequest, LeadReviewLink, PartnerRecord, ProjectSalesManager
+from app.models import ADMIN, HOD, AdminUser, AuditLog, LeadRecord, LeadRequest, LeadReviewLink, PartnerRecord, ProjectSalesManager
 from app.notify import EmailError, EmailSender, PushSender
 from app.salesforce.base import DuplicateLead, Record, SalesforceError, SalesforceGateway
 from app.security import hash_token, new_token
@@ -366,9 +366,9 @@ class ReviewEmail:
 
 
 def create_links(db: Session, req: LeadRequest) -> list[ReviewEmail]:
-    """One single-use link per active admin and per sales manager of the project (one per address). Caller commits."""
+    """One single-use link per active admin and HOD, and per sales manager of the project (one per address). Caller commits."""
     settings = get_settings()
-    admins = db.scalars(select(AdminUser).where(AdminUser.role == ADMIN, AdminUser.is_active.is_(True)).order_by(AdminUser.id))
+    admins = db.scalars(select(AdminUser).where(AdminUser.role.in_((ADMIN, HOD)), AdminUser.is_active.is_(True)).order_by(AdminUser.id))
     reviewers: dict[str, tuple[str, int | None]] = {a.email.lower(): (a.name, a.id) for a in admins}
     for m in managers_for(db, req.project_id):
         reviewers.setdefault(m.email.lower(), (m.name, None))

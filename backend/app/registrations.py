@@ -25,26 +25,22 @@ from app.salesforce.base import APPROVED, PENDING, REJECTED, PartnerExists, Reco
 log = logging.getLogger("broker_app.registrations")
 
 PREFIX = "REG"
-# Whose approval a pending registration waits for: an HOD first, then an admin (whose approval creates the
-# Salesforce account).
-STAGE_HOD = "hod"
-STAGE_ADMIN = "admin"
+PROFESSION = "Channel Partner"  # every broker's; not asked
 
 
 def is_registration_id(record_id: str) -> bool:
     return record_id.startswith(PREFIX)
 
 
-def create(db: Session, fields: Record, push_token: str | None, stage: str = STAGE_HOD) -> Registration:
-    """Caller commits. `stage`: STAGE_ADMIN when there's no HOD to give the first approval."""
+def create(db: Session, fields: Record, push_token: str | None) -> Registration:
+    """Caller commits."""
     reg = Registration(
         id=PREFIX + secrets.token_hex(8).upper()[:15],
-        fields=json.dumps(fields),
+        fields=json.dumps({**fields, "Profession__c": PROFESSION}),
         name=fields["Name"],
         mobile=normalize_mobile(fields["CP_Mobile__c"]),
         email=fields["CP_Email__c"].lower(),
         status=PENDING,
-        stage=stage,
         push_token=push_token,
     )
     db.add(reg)
@@ -103,10 +99,6 @@ def as_partner(reg: Registration) -> Record:
         "CreatedDate": reg.created_at.isoformat() if reg.created_at else None,
         "project": {"Added__c": False},
         "syncError": reg.sync_error,
-        # While pending: "hod" (first approval) or "admin" (final approval, which creates the Salesforce account).
-        "approvalStage": reg.stage if reg.status == PENDING else None,
-        "hodApprovedBy": reg.hod_approved_by,
-        "hodApprovedAt": reg.hod_approved_at.isoformat() if reg.hod_approved_at else None,
     }
 
 
@@ -120,6 +112,7 @@ def account_fields(reg: Registration, form: list[AccountField] | None = None) ->
             "CP_Mobile__c": reg.mobile,  # matched as exact text in Salesforce: always 10 digits
             "Type": settings.salesforce_partner_type,
             "Is_Broker__c": "Yes",
+            "Profession__c": PROFESSION,
             "Approval_Status__c": APPROVED,
         }
     )
@@ -152,14 +145,6 @@ def push_to_salesforce(db: Session, sf: SalesforceGateway, push: PushSender, reg
     # Approved accounts can log in straight away: tell the broker.
     notify_if_ready(db, record, push)
     return partner
-
-
-def approve_by_hod(reg: Registration, hod_name: str) -> Record:
-    """The first approval: the registration now waits for an admin's. Nothing goes to Salesforce yet."""
-    reg.stage = STAGE_ADMIN
-    reg.hod_approved_by = hod_name
-    reg.hod_approved_at = utcnow()
-    return as_partner(reg)
 
 
 def approve(db: Session, sf: SalesforceGateway, push: PushSender, reg: Registration) -> Record:

@@ -14,7 +14,7 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 from fastapi.responses import HTMLResponse, Response
 
-from app import account_form, lead_approvals, lead_form, lead_store, status_visibility
+from app import account_form, lead_approvals, lead_form, lead_store, rera, status_visibility
 from app.deps import Broker, Db, Salesforce
 from app.email_settings import get_email
 from app.notify import EmailSender
@@ -83,6 +83,8 @@ def dashboard(ctx: Broker, db: Db, sf: Salesforce):
     mine = status_visibility.annotate(db, sf.list_enquiries(partner_id=ctx.account_id), shown)
     stats = broker_stats(mine)
     return {
+        # The RERA application number, while the broker can't submit leads because of it.
+        "reraPending": rera.blocking(db, sf, ctx.account_id),
         "totalEnquiries": len(mine),
         "siteVisits": stats["siteVisits"],
         "visitsConfirmed": stats["visitsConfirmed"],
@@ -125,9 +127,18 @@ def status_history(enquiry_id: str, ctx: Broker, db: Db, sf: Salesforce):
     return {"records": status_visibility.visible_history(sf.enquiry_status_history(enquiry_id), status_visibility.load(db))}
 
 
+def _require_rera(db: Db, sf: Salesforce, ctx: Broker) -> None:
+    """No transactions until RERA has approved the broker."""
+    application = rera.blocking(db, sf, ctx.account_id)
+    if application:
+        raise HTTPException(403, f"You can submit leads once your RERA registration is approved (application {application}). "
+                                 "Share your RERA number with Ambuja Neotia when you receive it.")
+
+
 @router.get("/lead-form")
-def lead_form_fields(ctx: Broker, db: Db):
+def lead_form_fields(ctx: Broker, db: Db, sf: Salesforce):
     """The fields the app shows on "create lead", in order. Admins manage them in the portal."""
+    _require_rera(db, sf, ctx)  # told before they fill it in
     return {"fields": [f.model_dump(exclude={"enabled"}) for f in lead_form.load(db) if f.enabled]}
 
 
@@ -146,6 +157,7 @@ def create_enquiry(
     submitted too: the reviewers see it flagged with the history, the broker isn't told who has the customer. The
     broker's Salesforce Account Id is added here, never taken from the app.
     """
+    _require_rera(db, sf, ctx)
     values = body.get("fields") if isinstance(body.get("fields"), dict) else body  # older apps send a flat object
     form = lead_form.load(db)
     # Only projects this broker can see (Salesforce's list, narrowed by the admin's per-project setting).

@@ -193,4 +193,4 @@ def test_cp_address_is_sent_but_billing_and_shipping_are_not(client, sf):
     created = sf.get_partner(sf_id)
     assert created["CP_Address__c"] == "12 Lake Road, Kolkata"
     assert "BillingCity" not in created and "ShippingCity" not in created
-    assert "Profession__c" not in created  # not in Salesforce's endpoint spec
+    assert created["Profession__c"] == "Channel Partner"  # every broker's, never asked

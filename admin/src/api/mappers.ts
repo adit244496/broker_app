@@ -32,7 +32,6 @@ export const brokerFromSf = (r: SfRecord): Broker => ({
   id: r.Id,
   accountName: r.Name,
   status: r.Partner_Status__c ?? 'Pending Approval',
-  profession: r.Profession__c,
   cpMobile: r.CP_Mobile__c,
   countryCode: r.Country_Code__c,
   cpEmail: r.CP_Email__c,
@@ -45,9 +44,8 @@ export const brokerFromSf = (r: SfRecord): Broker => ({
   createdDate: r.CreatedDate,
   addedInSalesforce: r.project?.Added__c === true,
   syncError: r.syncError ?? undefined,
-  approvalStage: r.approvalStage ?? undefined,
-  hodApprovedBy: r.hodApprovedBy ?? undefined,
-  hodApprovedAt: r.hodApprovedAt ?? undefined,
+  documents: r.documents ?? [],
+  reraPending: r.reraPending === true,
   raw: r,
 });
 

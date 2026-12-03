@@ -7,8 +7,10 @@ portal (Settings -> Account form). Each field names:
   nested object). Empty = the endpoint isn't sent this field (it's kept with the registration only).
 
 Core fields (account name, CP mobile, CP email) always exist: login and duplicate checks depend on them.
-Values set by the backend, not the broker (Type, Is_Broker__c, Approval_Status__c, RecordTypeId, OwnerId),
-are never form fields.
+Values set by the backend, not the broker (Type, Is_Broker__c, Approval_Status__c, RecordTypeId, OwnerId,
+Profession__c = Channel Partner), are never form fields.
+
+RERA: a broker gives their RERA number, or the application number while RERA hasn't approved them yet (app/rera.py).
 
 The same definition drives the app's registration form, the account POST, the broker's Profile tab, the
 portal's broker details and the HOD email.
@@ -40,7 +42,7 @@ KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 MAX_FIELDS = 60
 
 # Set by the backend on every account, never by the broker.
-RESERVED_SF_FIELDS = {"type", "is_broker__c", "approval_status__c", "recordtypeid", "ownerid", "id"}
+RESERVED_SF_FIELDS = {"type", "is_broker__c", "approval_status__c", "recordtypeid", "ownerid", "id", "profession__c"}
 
 PAN_RE = re.compile(r"^[A-Z]{5}\d{4}[A-Z]$")
 GSTIN_RE = re.compile(r"^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$")
@@ -82,15 +84,37 @@ def _f(key, label, sf, endpoint, type_, section, **extra) -> AccountField:
     return AccountField(key=key, label=label, sfField=sf, endpointKey=endpoint, type=type_, section=section, **extra)
 
 
+RERA_KEY = "rera_no"
+RERA_APPLICATION_KEY = "rera_application_no"
+# The "no leads without RERA" rule reads these, so admins can't point them elsewhere.
+FIXED_SF_FIELDS = {RERA_KEY: "RERA_NO__c", RERA_APPLICATION_KEY: "RERA_Application_No__c"}
+
+
+def _rera_application_field() -> AccountField:
+    # No endpoint key, and not in Salesforce: kept with the registration.
+    return _f(RERA_APPLICATION_KEY, "RERA Application No", FIXED_SF_FIELDS[RERA_APPLICATION_KEY], "", "text", "business",
+              placeholder="Only if your RERA isn't approved yet")
+
+
+def takes_document(f: AccountField) -> bool:
+    """Numbers the broker can upload a document for, for reviewers to check."""
+    return f.type in ("pan", "gstin") or f.key in FIXED_SF_FIELDS
+
+
+def _either_rera(fields: list[AccountField]) -> bool:
+    """RERA is required, and the application number may stand in for it."""
+    by_key = {f.key: f for f in fields if f.enabled}
+    return RERA_KEY in by_key and by_key[RERA_KEY].required and RERA_APPLICATION_KEY in by_key
+
+
 def default_fields() -> list[AccountField]:
     """The Salesforce team's broker-accounts spec (7 Nov 2026); admins adjust from here."""
     return [
         _f("account_name", "Firm / Account Name", "Name", "accountName", "text", "business", required=True, core=True,
            placeholder="e.g. ABC Broker"),
-        _f("profession", "Profession", "Profession__c", "", "picklist", "business",
-           options=["Real Estate Agent", "Channel Partner", "Property Consultant", "Individual", "Other"]),
         _f("rera_no", "RERA No", "RERA_NO__c", "reraNo", "text", "business", required=True,
            placeholder="WBRERA/A/KOL/2024/000000"),
+        _rera_application_field(),
         _f("pan", "PAN", "PAN__c", "pan", "pan", "business", required=True, placeholder="ABCDE1234F"),
         _f("gstin", "GSTIN", "GSTIN__c", "gstin", "gstin", "business", placeholder="19ABCDE1234F1Z5"),
         _f("website", "Website", "Website", "", "url", "business", placeholder="www.example.com"),
@@ -113,8 +137,12 @@ def load(db: Session) -> list[AccountField]:
     row = db.get(AppSetting, KEY)
     if not row:
         return default_fields()
-    saved = [AccountField(**f) for f in json.loads(row.value)]
+    # Every broker is a Channel Partner: forms saved before that still have the Profession field.
+    saved = [f for f in (AccountField(**f) for f in json.loads(row.value)) if f.sfField.lower() not in RESERVED_SF_FIELDS]
     keys = {f.key for f in saved}
+    if RERA_KEY in keys and RERA_APPLICATION_KEY not in keys:
+        # Forms saved before this field existed. To not ask for it, switch it off (removed, it comes back).
+        saved.insert(next(i for i, f in enumerate(saved) if f.key == RERA_KEY) + 1, _rera_application_field())
     return saved + [f for f in default_fields() if f.core and f.key not in keys]
 
 
@@ -132,6 +160,7 @@ def check_definition(fields: list[AccountField], known_sf_fields: set[str] | Non
     endpoint_keys: set[str] = set()
     known = {n.lower() for n in known_sf_fields} if known_sf_fields is not None else None
     for f in fields:
+        f.sfField = FIXED_SF_FIELDS.get(f.key, f.sfField)
         if f.key in keys:
             raise FormError(f"Two fields use the key “{f.key}”.")
         keys.add(f.key)
@@ -144,7 +173,7 @@ def check_definition(fields: list[AccountField], known_sf_fields: set[str] | Non
             endpoint_keys.add(f.endpointKey.lower())
         if f.sfField.lower() in RESERVED_SF_FIELDS:
             raise FormError(f"“{f.sfField}” is set by the backend on every account, so it can't be a form field.")
-        if known is not None and f.sfField.lower() not in known:
+        if known is not None and f.key != RERA_APPLICATION_KEY and f.sfField.lower() not in known:
             raise FormError(f"Salesforce has no Account field “{f.sfField}”. Check the API name (it's case sensitive).")
         if f.key in CORE:
             core = defaults[f.key]
@@ -209,13 +238,14 @@ def parse_submission(fields: list[AccountField], values: dict[str, Any]) -> tupl
     """
     out: dict[str, str] = {}
     errors: list[str] = []
+    either_rera = _either_rera(fields)
     for f in fields:
         if not f.enabled:
             continue
         raw = values.get(f.key, values.get(f.sfField))
         value = str(raw).strip() if raw is not None and not isinstance(raw, (dict, list)) else ""
         if not value:
-            if f.required:
+            if f.required and not (f.key == RERA_KEY and either_rera):
                 errors.append(f"{f.label} is required.")
             continue
         clean, error = _check(f, value)
@@ -223,6 +253,9 @@ def parse_submission(fields: list[AccountField], values: dict[str, Any]) -> tupl
             errors.append(error)
         else:
             out[f.sfField] = clean or ""
+    if either_rera and not any(out.get(sf) for sf in FIXED_SF_FIELDS.values()):
+        labels = {f.key: f.label for f in fields}
+        errors.append(f"Enter your {labels[RERA_KEY]}, or the {labels[RERA_APPLICATION_KEY]} if it isn't approved yet.")
     return out, errors
 
 
@@ -253,7 +286,13 @@ def summary(rows: list[dict[str, str]]) -> list[tuple[str, str]]:
 
 def public(fields: list[AccountField]) -> list[dict]:
     """What the app's registration form needs: enabled fields, in order."""
-    return [f.model_dump(exclude={"enabled", "sfField", "endpointKey", "core"}) for f in fields if f.enabled]
+    either_rera = _either_rera(fields)
+    return [
+        {**f.model_dump(exclude={"enabled", "sfField", "endpointKey", "core"}),
+         # Not required on its own when the application number will do (older apps check this field by field).
+         "required": f.required and not (f.key == RERA_KEY and either_rera), "document": takes_document(f)}
+        for f in fields if f.enabled
+    ]
 
 
 # ---------- Extra fields to read from Salesforce ----------

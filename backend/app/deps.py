@@ -55,7 +55,7 @@ def current_admin(db: Db, authorization: Annotated[str | None, Header()] = None)
 
 
 def current_reviewer(db: Db, authorization: Annotated[str | None, Header()] = None) -> AdminContext:
-    """A portal session of an admin or an HOD (HODs only see and decide registrations waiting for them)."""
+    """A portal session of an admin or an HOD (HODs only see and decide registrations and leads waiting for approval)."""
     s = _session_for(db, authorization, "admin")
     user = db.get(AdminUser, s.admin_id)
     if not user or not user.is_active or user.role not in (ADMIN, HOD):

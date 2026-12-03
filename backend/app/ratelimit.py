@@ -35,7 +35,8 @@ class RateLimiter:
 
 check_mobile_limit = RateLimiter(20, 60)
 register_limit = RateLimiter(5, 60)
+upload_limit = RateLimiter(20, 600)  # registration documents: no login yet
 otp_limit = RateLimiter(10, 60)
 password_limit = RateLimiter(10, 60)
 admin_login_limit = RateLimiter(10, 60)
-ALL_LIMITERS = [check_mobile_limit, register_limit, otp_limit, password_limit, admin_login_limit]
+ALL_LIMITERS = [check_mobile_limit, register_limit, upload_limit, otp_limit, password_limit, admin_login_limit]

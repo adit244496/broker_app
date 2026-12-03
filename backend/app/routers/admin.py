@@ -3,7 +3,7 @@
 from datetime import timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select, update
 
@@ -11,15 +11,13 @@ from app.config import get_settings
 from app.db import as_utc, utcnow
 from app.deps import Admin, Db, Reviewer, Salesforce
 from app.metrics import broker_stats, monthly, pipeline
-from app.email_settings import get_email
 from app.models import ADMIN, HOD, AdminUser, AuditLog, AuthSession
-from app.notify import EmailSender
 from app.notify import PushSender, get_push
 from app.project_access import Access, access_by_project, set_access
 from app.project_media import MediaError, as_json as media_json, media_by_project, remove_image, save_image, set_videos
 from app.ratelimit import admin_login_limit
-from app import account_form, lead_approvals, registrations
-from app.reviews import NotPending, WrongStage, decide, get_record, send_review_emails
+from app import account_form, broker_documents, lead_approvals, registrations, rera
+from app.reviews import NotPending, decide, get_record
 from app.salesforce.base import ACTIVE, APPROVED, PENDING, Record, SalesforceNotConnected
 from app.security import hash_password, new_token, verify_password
 
@@ -175,9 +173,13 @@ def overview(ctx: Admin, db: Db, sf: Salesforce, from_: FromParam = None):
     }
 
 
-def _waiting_for_hod(db: Db, account_id: str) -> registrations.Registration | None:
-    reg = registrations.get(db, account_id)
-    return reg if reg and reg.status == PENDING and reg.stage == registrations.STAGE_HOD else None
+def _registration_view(db: Db, reg: registrations.Registration, partner: Record | None = None, enquiries: list[Record] | None = None) -> Record:
+    """A broker who registered in the app, with the documents to check their numbers against."""
+    return {
+        **_with_stats(partner or registrations.as_partner(reg), enquiries or []),
+        "documents": broker_documents.for_review(db, reg, account_form.load(db)),
+        "reraPending": bool(rera.application_waiting(reg)),
+    }
 
 
 @router.get("/brokers")
@@ -190,32 +192,62 @@ def list_brokers(
     from_: FromParam = None,
 ):
     if ctx.admin.role == HOD:
-        # HODs see only the registrations waiting for their (first) approval.
+        # HODs only see the registrations waiting for a decision.
         if status not in (None, PENDING):
             return {"records": []}
-        regs = [r for r in registrations.list_open(db, status=PENDING, search=search) if r.stage == registrations.STAGE_HOD]
-        return {"records": [_with_stats(registrations.as_partner(r), []) for r in regs]}
+        return {"records": [_registration_view(db, r) for r in registrations.list_open(db, status=PENDING, search=search)]}
     # Registrations not yet in Salesforce (pending, or approved but the Salesforce post failed) come first.
-    local = [registrations.as_partner(r) for r in registrations.list_open(db, status=status, search=search)]
+    local = [_registration_view(db, r) for r in registrations.list_open(db, status=status, search=search)]
     partners = sf.list_partners(status=status, search=search)
     enquiries = _enquiries_if_connected(sf, created_from=from_)
-    return {"records": [_with_stats(p, []) for p in local] + [_with_stats(p, enquiries) for p in partners]}
+    return {"records": local + [_with_stats(p, enquiries) for p in partners]}
 
 
 @router.get("/brokers/{account_id}")
 def get_broker(account_id: str, ctx: Reviewer, db: Db, sf: Salesforce):
-    if ctx.admin.role == HOD:
-        reg = _waiting_for_hod(db, account_id)
-        if not reg:
-            raise HTTPException(404, "Broker not found")
-        return _with_stats(registrations.as_partner(reg), [])
-    reg = registrations.get(db, account_id)
-    if reg:
-        return _with_stats(registrations.as_partner(reg), [])
+    reg = rera.registration_for(db, account_id)
+    if ctx.admin.role == HOD and (not reg or reg.id != account_id or reg.status != PENDING):
+        raise HTTPException(404, "Broker not found")
+    if reg and reg.id == account_id:
+        return _registration_view(db, reg)
     partner = sf.get_partner(account_id)
     if not partner:
         raise HTTPException(404, "Broker not found")
-    return _with_stats(partner, _enquiries_if_connected(sf, partner_id=account_id))
+    enquiries = _enquiries_if_connected(sf, partner_id=account_id)
+    return _registration_view(db, reg, partner, enquiries) if reg else _with_stats(partner, enquiries)
+
+
+@router.get("/documents/{document_id}")
+def open_document(document_id: int, ctx: Reviewer, db: Db):
+    doc = broker_documents.get(db, document_id)
+    if not doc:
+        raise HTTPException(404, "Document not found")
+    return broker_documents.as_response(doc)
+
+
+@router.get("/rera-pending")
+def list_rera_pending(ctx: Reviewer, db: Db):
+    """Approved brokers who can't submit leads yet: they only gave a RERA application number."""
+    return {"records": [{**_registration_view(db, r), "Id": r.sf_account_id or r.id} for r in rera.waiting_list(db)]}
+
+
+class ReraIn(BaseModel):
+    reraNo: str = Field(min_length=3, max_length=255)
+
+
+@router.post("/brokers/{account_id}/rera")
+def record_rera_number(account_id: str, body: ReraIn, ctx: Reviewer, db: Db, push: Annotated[PushSender, Depends(get_push)]):
+    """RERA approved the broker: records the number, and they can submit leads. Salesforce has no endpoint to update an
+    account, so the number has to be entered there too."""
+    reg = rera.registration_for(db, account_id)
+    if not reg or reg.status != APPROVED or not rera.application_waiting(reg):
+        raise HTTPException(409, "This broker isn't waiting for a RERA number.")
+    number = body.reraNo.strip()
+    if len(number) < 3:
+        raise HTTPException(422, "Enter the RERA number.")
+    rera.record_number(db, push, reg, number, ctx.admin)
+    db.commit()
+    return {"id": account_id, "reraNo": number}
 
 
 @router.post("/brokers/{account_id}/sync")
@@ -242,9 +274,9 @@ def _pending_partner(db: Db, sf: Salesforce, account_id: str) -> Record:
     return partner
 
 
-def _check_hod_may_decide(ctx, db: Db, account_id: str) -> None:
-    if ctx.admin.role == HOD and not _waiting_for_hod(db, account_id):
-        raise HTTPException(403, "This registration isn't waiting for an HOD's approval.")
+def _check_hod_may_decide(ctx, account_id: str) -> None:
+    if ctx.admin.role == HOD and not registrations.is_registration_id(account_id):
+        raise HTTPException(403, "HODs decide registrations from the app only.")
 
 
 def _via(ctx) -> str:
@@ -258,26 +290,17 @@ def approve(
     db: Db,
     sf: Salesforce,
     push: Annotated[PushSender, Depends(get_push)],
-    mailer: Annotated[EmailSender, Depends(get_email)],
-    tasks: BackgroundTasks,
 ):
-    _check_hod_may_decide(ctx, db, account_id)
+    """An HOD's or admin's approval creates the account in Salesforce."""
+    _check_hod_may_decide(ctx, account_id)
     _pending_partner(db, sf, account_id)
 
-    def send_to_admins(record: Record, emails: list) -> None:
-        # An HOD approved in the portal: the admins are emailed for the final approval, after the response.
-        tasks.add_task(send_review_emails, mailer, record, emails, account_form.display_rows(account_form.load(db), record))
-
     try:
-        partner = decide(db, sf, push, account_id, True, actor=ctx.admin, via=_via(ctx), on_routed=send_to_admins)
+        partner = decide(db, sf, push, account_id, True, actor=ctx.admin, via=_via(ctx))
     except NotPending:
         raise HTTPException(409, "This registration is no longer pending.") from None
-    except WrongStage as e:
-        raise HTTPException(409, str(e)) from None
     db.commit()
     out = {"id": account_id, "status": partner["Partner_Status__c"]}
-    if partner.get("approvalStage") == registrations.STAGE_ADMIN:
-        out["approvalStage"] = registrations.STAGE_ADMIN  # HOD approved: now waiting for an admin
     if partner.get("syncError"):
         out["syncError"] = partner["syncError"]  # approved, but Salesforce didn't take it: retry from Approvals
     elif partner["Id"] != account_id:
@@ -291,7 +314,7 @@ class RejectIn(BaseModel):
 
 @router.post("/brokers/{account_id}/reject")
 def reject(account_id: str, body: RejectIn, ctx: Reviewer, db: Db, sf: Salesforce, push: Annotated[PushSender, Depends(get_push)]):
-    _check_hod_may_decide(ctx, db, account_id)
+    _check_hod_may_decide(ctx, account_id)
     _pending_partner(db, sf, account_id)
     try:
         partner = decide(db, sf, push, account_id, False, actor=ctx.admin, reason=body.reason.strip(), via=_via(ctx))
@@ -446,7 +469,7 @@ def update_sales_managers(project_id: str, body: SalesManagersIn, ctx: Admin, db
 
 
 @router.get("/lead-requests")
-def list_lead_requests(ctx: Admin, db: Db, sf: Salesforce, status: Annotated[str, Query(pattern="^(Pending|Approved|Rejected)?$")] = "Pending"):
+def list_lead_requests(ctx: Reviewer, db: Db, sf: Salesforce, status: Annotated[str, Query(pattern="^(Pending|Approved|Rejected)?$")] = "Pending"):
     """Leads waiting for approval (duplicates flagged, with the customer's history) or decided. `status` empty = all."""
     requests = lead_approvals.list_requests(db, status or None)
     leads = sf.list_enquiries() if any(r.status == lead_approvals.PENDING for r in requests) else []
@@ -469,12 +492,12 @@ class ApproveLeadIn(BaseModel):
 
 @router.post("/lead-requests/{request_id}/approve")
 def approve_lead_request(
-    request_id: str, ctx: Admin, db: Db, sf: Salesforce, push: Annotated[PushSender, Depends(get_push)], body: ApproveLeadIn | None = None,
+    request_id: str, ctx: Reviewer, db: Db, sf: Salesforce, push: Annotated[PushSender, Depends(get_push)], body: ApproveLeadIn | None = None,
 ):
     """Creates the lead in Salesforce. A duplicate needs acceptDuplicate: true (409 otherwise)."""
     req = _request_or_404(db, request_id)
     try:
-        lead_approvals.decide(db, sf, push, req, True, by=ctx.admin.name, admin_id=ctx.admin.id, reason=None, via="admin portal",
+        lead_approvals.decide(db, sf, push, req, True, by=ctx.admin.name, admin_id=ctx.admin.id, reason=None, via=_via(ctx),
                               accept_duplicate=bool(body and body.acceptDuplicate))
     except lead_approvals.NotPending:
         raise HTTPException(409, f"This lead was already {req.status.lower()}.") from None
@@ -489,10 +512,10 @@ def approve_lead_request(
 
 
 @router.post("/lead-requests/{request_id}/reject")
-def reject_lead_request(request_id: str, body: RejectIn, ctx: Admin, db: Db, sf: Salesforce, push: Annotated[PushSender, Depends(get_push)]):
+def reject_lead_request(request_id: str, body: RejectIn, ctx: Reviewer, db: Db, sf: Salesforce, push: Annotated[PushSender, Depends(get_push)]):
     req = _request_or_404(db, request_id)
     try:
-        lead_approvals.decide(db, sf, push, req, False, by=ctx.admin.name, admin_id=ctx.admin.id, reason=body.reason.strip(), via="admin portal")
+        lead_approvals.decide(db, sf, push, req, False, by=ctx.admin.name, admin_id=ctx.admin.id, reason=body.reason.strip(), via=_via(ctx))
     except lead_approvals.NotPending:
         raise HTTPException(409, f"This lead was already {req.status.lower()}.") from None
     db.commit()

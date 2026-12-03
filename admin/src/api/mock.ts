@@ -99,7 +99,6 @@ const brokers: Broker[] = BROKER_SEED.map(([name, status, mobile], i) => {
     id: `001A${i + 1}`,
     accountName: name,
     status,
-    profession: pick(['Real Estate Agent', 'Channel Partner', 'Property Consultant']),
     cpMobile: mobile,
     countryCode: '+91',
     cpEmail: `contact@${name.toLowerCase().replace(/[^a-z]/g, '')}.in`,
@@ -113,10 +112,14 @@ const brokers: Broker[] = BROKER_SEED.map(([name, status, mobile], i) => {
   };
 }).map((b) => ({
   ...b,
+  documents: [
+    { key: 'rera_no', label: 'RERA No', number: b.reraNo, id: 1, filename: 'rera-certificate.pdf' },
+    { key: 'pan', label: 'PAN', number: b.pan, id: null },
+  ],
+  reraPending: false,
   // What the real API returns too: every field by Salesforce API name (the account form decides what's shown).
   raw: {
     Name: b.accountName,
-    Profession__c: b.profession,
     CP_Mobile__c: b.cpMobile,
     Country_Code__c: b.countryCode,
     CP_Email__c: b.cpEmail,
@@ -289,10 +292,8 @@ const accountField = (
 /** Same defaults as the backend's app/account_form.py. */
 const defaultAccountFields = (): AccountField[] => [
   accountField('account_name', 'Firm / Account Name', 'Name', 'accountName', 'text', 'business', { required: true, core: true }),
-  accountField('profession', 'Profession', 'Profession__c', '', 'picklist', 'business', {
-    options: ['Real Estate Agent', 'Channel Partner', 'Property Consultant', 'Individual', 'Other'],
-  }),
   accountField('rera_no', 'RERA No', 'RERA_NO__c', 'reraNo', 'text', 'business', { required: true }),
+  accountField('rera_application_no', 'RERA Application No', 'RERA_Application_No__c', '', 'text', 'business'),
   accountField('pan', 'PAN', 'PAN__c', 'pan', 'pan', 'business', { required: true }),
   accountField('gstin', 'GSTIN', 'GSTIN__c', 'gstin', 'gstin', 'business'),
   accountField('website', 'Website', 'Website', '', 'url', 'business'),
@@ -414,6 +415,21 @@ export const mock = {
     b.status = 'Active';
     b.addedInSalesforce = true;
     return {};
+  },
+
+  async listReraPending(): Promise<BrokerWithStats[]> {
+    await delay(250);
+    requireAdmin();
+    return brokersWithStats().filter((b) => b.reraPending);
+  },
+
+  async recordRera(id: string, reraNo: string) {
+    await delay(400);
+    requireAdmin();
+    const b = brokers.find((x) => x.id === id);
+    if (!b?.reraPending) throw new Error("This broker isn't waiting for a RERA number.");
+    b.reraPending = false;
+    b.reraNo = reraNo;
   },
 
   async syncBroker(id: string) {

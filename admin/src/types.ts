@@ -24,12 +24,21 @@ export const ENQUIRY_STATUSES = [
 ] as const;
 export type EnquiryStatus = (typeof ENQUIRY_STATUSES)[number];
 
+export interface BrokerDocument {
+  /** Account form field key. */
+  key: string;
+  label: string;
+  number?: string | null;
+  /** Null when nothing was uploaded for this number. */
+  id: number | null;
+  filename?: string | null;
+}
+
 /** Channel Partner (Salesforce Account, Record Type = "Channel Partner"). */
 export interface Broker {
   id: string;
   accountName: string;
   status: BrokerStatus;
-  profession?: string;
   cpMobile: string;
   countryCode?: string;
   cpEmail: string;
@@ -44,10 +53,10 @@ export interface Broker {
   addedInSalesforce: boolean;
   /** Approved, but creating the account in Salesforce failed: Salesforce's message. */
   syncError?: string;
-  /** While pending: waiting for an HOD's first approval, or an admin's final one (which creates the Salesforce account). */
-  approvalStage?: 'hod' | 'admin';
-  hodApprovedBy?: string;
-  hodApprovedAt?: string;
+  /** For brokers who registered in the app: each number they gave, with the document uploaded for it, if any. */
+  documents: BrokerDocument[];
+  /** Only a RERA application number so far: they can't submit leads until the RERA number is recorded. */
+  reraPending: boolean;
   /** Every field as Salesforce (or the pending registration) has it, by Account API name. */
   raw: Record<string, unknown>;
 }

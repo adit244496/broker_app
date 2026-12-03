@@ -7,7 +7,7 @@ import logging
 from datetime import timedelta
 from typing import Annotated, Any
 
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -15,15 +15,14 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import as_utc, utcnow
 from app.deps import Broker, Db, Salesforce
-from app import account_form, registrations
+from app import account_form, broker_documents, registrations
 from app.account_form import AccountField
 from app.models import AuthSession, BrokerCredential, OtpCode, Registration
 from app.email_settings import get_email
 from app.notify import ConsoleEmail, EmailError, EmailSender, send_login_code
 from app.partners import MOBILE_RE, lookup_response, normalize_mobile, sync_partner
-from app.ratelimit import check_mobile_limit, otp_limit, password_limit, register_limit
-from app.models import ADMIN, HOD
-from app.reviews import create_review_links, first_stage, send_review_emails
+from app.ratelimit import check_mobile_limit, otp_limit, password_limit, register_limit, upload_limit
+from app.reviews import create_review_links, send_review_emails
 from app.salesforce.base import Record, SalesforceGateway, can_log_in
 from app.security import hash_otp, hash_password, new_otp, new_token, otp_matches, verify_password
 from app.login_codes import CodeNotSent, MobileCodeSender, get_mobile_code_sender
@@ -218,9 +217,22 @@ def registration_form(db: Db):
     return {"fields": account_form.public(account_form.load(db)), "sections": account_form.SECTION_LABELS}
 
 
+@router.post("/register/documents", status_code=201, dependencies=[Depends(upload_limit)])
+async def upload_registration_document(db: Db, field: Annotated[str, Form(max_length=40)], file: UploadFile = File(...), filename: Annotated[str, Form(max_length=300)] = ""):
+    """A PDF or photo for one of the registration form's numbers, uploaded before registering. Returns the token to
+    send with the registration: {"documents": {field: token}}."""
+    data = await file.read(broker_documents.MAX_MB * 1024 * 1024 + 1)  # never read more than the limit
+    try:
+        token = broker_documents.save_upload(db, account_form.load(db), field, filename or file.filename or "", data)
+    except broker_documents.DocumentError as e:
+        raise HTTPException(422, str(e)) from None
+    db.commit()
+    return {"token": token}
+
+
 @router.post("/register", status_code=201, dependencies=[Depends(register_limit)])
 def register(
-    body: Annotated[dict[str, Any], Body(description='Values by form key: {"fields": {...}, "pushToken": "..."}')],
+    body: Annotated[dict[str, Any], Body(description='Values by form key: {"fields": {...}, "documents": {key: token}, "pushToken": "..."}')],
     db: Db,
     sf: Salesforce,
     tasks: BackgroundTasks,
@@ -246,13 +258,17 @@ def register(
     if sf.find_partner_by_mobile(mobile) or registrations.find_active(db, mobile=mobile):
         raise HTTPException(409, "An account with this mobile number already exists. Please log in instead.")
     # The push token stays with us: we send the "account ready" notification.
-    # HODs give the first approval (an admin the final one); with no HOD set up, it goes straight to the admins.
-    stage = first_stage(db)
-    reg = registrations.create(db, fields, push_token=push_token, stage=stage)
+    reg = registrations.create(db, fields, push_token=push_token)
+    db.flush()
+    documents = body.get("documents") if isinstance(body.get("documents"), dict) else {}
+    try:
+        broker_documents.attach(db, reg, form, documents)
+    except broker_documents.DocumentError as e:
+        raise HTTPException(422, str(e)) from None
     db.flush()
     partner = registrations.as_partner(reg)
-    # Every HOD gets Approve/Deny links, emailed after the response so the broker isn't kept waiting.
-    review_emails = create_review_links(db, partner, HOD if stage == registrations.STAGE_HOD else ADMIN)
+    # Every HOD and admin gets Approve/Deny links, emailed after the response so the broker isn't kept waiting.
+    review_emails = create_review_links(db, partner, broker_documents.for_review(db, reg, form))
     db.commit()
     tasks.add_task(send_review_emails, mailer, partner, review_emails, account_form.display_rows(form, partner))
     return {"id": reg.id, "status": reg.status}

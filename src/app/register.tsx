@@ -1,15 +1,16 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, ScrollView, Text, View, type KeyboardTypeOptions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { authApi } from '@/api/services';
 import { loginIdParams, normalizeMobile } from '@/auth/loginId';
 import { pendingRegistration } from '@/auth/pendingRegistration';
+import { DocumentField } from '@/components/DocumentField';
 import { Button, ChipSelect, ErrorState, FormField, Loading, s } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
 import { getPushToken } from '@/notifications/push';
 import { colors, spacing } from '@/theme';
-import type { AccountForm, AccountFormField, AccountSection, RegistrationValues } from '@/types/models';
+import type { AccountForm, AccountFormField, AccountSection, PickedDocument, RegistrationValues } from '@/types/models';
 import { validators as v } from '@/utils/validation';
 
 const SECTIONS: AccountSection[] = ['business', 'contact'];
@@ -58,7 +59,11 @@ function RegistrationForm({ form }: { form: AccountForm }) {
     return init;
   });
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
+  const [documents, setDocuments] = useState<Record<string, PickedDocument | undefined>>({});
+  // Uploaded already, by file: trying again after an error doesn't send them twice.
+  const uploaded = useRef(new Map<string, string>());
   const [submitting, setSubmitting] = useState(false);
+  const eitherRera = fields.some((f) => f.key === 'rera_no') && fields.some((f) => f.key === 'rera_application_no');
 
   const set = (key: string) => (value: string) => {
     setValues((x) => ({ ...x, [key]: value }));
@@ -79,6 +84,9 @@ function RegistrationForm({ form }: { form: AccountForm }) {
       if (err) errs[f.key] = err;
       else out[f.key] = formatted;
     }
+    if (eitherRera && !values.rera_no?.trim() && !values.rera_application_no?.trim()) {
+      errs.rera_no = "Enter your RERA number, or the application number below if it isn't approved yet";
+    }
     setErrors(errs);
     if (Object.keys(errs).length) {
       Alert.alert('Check the form', 'Some fields need your attention.');
@@ -89,7 +97,16 @@ function RegistrationForm({ form }: { form: AccountForm }) {
     try {
       // Asked here, in context: the push is how they'll hear their account is ready.
       const pushToken = await getPushToken({ prompt: true });
-      await authApi.register(out, pushToken);
+      const tokens: Record<string, string> = {};
+      for (const f of fields) {
+        const doc = documents[f.key];
+        if (!f.document || !doc) continue;
+        const id = `${f.key}:${doc.uri}`;
+        const token = uploaded.current.get(id) ?? (await authApi.uploadDocument(f.key, doc));
+        uploaded.current.set(id, token);
+        tokens[f.key] = token;
+      }
+      await authApi.register(out, tokens, pushToken);
       // Mobile is how they'll log in once approved, so the status is tracked by it.
       const id = { mobile: normalizeMobile(out.mobile ?? '') };
       await pendingRegistration.set(id);
@@ -115,7 +132,7 @@ function RegistrationForm({ form }: { form: AccountForm }) {
         />
       );
     }
-    return (
+    const field = (
       <FormField
         key={f.key}
         label={f.label}
@@ -129,6 +146,18 @@ function RegistrationForm({ form }: { form: AccountForm }) {
         maxLength={MAX_LENGTH[f.type]}
         autoCapitalize={f.type === 'pan' || f.type === 'gstin' ? 'characters' : f.type === 'email' || f.type === 'url' ? 'none' : 'sentences'}
       />
+    );
+    if (!f.document) return field;
+    return (
+      <View key={f.key}>
+        {field}
+        {f.key === 'rera_application_no' ? (
+          <Text style={{ color: colors.textMuted, fontSize: 12.5, marginTop: -4, marginBottom: spacing.sm }}>
+            Applied for RERA but not approved yet? Enter the application number. You can submit leads once your RERA is approved.
+          </Text>
+        ) : null}
+        <DocumentField label={f.label} value={documents[f.key]} onChange={(doc) => setDocuments((d) => ({ ...d, [f.key]: doc }))} />
+      </View>
     );
   };
 

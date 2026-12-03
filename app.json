@@ -2,7 +2,7 @@
   "expo": {
     "name": "Ambuja Neotia Partners",
     "slug": "broker-app",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -27,6 +27,14 @@
       "expo-router",
       "expo-web-browser",
       "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Attach a photo of your RERA, PAN or GST document to your registration.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
       [
         "expo-notifications",
         {
