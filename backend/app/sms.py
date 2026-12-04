@@ -29,6 +29,8 @@ ERRORS = {
     "103": "This Gupshup user ID doesn't exist.",
     "104": "This Gupshup account is disabled. Contact Gupshup support.",
     "105": "Gupshup says the mobile number isn't valid.",
+    # Also its answer to a request with no account at all, so it's about the user ID, not the method.
+    "106": "Gupshup doesn't recognise this user ID as an SMS API account. Ask Gupshup for the Enterprise SMS API user ID (usually 10 digits starting with 2000) and its password. The login for their website is a different one.",
     "110": "This sender ID isn't set up in the Gupshup account. Ask Gupshup to add it, or leave it empty to use the account's default.",
     "124": "The SMS pack of the Gupshup account has expired. It needs a recharge.",
     "171": "The Gupshup account isn't allowed to send this. Ask Gupshup to enable the API for it.",

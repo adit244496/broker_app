@@ -101,7 +101,7 @@ GATEWAY_ERRORS = {
     "103": "This user ID doesn't exist.",
     "104": "This Gupshup account is disabled. Contact Gupshup support.",
     "105": "Gupshup says the mobile number isn't valid.",
-    "106": "This account can't send WhatsApp messages. Check that it's the WhatsApp account, not the SMS account.",
+    "106": "Gupshup doesn't recognise this user ID as a WhatsApp API account. Ask Gupshup for the WhatsApp API user ID (usually 10 digits starting with 2000) and its password. The login for their website is a different one.",
     "315": "This number hasn't opted in to WhatsApp messages from the company. Switch on opting in below, or ask Gupshup how to opt in your brokers.",
     "318": "The text doesn't match any approved WhatsApp template. Compare it with the template in the Gupshup console, including any * signs.",
     "322": "This person has opted out of WhatsApp messages from the company.",
