@@ -170,7 +170,7 @@ export const settingsApi = {
     return request<WhatsAppSettings>(endpoints.whatsappSettings(), { method: 'PUT', body: input });
   },
   /** Sends the Authentication template with a sample code to `mobile`, even before WhatsApp is switched on. */
-  async testWhatsapp(mobile: string): Promise<{ sent: boolean; to: string }> {
+  async testWhatsapp(mobile: string): Promise<{ sent: boolean; to: string; code: string }> {
     if (env.useMock) return mock.testWhatsapp(mobile);
     return request(endpoints.testWhatsapp(), { method: 'POST', body: { mobile } });
   },

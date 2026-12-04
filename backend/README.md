@@ -105,12 +105,19 @@ Test it with `ENVIRONMENT=development SMS_PROVIDER=gupshup` and a real broker mo
 
 ## WhatsApp login codes (Gupshup)
 
-Instead of SMS, mobile login codes can go on WhatsApp through Gupshup's WhatsApp API (Conversation Cloud,
-`app/whatsapp.py`), with a Meta-approved **Authentication** template. An admin sets it in the portal
-(**Settings → WhatsApp (Gupshup)**: API key, Gupshup app name, business number with country code, template ID,
-whether the template has a Copy code button) and switches on **Send mobile login codes on WhatsApp**. The API key
-is stored encrypted with a key derived from `SECRET_KEY`. While it's switched off, codes go by SMS exactly as
-above; email codes are never affected. `/auth/otp/request` answers `"channel": "whatsapp"` and the app says so.
+Instead of SMS, mobile login codes can go on WhatsApp through Gupshup (`app/whatsapp.py`), with a Meta-approved
+**Authentication** template. An admin sets it in the portal (**Settings → WhatsApp**) and switches on **Send mobile login
+codes on WhatsApp**. Gupshup has two kinds of accounts:
+
+- **API key** (api.gupshup.io): API key, app name, business number with country code, and template ID.
+- **User ID and password** (Enterprise gateway, `GUPSHUP_WHATSAPP_URL`): the WhatsApp account's user ID and password (not the
+  SMS account's), and the approved template text and footer, which Gupshup compares word for word. The code is sent again as
+  `buttonUrlParam` for the Copy code button. Gupshup refuses numbers that haven't opted in (error 315); with **Opt brokers in
+  when they ask for a code** on, we call `OPT_IN` for that number and send once more. That marks the number as agreeing to the
+  company's WhatsApp messages, so it's off unless an admin decides to.
+
+The API key or password is stored encrypted with a key derived from `SECRET_KEY`. While WhatsApp is switched off, codes go by
+SMS exactly as above; email codes are never affected. `/auth/otp/request` answers `"channel": "whatsapp"` and the app says so.
 The test button works before switching on. Gupshup accepting a message doesn't guarantee delivery (it's
 asynchronous), so check the test phone.
 

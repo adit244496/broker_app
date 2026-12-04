@@ -10,7 +10,7 @@ from fastapi import Depends
 from app.deps import Db
 from app.sms import ConsoleSms, SmsError, SmsSender
 from app.sms_settings import get_sms, login_code_text
-from app.whatsapp import GupshupWhatsApp, WhatsAppError
+from app.whatsapp import WhatsAppClient, WhatsAppError, client_for
 from app import whatsapp_settings
 
 Channel = Literal["sms", "whatsapp"]
@@ -52,7 +52,7 @@ class WhatsAppCodeSender:
     channel: Channel = "whatsapp"
     console = False
 
-    def __init__(self, wa: GupshupWhatsApp):
+    def __init__(self, wa: WhatsAppClient):
         self.wa = wa
 
     def send_code(self, mobile: str, code: str) -> None:
@@ -62,15 +62,15 @@ class WhatsAppCodeSender:
             raise CodeNotSent("whatsapp") from e
 
 
-def get_whatsapp(db: Db) -> GupshupWhatsApp | None:
+def get_whatsapp(db: Db) -> WhatsAppClient | None:
     config = whatsapp_settings.active_config(db)
-    return GupshupWhatsApp(config) if config else None
+    return client_for(config) if config else None
 
 
 def get_mobile_code_sender(
     db: Db,
     sms: Annotated[SmsSender, Depends(get_sms)],
-    wa: Annotated[GupshupWhatsApp | None, Depends(get_whatsapp)],
+    wa: Annotated[WhatsAppClient | None, Depends(get_whatsapp)],
 ) -> MobileCodeSender:
     if wa:
         return WhatsAppCodeSender(wa)

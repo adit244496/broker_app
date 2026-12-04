@@ -328,7 +328,17 @@ const statusView = (): StatusVisibility => ({
   updatedBy: statusesUpdated.by,
 });
 
-let whatsappSettings: WhatsAppSettings = { enabled: false, active: false, hasApiKey: false, codeInButton: true };
+let whatsappSettings: WhatsAppSettings = {
+  enabled: false,
+  active: false,
+  method: 'password',
+  hasApiKey: false,
+  hasPassword: false,
+  codeInButton: true,
+  autoOptIn: false,
+  body: '*{code}* is your verification code. For your security, do not share this code.',
+  footer: '',
+};
 let smsMessages: SmsMessage[] = [];
 const DEMO_REPORT_URL = 'https://api.example.com/webhooks/gupshup/sms/demo';
 let smsSettings: SmsSettings = {
@@ -570,7 +580,9 @@ export const mock = {
   async saveWhatsappSettings(input: WhatsAppSettingsInput): Promise<WhatsAppSettings> {
     await delay(500);
     requireAdmin();
-    if (!input.apiKey?.trim() && !whatsappSettings.hasApiKey) throw new Error('Enter the Gupshup API key.');
+    const usesPassword = input.method === 'password';
+    if (!usesPassword && !input.apiKey?.trim() && !whatsappSettings.hasApiKey) throw new Error('Enter the Gupshup API key.');
+    if (usesPassword && !input.password?.trim() && !whatsappSettings.hasPassword) throw new Error('Enter the password of this Gupshup WhatsApp account.');
     let source = input.source.replace(/\D/g, '');
     if (source.length === 10) source = `91${source}`;
     whatsappSettings = {
@@ -580,7 +592,13 @@ export const mock = {
       appName: input.appName.trim(),
       templateId: input.templateId.trim(),
       codeInButton: input.codeInButton,
-      hasApiKey: true,
+      method: input.method,
+      userid: input.userid,
+      body: input.body.replace('{{1}}', '{code}'),
+      footer: input.footer,
+      autoOptIn: input.autoOptIn,
+      hasApiKey: whatsappSettings.hasApiKey || !!input.apiKey?.trim(),
+      hasPassword: whatsappSettings.hasPassword || !!input.password?.trim(),
       updatedAt: new Date().toISOString(),
       updatedBy: session?.user.name,
     };
@@ -590,8 +608,8 @@ export const mock = {
   async testWhatsapp(mobile: string) {
     await delay(800);
     requireAdmin();
-    if (!whatsappSettings.hasApiKey) throw new Error('Save the WhatsApp details and API key first.');
-    return { sent: true, to: `+91 ******${mobile.replace(/\D/g, '').slice(-4)}` };
+    if (!whatsappSettings.hasApiKey && !whatsappSettings.hasPassword) throw new Error('Save the WhatsApp details first.');
+    return { sent: true, to: `+91 ******${mobile.replace(/\D/g, '').slice(-4)}`, code: '482913' };
   },
 
   async getAccountForm(): Promise<AccountForm> {

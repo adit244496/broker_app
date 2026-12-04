@@ -1,6 +1,9 @@
 """
-Login codes on WhatsApp through Gupshup's WhatsApp API (Conversation Cloud), using a Meta-approved
-Authentication template. https://docs.gupshup.io/reference/sending-authentication-template
+Login codes on WhatsApp through Gupshup, using a Meta-approved Authentication template. Gupshup has two kinds of accounts:
+- with an API key (api.gupshup.io): the template goes by its ID.
+  https://docs.gupshup.io/reference/sending-authentication-template
+- with a user ID and password (Enterprise gateway): the whole approved text is sent, and Gupshup matches it to the template.
+  "Gupshup Messaging API" document for WhatsApp and their Postman collection.
 """
 
 import json
@@ -8,6 +11,8 @@ import logging
 from dataclasses import dataclass
 
 import httpx
+
+from app.sms import message_type
 
 log = logging.getLogger("broker_app.whatsapp")
 
@@ -71,6 +76,107 @@ class GupshupWhatsApp:
         message = str(body.get("message") or res.text or res.status_code)[:160]
         log.error("Gupshup refused WhatsApp to %s: %s %s", _mask(mobile), res.status_code, message)
         raise WhatsAppError(f"The WhatsApp service refused the message: {message}")
+
+
+@dataclass(frozen=True)
+class GatewayConfig:
+    """An Enterprise WhatsApp account. It isn't the SMS account: Gupshup gives each channel its own user ID."""
+
+    userid: str
+    password: str
+    # The approved text with {code} where the code goes, and the template's footer line, if it has one.
+    body: str
+    footer: str
+    # The template has a "Copy code" button.
+    code_in_button: bool
+    # Mark a number as opted in when Gupshup refuses it for not being.
+    auto_opt_in: bool
+    url: str
+    timeout: float = 15
+
+
+# Gupshup's error codes for WhatsApp an admin can do something about.
+GATEWAY_ERRORS = {
+    "102": "The user ID or password is wrong. Use the WhatsApp account's, not the SMS account's. Don't keep trying: the account can get locked.",
+    "103": "This user ID doesn't exist.",
+    "104": "This Gupshup account is disabled. Contact Gupshup support.",
+    "105": "Gupshup says the mobile number isn't valid.",
+    "106": "This account can't send WhatsApp messages. Check that it's the WhatsApp account, not the SMS account.",
+    "315": "This number hasn't opted in to WhatsApp messages from the company. Switch on opting in below, or ask Gupshup how to opt in your brokers.",
+    "318": "The text doesn't match any approved WhatsApp template. Compare it with the template in the Gupshup console, including any * signs.",
+    "322": "This person has opted out of WhatsApp messages from the company.",
+    "332": "The template's button isn't accepted this way. Check whether the template has a Copy code button.",
+    "333": "The button doesn't match the approved template. Check whether the template has a Copy code button.",
+}
+NOT_OPTED_IN = "315"
+ALREADY_OPTED_IN = "312"
+
+
+class GatewayWhatsApp:
+    """Sends the login code with a user ID and password, as a form POST so the password stays out of URLs and logs."""
+
+    def __init__(self, config: GatewayConfig, client: httpx.Client | None = None):
+        self.config = config
+        self._client = client
+
+    def send_code(self, mobile: str, code: str) -> None:
+        """`mobile` is a 10-digit Indian number."""
+        c = self.config
+        text = c.body.replace("{code}", code)
+        data = {"method": "SendMessage", "send_to": f"91{mobile}", "msg": text, "msg_type": "HSM"}
+        if c.code_in_button:
+            # WhatsApp turns the Copy code button into a link with the code as its variable part.
+            data["buttonUrlParam"] = code
+        if c.footer:
+            data["footer"] = c.footer
+        if c.code_in_button or c.footer:
+            data["isTemplate"] = "true"
+        if message_type(text) != "TEXT":
+            data["data_encoding"] = "Unicode_text"
+
+        error, details = self._call(mobile, data)
+        if error == NOT_OPTED_IN and c.auto_opt_in:
+            opt_error, opt_details = self._call(mobile, {"method": "OPT_IN", "phone_number": f"91{mobile}", "channel": "WHATSAPP"})
+            if opt_error and opt_error != ALREADY_OPTED_IN:
+                self._refuse(mobile, opt_error, opt_details)
+            error, details = self._call(mobile, data)
+        if error:
+            self._refuse(mobile, error, details)
+
+    def _call(self, mobile: str, data: dict[str, str]) -> tuple[str | None, str]:
+        """(error code, details); no error code when Gupshup accepted it."""
+        c = self.config
+        data = {**data, "userid": c.userid, "password": c.password, "auth_scheme": "plain", "v": "1.1", "format": "json"}
+        try:
+            if self._client:
+                res = self._client.post(c.url, data=data, timeout=c.timeout)
+            else:
+                res = httpx.post(c.url, data=data, timeout=c.timeout)
+        except httpx.HTTPError as e:
+            log.error("Gupshup WhatsApp to %s failed: %s", _mask(mobile), type(e).__name__)
+            raise WhatsAppError("Couldn't reach the WhatsApp service.") from e
+        # {"response": {"id": "3795...", "phone": "9198...", "details": "", "status": "success"}}, or the error code as id
+        try:
+            reply = res.json().get("response")
+        except (ValueError, AttributeError):
+            reply = None
+        if not isinstance(reply, dict):
+            return str(res.status_code), res.text[:160]
+        if res.is_success and str(reply.get("status", "")).lower() == "success":
+            return None, ""
+        return str(reply.get("id") or res.status_code), str(reply.get("details") or "")[:160]
+
+    def _refuse(self, mobile: str, error: str, details: str) -> None:
+        log.error("Gupshup refused WhatsApp to %s: %s %s", _mask(mobile), error, details)
+        known = GATEWAY_ERRORS.get(error)
+        raise WhatsAppError(f"{known} (Gupshup error {error})" if known else f"The WhatsApp service refused the message: {error} {details}")
+
+
+WhatsAppClient = GupshupWhatsApp | GatewayWhatsApp
+
+
+def client_for(config: GupshupWhatsAppConfig | GatewayConfig) -> WhatsAppClient:
+    return GatewayWhatsApp(config) if isinstance(config, GatewayConfig) else GupshupWhatsApp(config)
 
 
 def _mask(mobile: str) -> str:

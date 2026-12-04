@@ -341,13 +341,24 @@ export interface StatusVisibilityInput {
   hiddenStages: string[];
 }
 
-/** The Gupshup WhatsApp account mobile login codes can be sent from. The API key is never returned. */
+export type WhatsAppMethod = 'api_key' | 'password';
+
+/** The Gupshup WhatsApp account mobile login codes can be sent from. The API key and password are never returned. */
 export interface WhatsAppSettings {
   /** Switched on: mobile login codes go by WhatsApp instead of SMS. */
   enabled: boolean;
   /** Codes are going by WhatsApp right now (switched on and the saved key can be read). */
   active: boolean;
-  /** Business number with country code, e.g. 916292224947. */
+  /** How the Gupshup account signs in. */
+  method: WhatsAppMethod;
+  /** method "password": the WhatsApp account's user ID, the approved text ({code} = the code) and footer. */
+  userid?: string;
+  body: string;
+  footer: string;
+  /** Mark a broker's number as opted in when Gupshup refuses it for not being. */
+  autoOptIn: boolean;
+  hasPassword: boolean;
+  /** method "api_key": business number with country code, e.g. 916292224947. */
   source?: string;
   /** Gupshup app name the number belongs to. */
   appName?: string;
@@ -356,13 +367,20 @@ export interface WhatsAppSettings {
   /** The template has a "Copy code" button (the code is sent for it too). */
   codeInButton: boolean;
   hasApiKey: boolean;
-  /** The saved key can't be decrypted (the server's secret key changed): enter it again. */
+  /** The saved key or password can't be decrypted (the server's secret key changed): enter it again. */
   apiKeyUnreadable?: boolean;
   updatedAt?: string;
   updatedBy?: string;
 }
 
 export interface WhatsAppSettingsInput {
+  method: WhatsAppMethod;
+  userid: string;
+  /** Empty keeps the saved password. */
+  password?: string;
+  body: string;
+  footer: string;
+  autoOptIn: boolean;
   /** Empty keeps the saved key. */
   apiKey?: string;
   source: string;

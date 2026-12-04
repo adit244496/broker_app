@@ -55,6 +55,8 @@ class Settings(BaseSettings):
         "Do not share it with anyone. - Ambuja Neotia"
     )
     gupshup_url: str = "https://enterprise.smsgupshup.com/GatewayAPI/rest"
+    # WhatsApp accounts with a user ID and password (the others, with an API key, use api.gupshup.io).
+    gupshup_whatsapp_url: str = "https://media.smsgupshup.com/GatewayAPI/rest"
     gupshup_userid: str = ""
     gupshup_password: str = ""
     # 6-letter DLT header, e.g. AMBNEO
