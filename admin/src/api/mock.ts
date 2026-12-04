@@ -8,6 +8,7 @@ import type {
   BrokerWithStats,
   EmailSettings,
   EmailSettingsInput,
+  SmsMessage,
   SmsSettings,
   SmsSettingsInput,
   StatusVisibility,
@@ -328,7 +329,10 @@ const statusView = (): StatusVisibility => ({
 });
 
 let whatsappSettings: WhatsAppSettings = { enabled: false, active: false, hasApiKey: false, codeInButton: true };
+let smsMessages: SmsMessage[] = [];
+const DEMO_REPORT_URL = 'https://api.example.com/webhooks/gupshup/sms/demo';
 let smsSettings: SmsSettings = {
+  deliveryReportUrl: DEMO_REPORT_URL,
   source: 'none',
   configured: false,
   hasPassword: false,
@@ -515,6 +519,7 @@ export const mock = {
     smsSettings = {
       source: 'admin',
       configured: true,
+      deliveryReportUrl: DEMO_REPORT_URL,
       userid: input.userid.trim(),
       senderId: input.senderId.trim().toUpperCase(),
       entityId: input.entityId.trim(),
@@ -531,7 +536,15 @@ export const mock = {
     await delay(800);
     requireAdmin();
     if (!smsSettings.hasPassword) throw new Error('Save the Gupshup details and password first.');
-    return { sent: true, to: `+91 ******${mobile.replace(/\D/g, '').slice(-4)}` };
+    const to = `******${mobile.replace(/\D/g, '').slice(-4)}`;
+    smsMessages = [{ id: Date.now(), to, purpose: 'test', status: 'accepted', sentAt: new Date().toISOString() }, ...smsMessages];
+    return { sent: true, to: `+91 ${to}`, code: '482913' };
+  },
+
+  async listSmsMessages(): Promise<SmsMessage[]> {
+    await delay(150);
+    requireAdmin();
+    return smsMessages.slice(0, 10);
   },
 
   async getStatusVisibility(): Promise<StatusVisibility> {

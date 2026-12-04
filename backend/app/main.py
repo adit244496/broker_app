@@ -11,7 +11,7 @@ from app.config import get_settings
 from app.db import Base, SessionLocal, add_missing_columns, engine
 from app.project_media import media_dir
 from app.sales_managers import merge_contacts
-from app.routers import admin, auth, broker, dev, hod, lead_review, settings as settings_router, webhooks
+from app.routers import admin, auth, broker, dev, hod, lead_review, settings as settings_router, sms_reports, webhooks
 from app.salesforce.base import SalesforceError, SalesforceNotConnected
 
 log = logging.getLogger("broker_app")
@@ -92,6 +92,7 @@ def create_app() -> FastAPI:
     app.include_router(hod.router, prefix="/hod", include_in_schema=False)  # links in emails already sent
     app.include_router(lead_review.router)
     app.include_router(webhooks.router)
+    app.include_router(sms_reports.router)
     if settings.salesforce_mode == "mock" and settings.environment != "production":
         app.include_router(dev.router)
     # Admin-uploaded project images (unguessable names). Public, so <Image> in the app needs no token.

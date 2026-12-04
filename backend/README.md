@@ -92,6 +92,14 @@ all from the client's Gupshup account and DLT registration:
 | `GUPSHUP_TEMPLATE_ID` | DLT Template ID of the OTP template |
 | `SMS_LOGIN_TEMPLATE` | The approved template text word for word, with `{code}` where DLT has `{#var#}`. Operators block any mismatch |
 
+The sender ID and both DLT IDs can be left empty when Gupshup keeps them with the account. Texts with characters an ordinary
+SMS can't have (Hindi, ₹, curly quotes) are sent as Unicode.
+
+**Delivery reports** (`app/sms_delivery.py`): Gupshup accepting an SMS doesn't mean it arrives. The portal's SMS settings show
+an address (`/webhooks/gupshup/sms/<secret>`) to paste into Gupshup under Settings → Advanced Account Settings → Realtime
+Delivery URL, and then whether the latest messages were delivered, or why not. Both of Gupshup's formats work (GET, and POST
+with a JSON array). Only the last 4 digits of the number are kept, for 30 days. Changing `SECRET_KEY` changes the address.
+
 Test it with `ENVIRONMENT=development SMS_PROVIDER=gupshup` and a real broker mobile before going live.
 
 

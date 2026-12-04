@@ -44,3 +44,6 @@ yarn-error.*
 
 # client documents (keep local)
 *.docx
+
+# Gupshup's API document (copyrighted)
+EnterpriseAPIDocument*.pdf

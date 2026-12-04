@@ -5,6 +5,7 @@ encrypted); without that, the GUPSHUP_* values in .env are used; in development,
 
 import json
 from dataclasses import dataclass
+from functools import partial
 
 from sqlalchemy.orm import Session
 
@@ -12,6 +13,7 @@ from app.config import get_settings
 from app.deps import Db
 from app.models import AppSetting
 from app.security import decrypt_secret
+from app.sms_delivery import record_sent
 from app.sms import ConsoleSms, GupshupConfig, GupshupSms, SmsSender, UnconfiguredSms, gupshup_config
 
 KEY = "gupshup"
@@ -75,7 +77,7 @@ def active(db: Session) -> tuple[GupshupConfig | None, str, str]:
 def get_sms(db: Db) -> SmsSender:
     config, _, _ = active(db)
     if config:
-        return GupshupSms(config)
+        return GupshupSms(config, on_result=partial(record_sent, "login"))
     # Development without Gupshup (or the temporary testing switch): print codes in the log. Production: refuse.
     settings = get_settings()
     if settings.environment == "development" or settings.test_login_codes_in_log:

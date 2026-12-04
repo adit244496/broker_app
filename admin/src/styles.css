@@ -518,3 +518,4 @@ td .sub { display: block; color: var(--text-muted); font-size: 12px; }
 .content-photos img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; }
 .project-content .field-help { margin: 12px 0; }
 .content-add textarea { width: 100%; min-height: 84px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font: inherit; resize: vertical; }
+.settings-test .field-help { margin: 4px 0 10px; }

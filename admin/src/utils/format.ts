@@ -7,6 +7,11 @@ export function formatDate(iso?: string | null) {
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 }
 
+/** "14:05", local time. */
+export function formatTime(iso: string) {
+  return new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
 /** "2026-03" -> "Mar 26" */
 export function formatMonth(key: string) {
   const [y, m] = key.split('-');

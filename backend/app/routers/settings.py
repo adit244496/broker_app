@@ -1,5 +1,7 @@
 """Admin settings: the SMTP, Gupshup SMS and Gupshup WhatsApp accounts login codes are sent from, and the sales managers who approve registrations."""
 
+from functools import partial
+
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import delete, func, select, update
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
@@ -8,7 +10,7 @@ from app.config import get_settings
 from app.deps import Admin, Db, Reviewer, Salesforce
 from app.email_settings import PRESETS, Provider, SavedSmtp, Security, active_config, load_saved, save
 from app.db import utcnow
-from app import account_form, lead_form, sales_managers, sms_settings, status_visibility, whatsapp_settings
+from app import account_form, lead_form, sales_managers, sms_delivery, sms_settings, status_visibility, whatsapp_settings
 from app.partners import MOBILE_RE, normalize_mobile
 from app.sms import GupshupSms, SmsError
 from app.whatsapp import GupshupWhatsApp, WhatsAppError
@@ -16,7 +18,7 @@ from app.salesforce.base import SalesforceError
 from app.models import SALES_MANAGER, AdminUser, AppSetting, AuditLog, ProjectHod, ReviewLink
 from app.notify import EmailError, SmtpEmail
 from app.routers.admin import PORTAL_MIN_PASSWORD, revoke_portal_sessions
-from app.security import encrypt_secret, hash_password
+from app.security import encrypt_secret, hash_password, new_otp
 
 router = APIRouter(prefix="/admin/settings", tags=["Admin settings"])
 
@@ -136,7 +138,9 @@ def _sms_view(db: Db) -> dict:
     """Never includes the password."""
     _, template, source = sms_settings.active(db)
     saved = sms_settings.load_saved(db)
-    base = {"source": source, "configured": source != "none", "template": template}
+    base = {"source": source, "configured": source != "none", "template": template,
+            # To paste into the Gupshup account, so it tells us what became of each SMS.
+            "deliveryReportUrl": sms_delivery.callback_url()}
     if not saved:
         s = get_settings()
         # Shows the .env account (minus the password) so admins can see what's in use before overriding it.
@@ -170,9 +174,10 @@ class SmsSettingsIn(BaseModel):
     userid: str = Field(min_length=1, max_length=30)
     # Leave empty to keep the saved one.
     password: str | None = Field(default=None, max_length=200)
-    senderId: str = Field(min_length=6, max_length=6)
-    entityId: str = Field(min_length=1, max_length=30)
-    templateId: str = Field(min_length=1, max_length=30)
+    # These three can be left empty when Gupshup keeps them with the account.
+    senderId: str = Field(default="", max_length=6)
+    entityId: str = Field(default="", max_length=30)
+    templateId: str = Field(default="", max_length=30)
     template: str = Field(min_length=10, max_length=500)
 
     @field_validator("userid")
@@ -183,18 +188,18 @@ class SmsSettingsIn(BaseModel):
     @field_validator("entityId")
     @classmethod
     def entity_digits(cls, v: str) -> str:
-        return _digits("DLT entity ID", v)
+        return _digits("DLT entity ID", v) if v.strip() else ""
 
     @field_validator("templateId")
     @classmethod
     def template_id_digits(cls, v: str) -> str:
-        return _digits("DLT template ID", v)
+        return _digits("DLT template ID", v) if v.strip() else ""
 
     @field_validator("senderId")
     @classmethod
     def sender_letters(cls, v: str) -> str:
         v = v.strip().upper()
-        if not v.isalpha():
+        if v and (not v.isalpha() or len(v) != 6):
             raise ValueError("Sender ID is the 6-letter DLT header, e.g. AMBNEO")
         return v
 
@@ -254,14 +259,15 @@ class TestSmsIn(BaseModel):
 
 @router.post("/sms/test")
 def send_test_sms(body: TestSmsIn, ctx: Admin, db: Db):
-    """Sends the login template with a sample code through the saved Gupshup account."""
+    """Sends the login template with a made-up code through the saved Gupshup account. A different one each time: Gupshup
+    refuses a message that's the same as the previous one (error 223)."""
     saved = sms_settings.load_saved(db)
     config = saved[0].to_config() if saved else None
     if not saved or not config:
         raise HTTPException(400, "Save the Gupshup details and password first.")
-    text = saved[0].template.replace(sms_settings.CODE, "123456")
+    text = saved[0].template.replace(sms_settings.CODE, code := new_otp())
     try:
-        GupshupSms(config).send(body.mobile, text)
+        GupshupSms(config, on_result=partial(sms_delivery.record_sent, "test")).send(body.mobile, text)
     except SmsError as e:
         db.add(AuditLog(admin_id=ctx.admin.id, action="sms_test_failed", detail=str(e)[:500]))
         db.commit()
@@ -269,7 +275,13 @@ def send_test_sms(body: TestSmsIn, ctx: Admin, db: Db):
     masked = f"+91 ******{body.mobile[-4:]}"
     db.add(AuditLog(admin_id=ctx.admin.id, action="sms_test", detail=masked))
     db.commit()
-    return {"sent": True, "to": masked}
+    return {"sent": True, "to": masked, "code": code}
+
+
+@router.get("/sms/messages")
+def list_sms_messages(ctx: Admin, db: Db):
+    """The latest login and test SMS, and whether they arrived."""
+    return {"records": sms_delivery.latest(db)}
 
 
 # ---------- WhatsApp (Gupshup) ----------

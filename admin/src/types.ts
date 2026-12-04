@@ -282,6 +282,8 @@ export interface SmsSettings {
   source: 'admin' | 'env' | 'none';
   configured: boolean;
   userid?: string;
+  /** To paste into the Gupshup account, so it reports whether each SMS arrived. */
+  deliveryReportUrl?: string;
   /** 6-letter DLT header, e.g. AMBNEO. */
   senderId?: string;
   /** DLT Principal Entity ID. */
@@ -295,6 +297,19 @@ export interface SmsSettings {
   passwordUnreadable?: boolean;
   updatedAt?: string;
   updatedBy?: string;
+}
+
+/** A login or test SMS and what became of it. */
+export interface SmsMessage {
+  id: number;
+  /** Only the last 4 digits. */
+  to: string;
+  purpose: 'login' | 'test';
+  /** accepted: Gupshup took it, no delivery report yet. */
+  status: 'accepted' | 'refused' | 'delivered' | 'failed' | 'unknown';
+  detail?: string | null;
+  sentAt: string;
+  reportedAt?: string | null;
 }
 
 export interface SmsSettingsInput {

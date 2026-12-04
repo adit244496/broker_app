@@ -6,6 +6,7 @@ import type {
   BrokerWithStats,
   EmailSettings,
   EmailSettingsInput,
+  SmsMessage,
   SmsSettings,
   StatusVisibility,
   StatusVisibilityInput,
@@ -138,12 +139,17 @@ export const settingsApi = {
     if (env.useMock) return mock.getSmsSettings();
     return request<SmsSettings>(endpoints.smsSettings());
   },
+  /** The latest login and test SMS, newest first. */
+  async listSmsMessages(): Promise<SmsMessage[]> {
+    if (env.useMock) return mock.listSmsMessages();
+    return (await request<{ records: SmsMessage[] }>(endpoints.smsMessages())).records;
+  },
   async saveSms(input: SmsSettingsInput): Promise<SmsSettings> {
     if (env.useMock) return mock.saveSmsSettings(input);
     return request<SmsSettings>(endpoints.smsSettings(), { method: 'PUT', body: input });
   },
   /** Sends the login template with a sample code to `mobile` through the saved Gupshup account. */
-  async testSms(mobile: string): Promise<{ sent: boolean; to: string }> {
+  async testSms(mobile: string): Promise<{ sent: boolean; to: string; code: string }> {
     if (env.useMock) return mock.testSms(mobile);
     return request(endpoints.testSms(), { method: 'POST', body: { mobile } });
   },

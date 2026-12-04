@@ -127,3 +127,23 @@ def test_gupshup_sends_dlt_fields_in_the_body():
 def test_gupshup_errors_raise(reply, status):
     with pytest.raises(SmsError):
         gupshup(reply, status).send("9830012345", "123456 is your OTP")
+
+
+def test_known_gupshup_errors_say_what_to_do():
+    with pytest.raises(SmsError, match=r"pack of the Gupshup account has expired.*\(Gupshup error 124\)"):
+        gupshup("error | 124 | Validity of your SMS pack has expired on.").send("9830012345", "123456 is your OTP")
+
+
+def test_unicode_texts_and_left_out_dlt_details():
+    from dataclasses import replace
+
+    seen = []
+    sms = gupshup("success | 919830012345 | 1-2", seen=seen)
+    sms.config = replace(CONFIG, sender_id="", entity_id="", template_id="")
+    sms.send("9830012345", "123456 is your OTP. Don't share it - Ambuja Neotia")
+    sms.send("9830012345", "123456 आपका OTP है")
+    from urllib.parse import parse_qs
+
+    plain, hindi = (parse_qs(r.content.decode()) for r in seen)
+    assert plain["msg_type"] == ["TEXT"] and hindi["msg_type"] == ["Unicode_Text"] and hindi["msg"] == ["123456 आपका OTP है"]
+    assert not {"mask", "principalEntityId", "dltTemplateId"} & plain.keys()

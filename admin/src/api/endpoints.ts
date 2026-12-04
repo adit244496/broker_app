@@ -28,6 +28,7 @@ export const endpoints = {
   emailSettings: () => `/admin/settings/email`,
   testEmail: () => `/admin/settings/email/test`,
   smsSettings: () => `/admin/settings/sms`,
+  smsMessages: () => `/admin/settings/sms/messages`,
   testSms: () => `/admin/settings/sms/test`,
   whatsappSettings: () => `/admin/settings/whatsapp`,
   statusVisibility: () => `/admin/settings/statuses`,

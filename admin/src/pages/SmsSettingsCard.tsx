@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { settingsApi } from '@/api/services';
-import { MoreHelp, Notice, SettingsSection, type NoticeMessage, type SectionStatus } from '@/components/settings';
+import { MoreHelp, Notice, SettingsSection, StatusPill, type NoticeMessage, type SectionStatus } from '@/components/settings';
 import { ErrorState, Loading } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
-import type { SmsSettings } from '@/types';
-import { formatDate } from '@/utils/format';
+import type { SmsMessage, SmsSettings } from '@/types';
+import { formatDate, formatTime } from '@/utils/format';
 
 const TITLE = 'SMS';
 const DESCRIPTION = 'The Gupshup account that sends brokers their login code by SMS. It’s used unless WhatsApp is switched on.';
@@ -36,6 +36,7 @@ function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: Se
   const [templateId, setTemplateId] = useState(initial.templateId ?? '');
   // Shown the way the DLT portal shows it, so admins can compare it word for word.
   const [template, setTemplate] = useState(initial.template.replace(CODE, DLT_VAR));
+  const messages = useAsync(() => settingsApi.listSmsMessages());
   const [testMobile, setTestMobile] = useState('');
   const [busy, setBusy] = useState<'save' | 'test'>();
   const [notice, setNotice] = useState<NoticeMessage>();
@@ -54,9 +55,7 @@ function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: Se
   const placeholders = template.split(DLT_VAR).length - 1 + template.split(CODE).length - 1;
   const complete =
     !!userid.trim() &&
-    senderId.trim().length === 6 &&
-    !!entityId.trim() &&
-    !!templateId.trim() &&
+    (!senderId.trim() || senderId.trim().length === 6) &&
     placeholders === 1 &&
     (!needsPassword || !!password.trim());
 
@@ -90,11 +89,12 @@ function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: Se
     setNotice(undefined);
     try {
       const res = await settingsApi.testSms(testMobile.trim());
-      setNotice({ kind: 'success', text: `Test SMS sent to ${res.to} with the sample code 123456.` });
+      setNotice({ kind: 'success', text: `Gupshup accepted the test SMS to ${res.to} (code ${res.code}). Check the phone, and the delivery status below.` });
     } catch (err) {
       setNotice({ kind: 'error', text: (err as Error).message });
     } finally {
       setBusy(undefined);
+      messages.reload();
     }
   };
 
@@ -103,7 +103,8 @@ function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: Se
       <form className="settings-form" onSubmit={save} noValidate>
         <MoreHelp title="Where do I find these details?">
           The user ID and password are from the Gupshup <strong>Enterprise SMS</strong> account. The sender ID, entity ID, template
-          ID and template text are from the company’s DLT registration.
+          ID and template text are from the company’s DLT registration. If Gupshup already keeps the sender ID or the DLT IDs with your
+          account, you can leave those empty here.
         </MoreHelp>
         <Notice notice={notice} />
         {current.passwordUnreadable ? (
@@ -141,7 +142,7 @@ function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: Se
         <h3 className="settings-group">DLT registration</h3>
         <div className="settings-row settings-row-ids">
           <label className="field">
-            Sender ID (DLT header)
+            Sender ID (optional)
             <input
               className="input"
               autoComplete="off"
@@ -152,7 +153,7 @@ function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: Se
             />
           </label>
           <label className="field">
-            DLT entity ID
+            DLT entity ID (optional)
             <input
               className="input"
               inputMode="numeric"
@@ -162,7 +163,7 @@ function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: Se
             />
           </label>
           <label className="field">
-            DLT template ID
+            DLT template ID (optional)
             <input
               className="input"
               inputMode="numeric"
@@ -219,6 +220,7 @@ function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: Se
           </div>
         </div>
       ) : null}
+      <Delivery url={current.deliveryReportUrl} messages={messages.data} error={messages.error} onRefresh={messages.reload} />
     </SettingsSection>
   );
 }
@@ -227,4 +229,64 @@ function savedNote(s: SmsSettings) {
   if (s.source === 'admin') return `Saved${s.updatedBy ? ` by ${s.updatedBy}` : ''}${s.updatedAt ? ` on ${formatDate(s.updatedAt)}` : ''}`;
   if (s.source === 'env') return 'Using the server’s own settings. Save an account here to replace them.';
   return undefined;
+}
+
+const STATUS: Record<SmsMessage['status'], SectionStatus> = {
+  delivered: { label: 'Delivered', tone: 'success' },
+  accepted: { label: 'Sent, no report yet', tone: 'neutral' },
+  unknown: { label: 'Unknown', tone: 'neutral' },
+  failed: { label: 'Not delivered', tone: 'warning' },
+  refused: { label: 'Refused by Gupshup', tone: 'warning' },
+};
+
+/** Whether the latest SMS arrived, and how to get Gupshup to tell us. */
+function Delivery({ url, messages, error, onRefresh }: { url?: string; messages?: SmsMessage[]; error?: string; onRefresh: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url ?? '');
+      setCopied(true);
+    } catch {
+      // Not allowed here: the address can be selected by hand.
+    }
+  };
+  return (
+    <div className="settings-test">
+      <h3>Delivery status</h3>
+      <p className="field-help">
+        Gupshup accepting an SMS doesn’t mean it arrives. To see the result here, sign in at enterprise.smsgupshup.com, open Settings → Advanced Account
+        Settings, and save this address as the <strong>Realtime Delivery URL</strong>. Keep it private.
+      </p>
+      <div className="toolbar">
+        <input className="input grow" readOnly value={url ?? ''} aria-label="Realtime Delivery URL" onFocus={(e) => e.target.select()} />
+        <button type="button" className="btn btn-secondary" onClick={copy}>
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={onRefresh}>
+          Refresh
+        </button>
+      </div>
+      {error && !messages ? <ErrorState message={error} onRetry={onRefresh} /> : null}
+      {messages?.length ? (
+        <ul className="people">
+          {messages.map((m) => (
+            <li key={m.id}>
+              <div className="people-row">
+                <div className="people-name">
+                  <strong>{m.to}</strong>
+                  <small>
+                    {m.purpose === 'test' ? 'Test' : 'Login code'} · {formatDate(m.sentAt)}, {formatTime(m.sentAt)}
+                  </small>
+                  {m.detail ? <small>{m.detail}</small> : null}
+                </div>
+                <StatusPill status={STATUS[m.status]} />
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : messages ? (
+        <p className="settings-empty">No SMS sent in the last 30 days.</p>
+      ) : null}
+    </div>
+  );
 }

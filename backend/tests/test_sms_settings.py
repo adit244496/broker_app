@@ -123,8 +123,10 @@ def test_test_sms_uses_the_saved_account(client, sent):
     client.put("/admin/settings/sms", json=GUPSHUP, headers=admin)
     res = client.post("/admin/settings/sms/test", json={"mobile": "+91 98300 12345"}, headers=admin)
     assert res.status_code == 200, res.text
-    assert res.json() == {"sent": True, "to": "+91 ******2345"}
-    assert sent[-1]["mobile"] == "9830012345" and sent[-1]["text"].startswith("123456 is your OTP")
+    assert res.json()["sent"] is True and res.json()["to"] == "+91 ******2345"
+    assert sent[-1]["mobile"] == "9830012345" and sent[-1]["text"].startswith(f"{res.json()['code']} is your OTP")
+    client.post("/admin/settings/sms/test", json={"mobile": "9830012345"}, headers=admin)
+    assert sent[-1]["text"] != sent[-2]["text"]  # Gupshup refuses the same message twice in a row
 
 
 def test_test_sms_reports_a_rejected_password(client, sent):
@@ -141,3 +143,11 @@ def test_brokers_cannot_see_or_change_sms_settings(client, mail):
     assert client.get("/admin/settings/sms", headers=broker).status_code == 401
     assert client.put("/admin/settings/sms", json=GUPSHUP, headers=broker).status_code == 401
     assert client.post("/admin/settings/sms/test", json={"mobile": ABC_MOBILE}, headers=broker).status_code == 401
+
+
+def test_dlt_details_can_stay_with_gupshup(client):
+    admin = bearer(admin_token(client))
+    res = client.put("/admin/settings/sms", json={**GUPSHUP, "senderId": "", "entityId": " ", "templateId": ""}, headers=admin)
+    assert res.status_code == 200, res.text
+    assert (res.json()["senderId"], res.json()["entityId"], res.json()["templateId"]) == ("", "", "")
+    assert client.put("/admin/settings/sms", json={**GUPSHUP, "senderId": "AMB"}, headers=admin).status_code == 422

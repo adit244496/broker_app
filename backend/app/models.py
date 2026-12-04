@@ -66,6 +66,21 @@ class OtpCode(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class SmsMessage(Base):
+    """A login (or test) SMS and what became of it (app/sms_delivery.py). Neither the text nor the full number is kept."""
+
+    __tablename__ = "sms_messages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    external_id: Mapped[str | None] = mapped_column(String(80), index=True)  # Gupshup's "<transaction>-<message>" id
+    purpose: Mapped[str] = mapped_column(String(10))  # login | test
+    mobile_end: Mapped[str] = mapped_column(String(4))
+    status: Mapped[str] = mapped_column(String(10))  # accepted | refused | delivered | failed | unknown
+    cause: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class PartnerRecord(Base):
     """
     Our copy of a Channel Partner's onboarding state: what Salesforce last told us, plus the
