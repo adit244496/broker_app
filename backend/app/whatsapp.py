@@ -10,6 +10,8 @@ import json
 import logging
 from dataclasses import dataclass
 
+from collections.abc import Callable
+
 import httpx
 
 from app.sms import message_type
@@ -17,6 +19,10 @@ from app.sms import message_type
 log = logging.getLogger("broker_app.whatsapp")
 
 TEMPLATE_URL = "https://api.gupshup.io/wa/api/v1/template/msg"
+
+
+# on_result(mobile, Gupshup's message id, error): after each attempt, for the delivery log.
+OnResult = Callable[[str, str | None, str | None], None]
 
 
 class WhatsAppError(Exception):
@@ -41,12 +47,16 @@ class GupshupWhatsAppConfig:
 class GupshupWhatsApp:
     """Sends the login code with the Authentication template. The API key goes in a header, never the URL."""
 
-    def __init__(self, config: GupshupWhatsAppConfig, client: httpx.Client | None = None):
+    def __init__(self, config: GupshupWhatsAppConfig, client: httpx.Client | None = None, on_result: OnResult | None = None):
         self.config = config
         self._client = client
+        self._on_result = on_result
 
     def send_code(self, mobile: str, code: str) -> None:
         """`mobile` is a 10-digit Indian number."""
+        _reporting(self._on_result, mobile, lambda: self._send(mobile, code))
+
+    def _send(self, mobile: str, code: str) -> str | None:
         c = self.config
         params = [code, code] if c.code_in_button else [code]
         data = {
@@ -72,7 +82,7 @@ class GupshupWhatsApp:
         status = str(body.get("status", "")).lower()
         # Accepted for delivery: 2xx with {"status": "success" | "submitted", "messageId": ...}.
         if res.is_success and status in ("success", "submitted"):
-            return
+            return str(body.get("messageId") or "") or None
         message = str(body.get("message") or res.text or res.status_code)[:160]
         log.error("Gupshup refused WhatsApp to %s: %s %s", _mask(mobile), res.status_code, message)
         raise WhatsAppError(f"The WhatsApp service refused the message: {message}")
@@ -115,12 +125,16 @@ ALREADY_OPTED_IN = "312"
 class GatewayWhatsApp:
     """Sends the login code with a user ID and password, as a form POST so the password stays out of URLs and logs."""
 
-    def __init__(self, config: GatewayConfig, client: httpx.Client | None = None):
+    def __init__(self, config: GatewayConfig, client: httpx.Client | None = None, on_result: OnResult | None = None):
         self.config = config
         self._client = client
+        self._on_result = on_result
 
     def send_code(self, mobile: str, code: str) -> None:
         """`mobile` is a 10-digit Indian number."""
+        _reporting(self._on_result, mobile, lambda: self._send(mobile, code))
+
+    def _send(self, mobile: str, code: str) -> str | None:
         c = self.config
         text = c.body.replace("{code}", code)
         data = {"method": "SendMessage", "send_to": f"91{mobile}", "msg": text, "msg_type": "HSM"}
@@ -142,9 +156,10 @@ class GatewayWhatsApp:
             error, details = self._call(mobile, data)
         if error:
             self._refuse(mobile, error, details)
+        return details or None
 
     def _call(self, mobile: str, data: dict[str, str]) -> tuple[str | None, str]:
-        """(error code, details); no error code when Gupshup accepted it."""
+        """(error code, details), or (None, the message id) when Gupshup accepted it."""
         c = self.config
         data = {**data, "userid": c.userid, "password": c.password, "auth_scheme": "plain", "v": "1.1", "format": "json"}
         try:
@@ -163,7 +178,7 @@ class GatewayWhatsApp:
         if not isinstance(reply, dict):
             return str(res.status_code), res.text[:160]
         if res.is_success and str(reply.get("status", "")).lower() == "success":
-            return None, ""
+            return None, str(reply.get("id") or "")
         return str(reply.get("id") or res.status_code), str(reply.get("details") or "")[:160]
 
     def _refuse(self, mobile: str, error: str, details: str) -> None:
@@ -175,8 +190,22 @@ class GatewayWhatsApp:
 WhatsAppClient = GupshupWhatsApp | GatewayWhatsApp
 
 
-def client_for(config: GupshupWhatsAppConfig | GatewayConfig) -> WhatsAppClient:
-    return GatewayWhatsApp(config) if isinstance(config, GatewayConfig) else GupshupWhatsApp(config)
+def client_for(config: GupshupWhatsAppConfig | GatewayConfig, on_result: OnResult | None = None) -> WhatsAppClient:
+    if isinstance(config, GatewayConfig):
+        return GatewayWhatsApp(config, on_result=on_result)
+    return GupshupWhatsApp(config, on_result=on_result)
+
+
+def _reporting(on_result: OnResult | None, mobile: str, send: Callable[[], str | None]) -> None:
+    """Sends, and tells `on_result(mobile, message id, error)` how it went."""
+    try:
+        message_id = send()
+    except WhatsAppError as e:
+        if on_result:
+            on_result(mobile, None, str(e))
+        raise
+    if on_result:
+        on_result(mobile, message_id, None)
 
 
 def _mask(mobile: str) -> str:

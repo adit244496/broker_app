@@ -116,6 +116,10 @@ codes on WhatsApp**. Gupshup has two kinds of accounts:
   when they ask for a code** on, we call `OPT_IN` for that number and send once more. That marks the number as agreeing to the
   company's WhatsApp messages, so it's off unless an admin decides to.
 
+Whether each message arrived: in the Gupshup console, App > Integration > Webhooks, a webhook for **Campaign Manager and
+API → Delivery events** with the address shown in the portal (`/webhooks/gupshup/whatsapp/<secret>`). Account and template
+events sent there are written to the log.
+
 The API key or password is stored encrypted with a key derived from `SECRET_KEY`. While WhatsApp is switched off, codes go by
 SMS exactly as above; email codes are never affected. `/auth/otp/request` answers `"channel": "whatsapp"` and the app says so.
 The test button works before switching on. Gupshup accepting a message doesn't guarantee delivery (it's

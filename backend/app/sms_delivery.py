@@ -1,5 +1,6 @@
 """
-What happened to each login SMS. Gupshup accepting a message only means it was queued: operators can still drop it, most
+What happened to each login SMS (and WhatsApp message, the same way: their delivery events from the Gupshup console's
+App > Integration > Webhooks, "Delivery events"). Gupshup accepting a message only means it was queued: operators can still drop it, most
 often because the text doesn't match the DLT template. Gupshup reports the outcome to our address (Enterprise API
 document, section 7.5), which an admin pastes into the Gupshup account (Settings -> SMS shows it and the latest results).
 
@@ -23,7 +24,8 @@ from app.models import SmsMessage
 log = logging.getLogger("broker_app.sms")
 
 KEEP_DAYS = 30
-ACCEPTED, REFUSED, DELIVERED, FAILED, UNKNOWN = "accepted", "refused", "delivered", "failed", "unknown"
+ACCEPTED, REFUSED, SENT, DELIVERED, READ, FAILED, UNKNOWN = "accepted", "refused", "sent", "delivered", "read", "failed", "unknown"
+SMS, WHATSAPP = "sms", "whatsapp"
 
 # "Cause Explanation" in Gupshup's document, with what to do about it.
 CAUSES = {
@@ -47,25 +49,25 @@ CAUSES = {
 }
 
 
-def callback_token() -> str:
+def callback_token(channel: str = SMS) -> str:
     """The secret part of the callback address: Gupshup can't sign its calls."""
-    return hmac.new(get_settings().secret_key.encode(), b"gupshup-sms-delivery", hashlib.sha256).hexdigest()[:40]
+    return hmac.new(get_settings().secret_key.encode(), f"gupshup-{channel}-delivery".encode(), hashlib.sha256).hexdigest()[:40]
 
 
-def callback_url() -> str:
-    return f"{get_settings().public_base_url}/webhooks/gupshup/sms/{callback_token()}"
+def callback_url(channel: str = SMS) -> str:
+    return f"{get_settings().public_base_url}/webhooks/gupshup/{channel}/{callback_token(channel)}"
 
 
-def record_sent(purpose: str, mobile: str, message_id: str | None, error: str | None) -> None:
+def record_sent(purpose: str, mobile: str, message_id: str | None, error: str | None, channel: str = SMS) -> None:
     """After each attempt to send. In its own transaction, and never in the way of the login."""
     try:
         with SessionLocal() as db:
             db.execute(delete(SmsMessage).where(SmsMessage.created_at < utcnow() - timedelta(days=KEEP_DAYS)))
-            db.add(SmsMessage(external_id=message_id, purpose=purpose, mobile_end=mobile[-4:], status=REFUSED if error else ACCEPTED,
+            db.add(SmsMessage(channel=channel, external_id=message_id[:80] if message_id else None, purpose=purpose, mobile_end=mobile[-4:], status=REFUSED if error else ACCEPTED,
                               cause=error[:300] if error else None))
             db.commit()
     except Exception:
-        log.exception("Couldn't record an SMS")
+        log.exception("Couldn't record a %s message", channel)
 
 
 def parse_post(body: bytes) -> list[dict]:
@@ -83,31 +85,44 @@ def parse_post(body: bytes) -> list[dict]:
     return [e for e in data if isinstance(e, dict)] if isinstance(data, list) else []
 
 
-def apply_report(db: Session, event: dict) -> bool:
+def apply_report(db: Session, event: dict, channel: str = SMS) -> bool:
     """One delivery report, from the GET's or the POST's fields. False if it isn't about one of our messages. Caller commits."""
-    external_id = str(event.get("externalId") or "").strip()
-    message = db.scalar(select(SmsMessage).where(SmsMessage.external_id == external_id)) if external_id else None
+    message = None
+    # SMS reports say externalId; for WhatsApp, which of its ids Gupshup echoes isn't documented for every kind of account.
+    for key in ("externalId", "messageId", "gsId", "id"):
+        external_id = str(event.get(key) or "").strip()
+        if external_id:
+            message = db.scalar(select(SmsMessage).where(SmsMessage.channel == channel, SmsMessage.external_id == external_id))
+        if message:
+            break
     if not message:
         return False
     said = str(event.get("status") or event.get("eventType") or "").strip().upper()
     cause = str(event.get("cause") or "").strip().upper()[:60]
     if said in ("SUCCESS", "DELIVERED", "DELIVRD"):
         status = DELIVERED
+    elif said == "READ":
+        status = READ
+    elif said in ("SENT", "ENQUEUED"):
+        status = SENT
     elif said in ("FAILURE", "FAILED", "FAIL", "UNDELIV"):
         status = FAILED
     else:
         status = UNKNOWN
-    if message.status == DELIVERED:
-        return True  # final: a late or repeated report doesn't undo it
-    message.status, message.cause, message.reported_at = status, None if status == DELIVERED else cause or None, utcnow()
-    if status != DELIVERED:
-        log.warning("SMS to ******%s not delivered: %s %s", message.mobile_end, said, cause)
+    # Reports can come late or out of order: never step back from what's already known.
+    if message.status == READ or (message.status == DELIVERED and status != READ) or (status == SENT and message.status not in (ACCEPTED, UNKNOWN)):
+        return True
+    if status == FAILED and channel == WHATSAPP and event.get("errorCode"):
+        cause = f"{cause} (error {str(event['errorCode'])[:10]})".strip()
+    message.status, message.cause, message.reported_at = status, None if status in (SENT, DELIVERED, READ) else cause or None, utcnow()
+    if status in (FAILED, UNKNOWN):
+        log.warning("%s to ******%s not delivered: %s %s", channel, message.mobile_end, said, cause)
     return True
 
 
-def latest(db: Session, limit: int = 10) -> list[dict]:
+def latest(db: Session, limit: int = 10, channel: str = SMS) -> list[dict]:
     """For the portal, newest first."""
-    rows = db.scalars(select(SmsMessage).order_by(SmsMessage.id.desc()).limit(limit))
+    rows = db.scalars(select(SmsMessage).where(SmsMessage.channel == channel).order_by(SmsMessage.id.desc()).limit(limit))
     return [
         {
             "id": m.id, "to": f"******{m.mobile_end}", "purpose": m.purpose, "status": m.status,

@@ -308,3 +308,49 @@ def test_settings_saved_before_the_password_option_still_work(client, wa_sent):
         db.commit()
     assert client.post("/auth/otp/request", json={"mobile": ABC_MOBILE}).json()["channel"] == "whatsapp"
     assert wa_sent[-1]["config"].api_key == "old-key"
+
+
+# ---------- Delivery events ----------
+
+
+def test_whatsapp_delivery_events(client, monkeypatch):
+    from app import sms_delivery
+
+    monkeypatch.setattr(GupshupWhatsApp, "_send", lambda self, mobile, code: "4873914210717831261-1281")
+    admin = bearer(admin_token(client))
+    view = client.put("/admin/settings/whatsapp", json=WA, headers=admin).json()
+    url = view["deliveryReportUrl"]
+    assert "/webhooks/gupshup/whatsapp/" in url and url != sms_delivery.callback_url()
+    assert client.post("/admin/settings/whatsapp/test", json={"mobile": "9830012345"}, headers=admin).status_code == 200
+    path = "/webhooks/gupshup/whatsapp/" + url.rsplit("/", 1)[1]
+
+    def event(kind, **extra):
+        return {"srcAddr": "916292224947", "channel": "WHATSAPP", "externalId": "4873914210717831261-1281", "eventType": kind,
+                "destAddr": "919830012345", "eventTs": 1680527479000, **extra}
+
+    def latest():
+        [m] = client.get("/admin/settings/whatsapp/messages", headers=admin).json()["records"]
+        return m
+
+    assert latest()["status"] == "accepted" and latest()["purpose"] == "test"
+    assert client.post(path, json=event("SENT")).status_code == 200 and latest()["status"] == "sent"
+    client.post(path, json=[event("READ")])
+    client.post(path, json=event("DELIVERED"))  # late: doesn't undo "read"
+    assert latest()["status"] == "read"
+    # Not the SMS log's, and not someone else's address.
+    assert client.get("/admin/settings/sms/messages", headers=admin).json()["records"] == []
+    assert client.post("/webhooks/gupshup/whatsapp/wrong", json=event("FAILED")).status_code == 404
+    # Account and template events are only logged.
+    assert client.post(path, json={"type": "template-event", "payload": {"type": "status-update", "status": "paused"}}).status_code == 200
+
+
+def test_whatsapp_failures_are_logged_with_the_reason(client, monkeypatch):
+    def refuse(self, mobile, code):
+        raise WhatsAppError("The WhatsApp service refused the message: Invalid template")
+
+    monkeypatch.setattr(GupshupWhatsApp, "_send", refuse)
+    admin = bearer(admin_token(client))
+    client.put("/admin/settings/whatsapp", json=WA, headers=admin)
+    assert client.post("/admin/settings/whatsapp/test", json={"mobile": "9830012345"}, headers=admin).status_code != 200
+    [m] = client.get("/admin/settings/whatsapp/messages", headers=admin).json()["records"]
+    assert m["status"] == "refused" and "Invalid template" in m["detail"]

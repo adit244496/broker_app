@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { settingsApi } from '@/api/services';
 import { MoreHelp, Notice, SettingsSection, StatusPill, type NoticeMessage, type SectionStatus } from '@/components/settings';
 import { ErrorState, Loading } from '@/components/ui';
@@ -220,7 +220,10 @@ function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: Se
           </div>
         </div>
       ) : null}
-      <Delivery url={current.deliveryReportUrl} messages={messages.data} error={messages.error} onRefresh={messages.reload} />
+      <Delivery url={current.deliveryReportUrl} messages={messages.data} error={messages.error} onRefresh={messages.reload}>
+        Gupshup accepting an SMS doesn’t mean it arrives. To see the result here, sign in at enterprise.smsgupshup.com, open Settings → Advanced Account
+        Settings, and save this address as the <strong>Realtime Delivery URL</strong>. Keep it private.
+      </Delivery>
     </SettingsSection>
   );
 }
@@ -234,13 +237,29 @@ function savedNote(s: SmsSettings) {
 const STATUS: Record<SmsMessage['status'], SectionStatus> = {
   delivered: { label: 'Delivered', tone: 'success' },
   accepted: { label: 'Sent, no report yet', tone: 'neutral' },
+  sent: { label: 'Sent', tone: 'neutral' },
+  read: { label: 'Read', tone: 'success' },
   unknown: { label: 'Unknown', tone: 'neutral' },
   failed: { label: 'Not delivered', tone: 'warning' },
   refused: { label: 'Refused by Gupshup', tone: 'warning' },
 };
 
-/** Whether the latest SMS arrived, and how to get Gupshup to tell us. */
-function Delivery({ url, messages, error, onRefresh }: { url?: string; messages?: SmsMessage[]; error?: string; onRefresh: () => void }) {
+/** Whether the latest messages arrived, and (children) how to get Gupshup to tell us. */
+export function Delivery({
+  url,
+  messages,
+  error,
+  onRefresh,
+  noun = 'SMS',
+  children,
+}: {
+  url?: string;
+  messages?: SmsMessage[];
+  error?: string;
+  onRefresh: () => void;
+  noun?: string;
+  children: ReactNode;
+}) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
@@ -253,12 +272,9 @@ function Delivery({ url, messages, error, onRefresh }: { url?: string; messages?
   return (
     <div className="settings-test">
       <h3>Delivery status</h3>
-      <p className="field-help">
-        Gupshup accepting an SMS doesn’t mean it arrives. To see the result here, sign in at enterprise.smsgupshup.com, open Settings → Advanced Account
-        Settings, and save this address as the <strong>Realtime Delivery URL</strong>. Keep it private.
-      </p>
+      <p className="field-help">{children}</p>
       <div className="toolbar">
-        <input className="input grow" readOnly value={url ?? ''} aria-label="Realtime Delivery URL" onFocus={(e) => e.target.select()} />
+        <input className="input grow" readOnly value={url ?? ''} aria-label="Delivery report address" onFocus={(e) => e.target.select()} />
         <button type="button" className="btn btn-secondary" onClick={copy}>
           {copied ? 'Copied' : 'Copy'}
         </button>
@@ -285,7 +301,7 @@ function Delivery({ url, messages, error, onRefresh }: { url?: string; messages?
           ))}
         </ul>
       ) : messages ? (
-        <p className="settings-empty">No SMS sent in the last 30 days.</p>
+        <p className="settings-empty">No {noun} sent in the last 30 days.</p>
       ) : null}
     </div>
   );

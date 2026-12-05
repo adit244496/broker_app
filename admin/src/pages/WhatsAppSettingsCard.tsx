@@ -5,6 +5,7 @@ import { ErrorState, Loading } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
 import type { WhatsAppMethod, WhatsAppSettings } from '@/types';
 import { formatDate } from '@/utils/format';
+import { Delivery } from './SmsSettingsCard';
 
 const TITLE = 'WhatsApp';
 const DESCRIPTION = 'Send brokers their login code on WhatsApp instead of SMS, through Gupshup. Email codes are not affected.';
@@ -38,6 +39,7 @@ function WhatsAppForm({ initial, onStatus }: { initial: WhatsAppSettings; onStat
   const [footer, setFooter] = useState(initial.footer);
   const [autoOptIn, setAutoOptIn] = useState(initial.autoOptIn);
   const [apiKey, setApiKey] = useState('');
+  const messages = useAsync(() => settingsApi.listWhatsappMessages());
   const [source, setSource] = useState(initial.source ?? '');
   const [appName, setAppName] = useState(initial.appName ?? '');
   const [templateId, setTemplateId] = useState(initial.templateId ?? '');
@@ -113,6 +115,7 @@ function WhatsAppForm({ initial, onStatus }: { initial: WhatsAppSettings; onStat
         kind: 'success',
         text: `Sent to ${res.to} with the code ${res.code}. Gupshup accepted it; check the phone to confirm it arrived.`,
       });
+      messages.reload();
     } catch (err) {
       setNotice({ kind: 'error', text: (err as Error).message });
     } finally {
@@ -318,6 +321,13 @@ function WhatsAppForm({ initial, onStatus }: { initial: WhatsAppSettings; onStat
             </button>
           </div>
         </div>
+      ) : null}
+      {current.hasApiKey || current.hasPassword ? (
+        <Delivery url={current.deliveryReportUrl} messages={messages.data} error={messages.error} onRefresh={messages.reload} noun="WhatsApp messages">
+          Gupshup accepting a message doesn’t mean it arrives. To see sent, delivered, read or failed here, open your app in the Gupshup console, go to{' '}
+          <strong>Integration → Webhooks</strong>, create a webhook for <strong>Campaign Manager and API → Delivery events</strong>, and save this address as
+          its callback URL. Gupshup keeps only one delivery address, so this replaces any other. Keep it private.
+        </Delivery>
       ) : null}
     </SettingsSection>
   );

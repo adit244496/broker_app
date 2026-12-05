@@ -3,6 +3,7 @@ How a mobile login code reaches the broker: WhatsApp when an admin has switched 
 otherwise SMS exactly as before (Settings -> SMS, or .env).
 """
 
+from functools import partial
 from typing import Annotated, Literal, Protocol
 
 from fastapi import Depends
@@ -12,6 +13,7 @@ from app.sms import ConsoleSms, SmsError, SmsSender
 from app.sms_settings import get_sms, login_code_text
 from app.whatsapp import WhatsAppClient, WhatsAppError, client_for
 from app import whatsapp_settings
+from app.sms_delivery import WHATSAPP, record_sent
 
 Channel = Literal["sms", "whatsapp"]
 
@@ -64,7 +66,7 @@ class WhatsAppCodeSender:
 
 def get_whatsapp(db: Db) -> WhatsAppClient | None:
     config = whatsapp_settings.active_config(db)
-    return client_for(config) if config else None
+    return client_for(config, on_result=partial(record_sent, "login", channel=WHATSAPP)) if config else None
 
 
 def get_mobile_code_sender(

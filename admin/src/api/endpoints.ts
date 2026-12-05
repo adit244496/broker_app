@@ -33,6 +33,7 @@ export const endpoints = {
   whatsappSettings: () => `/admin/settings/whatsapp`,
   statusVisibility: () => `/admin/settings/statuses`,
   testWhatsapp: () => `/admin/settings/whatsapp/test`,
+  whatsappMessages: () => `/admin/settings/whatsapp/messages`,
   salesManagers: () => `/admin/settings/sales-managers`,
   accountForm: () => `/admin/settings/account-form`,
   resetAccountForm: () => `/admin/settings/account-form/reset`,

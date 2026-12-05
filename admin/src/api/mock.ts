@@ -338,8 +338,10 @@ let whatsappSettings: WhatsAppSettings = {
   autoOptIn: false,
   body: '*{code}* is your verification code. For your security, do not share this code.',
   footer: '',
+  deliveryReportUrl: 'https://neocp.ambujaneotia.com/api/webhooks/gupshup/whatsapp/3f9c2a…',
 };
 let smsMessages: SmsMessage[] = [];
+let whatsappMessages: SmsMessage[] = [];
 const DEMO_REPORT_URL = 'https://api.example.com/webhooks/gupshup/sms/demo';
 let smsSettings: SmsSettings = {
   deliveryReportUrl: DEMO_REPORT_URL,
@@ -551,6 +553,10 @@ export const mock = {
     return { sent: true, to: `+91 ${to}`, code: '482913' };
   },
 
+  async listWhatsappMessages(): Promise<SmsMessage[]> {
+    await delay();
+    return whatsappMessages.slice(0, 10);
+  },
   async listSmsMessages(): Promise<SmsMessage[]> {
     await delay(150);
     requireAdmin();
@@ -586,6 +592,7 @@ export const mock = {
     let source = input.source.replace(/\D/g, '');
     if (source.length === 10) source = `91${source}`;
     whatsappSettings = {
+      ...whatsappSettings,
       enabled: input.enabled,
       active: input.enabled,
       source,
@@ -609,7 +616,9 @@ export const mock = {
     await delay(800);
     requireAdmin();
     if (!whatsappSettings.hasApiKey && !whatsappSettings.hasPassword) throw new Error('Save the WhatsApp details first.');
-    return { sent: true, to: `+91 ******${mobile.replace(/\D/g, '').slice(-4)}`, code: '482913' };
+    const to = `+91 ******${mobile.replace(/\D/g, '').slice(-4)}`;
+    whatsappMessages = [{ id: Date.now(), to, purpose: 'test', status: 'delivered', sentAt: new Date().toISOString() }, ...whatsappMessages];
+    return { sent: true, to, code: '482913' };
   },
 
   async getAccountForm(): Promise<AccountForm> {

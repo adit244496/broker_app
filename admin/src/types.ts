@@ -299,14 +299,14 @@ export interface SmsSettings {
   updatedBy?: string;
 }
 
-/** A login or test SMS and what became of it. */
+/** A login or test SMS or WhatsApp message and what became of it. */
 export interface SmsMessage {
   id: number;
   /** Only the last 4 digits. */
   to: string;
   purpose: 'login' | 'test';
   /** accepted: Gupshup took it, no delivery report yet. */
-  status: 'accepted' | 'refused' | 'delivered' | 'failed' | 'unknown';
+  status: 'accepted' | 'refused' | 'sent' | 'delivered' | 'read' | 'failed' | 'unknown';
   detail?: string | null;
   sentAt: string;
   reportedAt?: string | null;
@@ -351,6 +351,8 @@ export interface WhatsAppSettings {
   active: boolean;
   /** How the Gupshup account signs in. */
   method: WhatsAppMethod;
+  /** To save in the Gupshup console for delivery events. Private. */
+  deliveryReportUrl?: string;
   /** method "password": the WhatsApp account's user ID, the approved text ({code} = the code) and footer. */
   userid?: string;
   body: string;

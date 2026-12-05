@@ -292,12 +292,14 @@ def _whatsapp_view(db: Db) -> dict:
     """Never includes the API key or password."""
     saved = whatsapp_settings.load_saved(db)
     if not saved:
-        return {"enabled": False, "active": False, "method": "password", "hasApiKey": False, "hasPassword": False, "codeInButton": True,
+        return {"deliveryReportUrl": sms_delivery.callback_url(sms_delivery.WHATSAPP), "enabled": False, "active": False, "method": "password", "hasApiKey": False, "hasPassword": False, "codeInButton": True,
                 "autoOptIn": False, "body": whatsapp_settings.DEFAULT_BODY, "footer": ""}
     wa, row = saved
     by = db.get(AdminUser, row.updated_by) if row.updated_by else None
     readable = wa.to_config() is not None
     return {
+        # To save in the Gupshup console (App > Integration > Webhooks, delivery events).
+        "deliveryReportUrl": sms_delivery.callback_url(sms_delivery.WHATSAPP),
         "enabled": wa.enabled,
         # Login codes are going by WhatsApp right now.
         "active": wa.enabled and readable,
@@ -402,7 +404,7 @@ def send_test_whatsapp(body: TestSmsIn, ctx: Admin, db: Db):
     if not config:
         raise HTTPException(400, "Save the WhatsApp details first.")
     try:
-        client_for(config).send_code(body.mobile, code := new_otp())
+        client_for(config, on_result=partial(sms_delivery.record_sent, "test", channel=sms_delivery.WHATSAPP)).send_code(body.mobile, code := new_otp())
     except WhatsAppError as e:
         db.add(AuditLog(admin_id=ctx.admin.id, action="whatsapp_test_failed", detail=str(e)[:500]))
         db.commit()
@@ -411,6 +413,12 @@ def send_test_whatsapp(body: TestSmsIn, ctx: Admin, db: Db):
     db.add(AuditLog(admin_id=ctx.admin.id, action="whatsapp_test", detail=masked))
     db.commit()
     return {"sent": True, "to": masked, "code": code}
+
+
+@router.get("/whatsapp/messages")
+def list_whatsapp_messages(ctx: Admin, db: Db):
+    """The latest login and test WhatsApp messages, and whether they arrived."""
+    return {"records": sms_delivery.latest(db, channel=sms_delivery.WHATSAPP)}
 
 
 # ---------- Sales managers ----------
