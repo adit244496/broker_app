@@ -20,8 +20,9 @@ export function OverviewPage() {
   return (
     <>
       <PageHeader
-        title="Overview"
-        subtitle={`${manager ? 'Your projects' : 'Channel partner performance'} · ${periodLabel(period)}`}
+        eyebrow={new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}
+        title={`${greeting()}${user?.name ? `, ${user.name.split(' ')[0]}` : ''}`}
+        subtitle={`${manager ? 'How your projects are doing' : 'How channel partners are doing'} · ${periodLabel(period)}`}
         actions={<PeriodSelect value={period} onChange={(p) => setParams({ period: p })} />}
       />
 
@@ -43,25 +44,28 @@ export function OverviewPage() {
           ) : null}
           <div className="stats">
             <StatTile
+              icon="brokers"
               label="Active brokers"
               value={formatNumber(d.activeBrokers)}
               hint={
                 d.pendingApprovals ? <Link to="/approvals">{d.pendingApprovals} awaiting approval</Link> : 'No pending approvals'
               }
             />
-            <StatTile label="Leads" value={formatNumber(d.enquiries)} hint={periodLabel(period)} />
-            <StatTile label="Visits confirmed" value={formatNumber(d.visitsConfirmed)} hint="Visit date still ahead" />
+            <StatTile icon="leads" label="Leads" value={formatNumber(d.enquiries)} hint={periodLabel(period)} />
+            <StatTile icon="calendar" label="Visits confirmed" value={formatNumber(d.visitsConfirmed)} hint="Visit date still ahead" />
             <StatTile
+              icon="pin"
               label="Visits done"
               value={formatNumber(d.visitsDone)}
               hint={`${conversion(d.visitsDone, d.enquiries)} of leads`}
             />
             <StatTile
+              icon="star"
               label="Qualified"
               value={formatNumber(d.bookings)}
               hint={`${conversion(d.bookings, d.enquiries)} conversion`}
             />
-            <StatTile label="Booked" value={formatNumber(d.booked)} hint={`${conversion(d.booked, d.enquiries)} of leads`} accent />
+            <StatTile icon="home" label="Booked" value={formatNumber(d.booked)} hint={`${conversion(d.booked, d.enquiries)} of leads`} accent />
           </div>
 
           <div className="grid grid-3-1" style={{ marginBottom: 16 }}>
@@ -155,4 +159,9 @@ export function OverviewPage() {
       )}
     </>
   );
+}
+
+function greeting() {
+  const h = new Date().getHours();
+  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }

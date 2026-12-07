@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { BrokerStatus, EnquiryStatus } from '@/types';
+import { Icon, type IconName } from './icons';
 import { PERIODS, type PeriodKey } from '@/utils/period';
 
 // Same status palette as the mobile app's src/theme statusColors.
@@ -25,10 +26,22 @@ const BROKER_STATUS_COLORS: Record<BrokerStatus, { fg: string; bg: string }> = {
   Rejected: { fg: '#B91C1C', bg: '#FEE2E2' },
 };
 
-export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
+export function PageHeader({
+  title,
+  subtitle,
+  actions,
+  eyebrow,
+}: {
+  title: string;
+  subtitle?: ReactNode;
+  actions?: ReactNode;
+  /** A small line above the title, e.g. the date. */
+  eyebrow?: ReactNode;
+}) {
   return (
     <div className="page-header">
       <div>
+        {eyebrow ? <div className="eyebrow">{eyebrow}</div> : null}
         <h1>{title}</h1>
         {subtitle ? <p>{subtitle}</p> : null}
       </div>
@@ -51,10 +64,29 @@ export function Card({ title, note, children, className = '' }: { title?: string
   );
 }
 
-export function StatTile({ label, value, hint, accent }: { label: string; value: ReactNode; hint?: ReactNode; accent?: boolean }) {
+export function StatTile({
+  label,
+  value,
+  hint,
+  accent,
+  icon,
+}: {
+  label: string;
+  value: ReactNode;
+  hint?: ReactNode;
+  accent?: boolean;
+  icon?: IconName;
+}) {
   return (
     <div className={`card stat${accent ? ' accent' : ''}`}>
-      <div className="label">{label}</div>
+      <div className="stat-top">
+        <div className="label">{label}</div>
+        {icon ? (
+          <span className="stat-icon">
+            <Icon name={icon} size={17} />
+          </span>
+        ) : null}
+      </div>
       <div className="value">{value}</div>
       {hint ? <div className="hint">{hint}</div> : null}
     </div>

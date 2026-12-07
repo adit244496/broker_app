@@ -3,6 +3,7 @@ import { Navigate, useLocation, useNavigate } from 'react-router';
 import { env } from '@/api/client';
 import { MOCK_ADMIN } from '@/api/mock';
 import { useAuth } from '@/auth';
+import { Icon } from '@/components/icons';
 
 export function LoginPage() {
   const { user, signIn } = useAuth();
@@ -34,10 +35,27 @@ export function LoginPage() {
       <div className="login-card">
         <div className="login-brand">
           <img src="/logo.png" alt="Ambuja Neotia" />
-          <span>Channel Partner Admin</span>
+          <div className="login-pitch">
+            <h2>Channel Partner Portal</h2>
+            <p>Review registrations and leads, follow every project’s pipeline, and keep brokers up to date.</p>
+            <ul>
+              <li>
+                <Icon name="approvals" /> Approve partners and leads in one place
+              </li>
+              <li>
+                <Icon name="overview" /> Live figures from Salesforce
+              </li>
+              <li>
+                <Icon name="shield" /> Admins and sales managers, each with their own view
+              </li>
+            </ul>
+          </div>
         </div>
         <form className="login-form" onSubmit={submit} noValidate>
-          <h1>Sign in</h1>
+          <div>
+            <h1>Welcome back</h1>
+            <p className="login-sub">Sign in with your work email.</p>
+          </div>
           {error ? (
             <div className="alert alert-error" role="alert" style={{ margin: 0 }}>
               {error}
