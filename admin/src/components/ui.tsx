@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Link } from 'react-router';
 import type { BrokerStatus, EnquiryStatus } from '@/types';
 import { Icon, type IconName } from './icons';
 import { PERIODS, type PeriodKey } from '@/utils/period';
@@ -70,15 +71,18 @@ export function StatTile({
   hint,
   accent,
   icon,
+  to,
 }: {
   label: string;
   value: ReactNode;
   hint?: ReactNode;
   accent?: boolean;
   icon?: IconName;
+  /** Opens the list behind the figure. The hint must then be plain text (links can't nest). */
+  to?: string;
 }) {
-  return (
-    <div className={`card stat${accent ? ' accent' : ''}`}>
+  const body = (
+    <>
       <div className="stat-top">
         <div className="label">{label}</div>
         {icon ? (
@@ -89,7 +93,15 @@ export function StatTile({
       </div>
       <div className="value">{value}</div>
       {hint ? <div className="hint">{hint}</div> : null}
-    </div>
+    </>
+  );
+  const className = `card stat${accent ? ' accent' : ''}`;
+  return to ? (
+    <Link to={to} className={`${className} stat-link`}>
+      {body}
+    </Link>
+  ) : (
+    <div className={className}>{body}</div>
   );
 }
 

@@ -16,6 +16,9 @@ export function OverviewPage() {
   const period = parsePeriod(params.get('period'));
   const overview = useAsync(() => overviewApi.get(periodFrom(period)), period);
   const d = overview.data;
+  // The Leads page, limited to the same period as these figures.
+  const from = periodFrom(period);
+  const leadsLink = (filter?: string) => `/enquiries?${[filter, from ? `from=${from}` : ''].filter(Boolean).join('&')}`;
 
   return (
     <>
@@ -47,25 +50,39 @@ export function OverviewPage() {
               icon="brokers"
               label="Active brokers"
               value={formatNumber(d.activeBrokers)}
-              hint={
-                d.pendingApprovals ? <Link to="/approvals">{d.pendingApprovals} awaiting approval</Link> : 'No pending approvals'
-              }
+              hint={d.pendingApprovals ? `${d.pendingApprovals} awaiting approval` : 'No pending approvals'}
+              to="/brokers?status=Active"
             />
-            <StatTile icon="leads" label="Leads" value={formatNumber(d.enquiries)} hint={periodLabel(period)} />
-            <StatTile icon="calendar" label="Visits confirmed" value={formatNumber(d.visitsConfirmed)} hint="Visit date still ahead" />
+            <StatTile icon="leads" label="Leads" value={formatNumber(d.enquiries)} hint={periodLabel(period)} to={leadsLink()} />
+            <StatTile
+              icon="calendar"
+              label="Visits confirmed"
+              value={formatNumber(d.visitsConfirmed)}
+              hint="Visit date still ahead"
+              to={leadsLink('stage=visit_confirmed')}
+            />
             <StatTile
               icon="pin"
               label="Visits done"
               value={formatNumber(d.visitsDone)}
               hint={`${conversion(d.visitsDone, d.enquiries)} of leads`}
+              to={leadsLink('stage=visit_done')}
             />
             <StatTile
               icon="star"
               label="Qualified"
               value={formatNumber(d.bookings)}
               hint={`${conversion(d.bookings, d.enquiries)} conversion`}
+              to={leadsLink('status=Qualified')}
             />
-            <StatTile icon="home" label="Booked" value={formatNumber(d.booked)} hint={`${conversion(d.booked, d.enquiries)} of leads`} accent />
+            <StatTile
+              icon="home"
+              label="Booked"
+              value={formatNumber(d.booked)}
+              hint={`${conversion(d.booked, d.enquiries)} of leads`}
+              to={leadsLink('stage=booked')}
+              accent
+            />
           </div>
 
           <div className="grid grid-3-1" style={{ marginBottom: 16 }}>

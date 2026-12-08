@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 import { brokerApi } from '@/api/services';
 import { useAuth } from '@/auth';
@@ -9,9 +10,21 @@ function initials(name?: string) {
   return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? '') : '')).toUpperCase() || '?';
 }
 
+// Remembered per browser; the menu works the same without it.
+const COLLAPSED_KEY = 'admin_sidebar_collapsed';
+
+function readCollapsed() {
+  try {
+    return localStorage.getItem(COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 function Item({ to, icon, label, end, badge }: { to: string; icon: IconName; label: string; end?: boolean; badge?: number }) {
   return (
-    <NavLink to={to} end={end}>
+    // The title names the page while only icons show.
+    <NavLink to={to} end={end} title={label}>
       <Icon name={icon} />
       <span>{label}</span>
       {badge ? (
@@ -30,14 +43,36 @@ export function Layout() {
   // Refetched on navigation so the badge drops after approvals.
   const pending = useAsync(() => brokerApi.list({ status: 'Pending Approval' }), pathname);
   const pendingCount = pending.data?.length ?? 0;
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const toggle = () => {
+    setCollapsed((c) => {
+      try {
+        localStorage.setItem(COLLAPSED_KEY, c ? '0' : '1');
+      } catch {
+        // Private window: it just isn't remembered.
+      }
+      return !c;
+    });
+  };
 
   return (
-    <div className="shell">
+    <div className={`shell${collapsed ? ' collapsed' : ''}`}>
       <aside className="sidebar">
         <div className="sidebar-brand">
-          <img src="/logo.png" alt="Ambuja Neotia" />
+          <img className="logo-full" src="/logo.png" alt="Ambuja Neotia" />
+          <img className="logo-mark" src="/favicon.png" alt="Ambuja Neotia" />
           <span>{manager ? 'Sales manager portal' : 'Partner admin'}</span>
         </div>
+        <button
+          type="button"
+          className="sidebar-toggle"
+          onClick={toggle}
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? 'Expand menu' : 'Collapse menu'}
+          title={collapsed ? 'Expand menu' : 'Collapse menu'}
+        >
+          <Icon name={collapsed ? 'chevronRight' : 'chevronLeft'} size={16} />
+        </button>
         <nav className="nav" aria-label="Main">
           <div className="nav-group">Workspace</div>
           <Item to="/" end icon="overview" label="Overview" />

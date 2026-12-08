@@ -1,6 +1,6 @@
 """Admin portal endpoints. Only admin sessions get in; broker tokens are rejected."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
@@ -17,7 +17,7 @@ from app.notify import PushSender, get_push
 from app.project_access import Access, access_by_project, set_access
 from app.project_media import MediaError, as_json as media_json, media_by_project, remove_image, save_image, set_videos
 from app.ratelimit import admin_login_limit
-from app import account_form, broker_documents, lead_approvals, project_content, registrations, rera, sales_managers
+from app import account_form, broker_documents, lead_approvals, metrics, project_content, registrations, rera, sales_managers
 from app.reviews import NotPending, decide, get_record
 from app.salesforce.base import ACTIVE, APPROVED, PENDING, Record, SalesforceNotConnected
 from app.security import hash_password, new_token, verify_password
@@ -357,6 +357,8 @@ def list_enquiries(
     projectId: str | None = None,
     from_: FromParam = None,
     to: DateParam = None,
+    # The dashboard's derived figures, which aren't statuses: visit coming up, visit done, booked.
+    stage: Annotated[str | None, Query(pattern="^(visit_confirmed|visit_done|booked)$")] = None,
 ):
     records = sf.list_enquiries(
         partner_id=brokerId,
@@ -367,6 +369,12 @@ def list_enquiries(
         search=search,
     )
     records = sales_managers.leads_in(records, sales_managers.project_ids(db, ctx.admin))
+    if stage == "booked":
+        records = [e for e in records if metrics.is_booked(e)]
+    elif stage:
+        now = datetime.now(UTC)
+        want = stage.removeprefix("visit_")
+        records = [e for e in records if metrics.visit_stage(e, now) == want]
     return {"records": sorted(records, key=lambda e: e["CreatedDate"], reverse=True)}
 
 

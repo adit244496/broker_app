@@ -479,6 +479,11 @@ export const mock = {
     return enquiries.filter(
       (e) =>
         (!f.status || e.status === f.status) &&
+        // Demo data has no visit dates or Opportunity stages: the same stand-ins as the Overview figures.
+        (!f.stage ||
+          (f.stage === 'visit_confirmed' && e.status === 'Visit confirmed') ||
+          (f.stage === 'visit_done' && e.status === 'Qualified') ||
+          (f.stage === 'booked' && e.status === 'Qualified' && Number(e.id.slice(-1)) % 2 === 0)) &&
         (!f.brokerId || e.brokerId === f.brokerId) &&
         (!f.projectId || e.projectId === f.projectId) &&
         inRange(e.createdDate, f.from, f.to) &&

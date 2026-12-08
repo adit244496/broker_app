@@ -242,7 +242,11 @@ export interface EnquiryFilters {
   /** YYYY-MM-DD, inclusive. */
   from?: string;
   to?: string;
+  /** As the Overview counts them: site visit coming up or done, or the opportunity booked. */
+  stage?: LeadStage;
 }
+
+export type LeadStage = 'visit_confirmed' | 'visit_done' | 'booked';
 
 export type EmailProvider = 'google' | 'microsoft' | 'other';
 export type SmtpSecurity = 'starttls' | 'ssl' | 'none';

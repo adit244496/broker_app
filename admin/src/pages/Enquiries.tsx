@@ -4,12 +4,18 @@ import { brokerApi, enquiryApi, projectApi } from '@/api/services';
 import { Card, EmptyState, ErrorState, Loading, PageHeader, StatusBadge } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
 import { useDebounced } from '@/hooks/useDebounced';
-import { ENQUIRY_STATUSES, type EnquiryFilters, type EnquiryStatus } from '@/types';
+import { ENQUIRY_STATUSES, type EnquiryFilters, type EnquiryStatus, type LeadStage } from '@/types';
 import { downloadCsv } from '@/utils/csv';
 import { LeadRequestsCard } from './LeadRequestsCard';
 import { formatDate, toDateKey } from '@/utils/format';
 
 const PAGE_SIZE = 50;
+
+const STAGES: Record<LeadStage, string> = {
+  visit_confirmed: 'Visit coming up',
+  visit_done: 'Site visit done',
+  booked: 'Booked',
+};
 
 export function EnquiriesPage() {
   const [params, setParams] = useSearchParams();
@@ -24,6 +30,7 @@ export function EnquiriesPage() {
     projectId: params.get('project') || undefined,
     from: params.get('from') || undefined,
     to: params.get('to') || undefined,
+    stage: (params.get('stage') as LeadStage) || undefined,
   };
   const key = JSON.stringify(filters);
 
@@ -93,6 +100,14 @@ export function EnquiriesPage() {
             }}
           />
         </div>
+        {filters.stage && STAGES[filters.stage] ? (
+          <span className="filter-chip">
+            {STAGES[filters.stage]}
+            <button type="button" aria-label={`Remove filter: ${STAGES[filters.stage]}`} onClick={() => setParam('stage', '')}>
+              ×
+            </button>
+          </span>
+        ) : null}
         <select className="select" aria-label="Status" value={filters.status ?? ''} onChange={(e) => setParam('status', e.target.value)}>
           <option value="">All statuses</option>
           {ENQUIRY_STATUSES.map((s) => (

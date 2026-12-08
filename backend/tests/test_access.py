@@ -124,6 +124,22 @@ def test_admin_overview_and_lists(client):
     assert client.get("/admin/enquiries", params={"from": "not-a-date"}, headers=admin).status_code == 422
 
 
+def test_overview_figures_open_the_same_leads(client):
+    """Each Overview tile links to the Leads page; its list must hold exactly the leads the tile counts."""
+    admin = bearer(admin_token(client))
+    o = client.get("/admin/overview", headers=admin).json()
+
+    def count(**params):
+        return len(client.get("/admin/enquiries", params=params, headers=admin).json()["records"])
+
+    assert count() == o["enquiries"]
+    assert count(stage="visit_confirmed") == o["visitsConfirmed"]
+    assert count(stage="visit_done") == o["visitsDone"]
+    assert count(stage="booked") == o["booked"]
+    assert count(status="Qualified") == o["bookings"]
+    assert client.get("/admin/enquiries", params={"stage": "anything"}, headers=admin).status_code == 422
+
+
 def test_site_visits_split_by_whether_the_date_has_passed():
     from datetime import UTC, datetime
 
