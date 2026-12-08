@@ -690,3 +690,34 @@ td .sub { display: block; color: var(--text-muted); font-size: 12px; font-weight
 
 /* Narrow computer screens: the six tiles keep one row by dropping their icons (phones scroll the row instead). */
 @media (min-width: 861px) and (max-width: 1240px) { .stat-icon { display: none; } }
+
+/* ---------- Leads page ---------- */
+.leads-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.leads-head h2 { margin: 0; font-size: 16px; }
+.leads-head p { margin: 4px 0 0; color: var(--text-muted); font-size: 13px; }
+.filter-bar {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) repeat(3, minmax(140px, 1fr)) auto;
+  gap: 10px;
+  padding: 12px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid var(--border-soft);
+}
+.filter-bar .input, .filter-bar .select { width: 100%; }
+@media (max-width: 1500px) { .filter-bar { grid-template-columns: repeat(4, minmax(0, 1fr)); } .filter-search { grid-column: span 2; } }
+@media (max-width: 1000px) { .filter-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); } .filter-search, .date-range { grid-column: 1 / -1; } }
+@media (max-width: 560px) { .filter-bar { grid-template-columns: minmax(0, 1fr); } }
+.date-range { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: #fff; min-width: 0; }
+.date-range:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(28, 79, 120, 0.14); }
+.date-range-label { font-size: 12px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.date-range input { border: 0; background: none; height: 36px; min-width: 0; flex: 1; padding: 0 2px; font-size: 13.5px; }
+.date-range input:focus { outline: none; box-shadow: none; }
+.filter-chips { margin: -4px 0 14px; }
+.cell-title { font-weight: 700; }
+.leads-table td { vertical-align: top; }
+.leads-table td .badge { margin-top: 1px; }
+td.lead-no { padding-top: 14px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; color: var(--text-muted); }
+.pager { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pager-buttons { margin-left: auto; display: flex; gap: 8px; }

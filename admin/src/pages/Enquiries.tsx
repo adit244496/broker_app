@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { brokerApi, enquiryApi, projectApi } from '@/api/services';
-import { Card, EmptyState, ErrorState, Loading, PageHeader, StatusBadge } from '@/components/ui';
+import { EmptyState, ErrorState, Loading, PageHeader, StatusBadge } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
 import { useDebounced } from '@/hooks/useDebounced';
 import { ENQUIRY_STATUSES, type EnquiryFilters, type EnquiryStatus, type LeadStage } from '@/types';
@@ -86,12 +86,34 @@ export function EnquiriesPage() {
 
       <LeadRequestsCard onDecided={enquiries.reload} />
 
-      <div className="toolbar">
-        <div className="grow">
+      <section className="card leads-card">
+        <div className="leads-head">
+          <div>
+            <h2>All leads</h2>
+            <p>
+              {enquiries.data ? `${rows.length} ${rows.length === 1 ? 'lead' : 'leads'}` : 'Loading…'}
+              {hasFilters ? ' match these filters' : ''}
+            </p>
+          </div>
+          {hasFilters ? (
+            <button
+              className="btn btn-ghost btn-small"
+              onClick={() => {
+                setSearch('');
+                setParams({}, { replace: true });
+                setPage(0);
+              }}
+            >
+              Clear filters
+            </button>
+          ) : null}
+        </div>
+
+        <div className="filter-bar">
           <input
-            className="input search"
+            className="input search filter-search"
             type="search"
-            placeholder="Search customer, mobile, lead no. or broker"
+            placeholder="Search name, mobile, lead no., broker"
             aria-label="Search leads"
             value={search}
             onChange={(e) => {
@@ -99,116 +121,111 @@ export function EnquiriesPage() {
               setParam('q', e.target.value);
             }}
           />
-        </div>
-        {filters.stage && STAGES[filters.stage] ? (
-          <span className="filter-chip">
-            {STAGES[filters.stage]}
-            <button type="button" aria-label={`Remove filter: ${STAGES[filters.stage]}`} onClick={() => setParam('stage', '')}>
-              ×
-            </button>
-          </span>
-        ) : null}
-        <select className="select" aria-label="Status" value={filters.status ?? ''} onChange={(e) => setParam('status', e.target.value)}>
-          <option value="">All statuses</option>
-          {ENQUIRY_STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
-        <select className="select" aria-label="Broker" value={filters.brokerId ?? ''} onChange={(e) => setParam('broker', e.target.value)}>
-          <option value="">All brokers</option>
-          {brokers
-            .filter((b) => b.stats.enquiries > 0 || b.id === filters.brokerId)
-            .sort((a, b) => a.accountName.localeCompare(b.accountName))
-            .map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.accountName}
+          <select className="select" aria-label="Status" value={filters.status ?? ''} onChange={(e) => setParam('status', e.target.value)}>
+            <option value="">All statuses</option>
+            {ENQUIRY_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s}
               </option>
             ))}
-        </select>
-        <select className="select" aria-label="Project" value={filters.projectId ?? ''} onChange={(e) => setParam('project', e.target.value)}>
-          <option value="">All projects</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <input className="input" type="date" aria-label="Created from" value={filters.from ?? ''} max={filters.to} onChange={(e) => setParam('from', e.target.value)} />
-        <input className="input" type="date" aria-label="Created to" value={filters.to ?? ''} min={filters.from} onChange={(e) => setParam('to', e.target.value)} />
-        {hasFilters ? (
-          <button
-            className="btn btn-ghost"
-            onClick={() => {
-              setSearch('');
-              setParams({}, { replace: true });
-              setPage(0);
-            }}
-          >
-            Clear filters
-          </button>
+          </select>
+          <select className="select" aria-label="Broker" value={filters.brokerId ?? ''} onChange={(e) => setParam('broker', e.target.value)}>
+            <option value="">All brokers</option>
+            {brokers
+              .filter((b) => b.stats.enquiries > 0 || b.id === filters.brokerId)
+              .sort((a, b) => a.accountName.localeCompare(b.accountName))
+              .map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.accountName}
+                </option>
+              ))}
+          </select>
+          <select className="select" aria-label="Project" value={filters.projectId ?? ''} onChange={(e) => setParam('project', e.target.value)}>
+            <option value="">All projects</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <div className="date-range" role="group" aria-label="Created between">
+            <span className="date-range-label">Created</span>
+            <input type="date" aria-label="Created from" value={filters.from ?? ''} max={filters.to} onChange={(e) => setParam('from', e.target.value)} />
+            <span aria-hidden>–</span>
+            <input type="date" aria-label="Created to" value={filters.to ?? ''} min={filters.from} onChange={(e) => setParam('to', e.target.value)} />
+          </div>
+        </div>
+        {filters.stage && STAGES[filters.stage] ? (
+          <div className="chips filter-chips">
+            <span className="filter-chip">
+              {STAGES[filters.stage]}
+              <button type="button" aria-label={`Remove filter: ${STAGES[filters.stage]}`} onClick={() => setParam('stage', '')}>
+                ×
+              </button>
+            </span>
+          </div>
         ) : null}
-      </div>
 
-      <Card>
         {enquiries.error && !enquiries.data ? (
           <ErrorState message={enquiries.error} onRetry={enquiries.reload} />
         ) : !enquiries.data ? (
           <Loading />
         ) : rows.length ? (
           <>
-            <div className="table-wrap" style={{ opacity: enquiries.loading ? 0.6 : 1 }}>
+            <div className="table-wrap leads-table" style={{ opacity: enquiries.loading ? 0.6 : 1 }}>
               <table>
                 <thead>
                   <tr>
-                    <th>Lead</th>
                     <th>Customer</th>
                     <th>Project</th>
                     <th>Broker</th>
                     <th>Status</th>
                     <th>Created</th>
-                    <th>Updated</th>
+                    <th>Lead no.</th>
                   </tr>
                 </thead>
                 <tbody>
                   {visible.map((e) => (
                     <tr key={e.id}>
-                      <td>{e.enquiryNumber}</td>
                       <td>
-                        {e.firstName} {e.lastName}
+                        <strong className="cell-title">
+                          {e.firstName} {e.lastName}
+                        </strong>
                         <span className="sub">{e.mobile}</span>
                       </td>
                       <td>
                         {e.projectName}
-                        <span className="sub">
-                          {[e.configuration, e.budget].filter(Boolean).join(' · ')}
-                        </span>
+                        <span className="sub">{[e.configuration, e.budget].filter(Boolean).join(' · ') || '—'}</span>
                       </td>
                       <td>
                         <Link to={`/brokers/${e.brokerId}`}>{e.brokerName}</Link>
                       </td>
                       <td>
                         <StatusBadge status={e.status} />
-                      {e.opportunityStage ? <span className="sub">Opportunity: {e.opportunityStage}</span> : null}
+                        {e.opportunityStage ? <span className="sub">Opportunity: {e.opportunityStage}</span> : null}
                       </td>
-                      <td>{formatDate(e.createdDate)}</td>
-                      <td>{formatDate(e.lastModifiedDate)}</td>
+                      <td>
+                        {formatDate(e.createdDate)}
+                        {e.lastModifiedDate && formatDate(e.lastModifiedDate) !== formatDate(e.createdDate) ? (
+                          <span className="sub">Updated {formatDate(e.lastModifiedDate)}</span>
+                        ) : null}
+                      </td>
+                      <td className="lead-no">{e.enquiryNumber}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            <div className="toolbar table-foot" style={{ marginBottom: 0 }}>
+            <div className="table-foot pager">
               <span>
                 Showing {current * PAGE_SIZE + 1}–{current * PAGE_SIZE + visible.length} of {rows.length}
               </span>
               {pages > 1 ? (
-                <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-                  <button className="btn btn-secondary" disabled={current === 0} onClick={() => setPage(current - 1)}>
+                <span className="pager-buttons">
+                  <button className="btn btn-secondary btn-small" disabled={current === 0} onClick={() => setPage(current - 1)}>
                     Previous
                   </button>
-                  <button className="btn btn-secondary" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>
+                  <button className="btn btn-secondary btn-small" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>
                     Next
                   </button>
                 </span>
@@ -216,9 +233,9 @@ export function EnquiriesPage() {
             </div>
           </>
         ) : (
-          <EmptyState title="No leads match these filters" />
+          <EmptyState title="No leads match these filters" message={hasFilters ? 'Try removing a filter.' : undefined} />
         )}
-      </Card>
+      </section>
     </>
   );
 }
