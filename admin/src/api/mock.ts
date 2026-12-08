@@ -208,8 +208,8 @@ function statsFor(list: Enquiry[]): BrokerStats {
   };
 }
 
-function brokersWithStats(from?: string): BrokerWithStats[] {
-  const scoped = enquiries.filter((e) => inRange(e.createdDate, from));
+function brokersWithStats(from?: string, chosen: string[] = []): BrokerWithStats[] {
+  const scoped = enquiries.filter((e) => inRange(e.createdDate, from) && (!chosen.length || chosen.includes(e.projectId)));
   return brokers.map((b) => ({ ...b, stats: statsFor(scoped.filter((e) => e.brokerId === b.id)) }));
 }
 
@@ -374,17 +374,18 @@ export const mock = {
     session = undefined;
   },
 
-  async overview(from?: string): Promise<Overview> {
+  async overview(from?: string, chosen: string[] = []): Promise<Overview> {
     await delay();
     requireAdmin();
-    const scoped = enquiries.filter((e) => inRange(e.createdDate, from));
+    const inScope = (projectId: string) => !chosen.length || chosen.includes(projectId);
+    const scoped = enquiries.filter((e) => inRange(e.createdDate, from) && inScope(e.projectId));
     const totals = statsFor(scoped);
-    const ranked = brokersWithStats(from)
+    const ranked = brokersWithStats(from, chosen)
       .filter((b) => b.stats.enquiries > 0)
       .sort((a, b) => b.stats.bookings - a.stats.bookings || b.stats.enquiries - a.stats.enquiries);
     return {
       enquiriesConnected: true,
-      activeBrokers: brokers.filter((b) => b.status === 'Active').length,
+      activeBrokers: chosen.length ? ranked.filter((b) => b.status === 'Active').length : brokers.filter((b) => b.status === 'Active').length,
       pendingApprovals: brokers.filter((b) => b.status === 'Pending Approval').length,
       enquiries: totals.enquiries,
       siteVisits: totals.siteVisits,
@@ -400,6 +401,7 @@ export const mock = {
       }),
       topBrokers: ranked.slice(0, 5),
       byProject: projects
+        .filter((p) => inScope(p.id))
         .map((p) => {
           const s = statsFor(scoped.filter((e) => e.projectId === p.id));
           return { projectId: p.id, projectName: p.name, enquiries: s.enquiries, siteVisits: s.siteVisits, bookings: s.bookings, booked: s.booked };
@@ -408,12 +410,14 @@ export const mock = {
     };
   },
 
-  async listBrokers(q: { search?: string; status?: string; from?: string }): Promise<BrokerWithStats[]> {
+  async listBrokers(q: { search?: string; status?: string; from?: string; projects?: string }): Promise<BrokerWithStats[]> {
     await delay();
     requireAdmin();
     const needle = q.search?.trim().toLowerCase();
-    return brokersWithStats(q.from).filter(
+    const chosen = q.projects ? q.projects.split(',') : [];
+    return brokersWithStats(q.from, chosen).filter(
       (b) =>
+        (!chosen.length || b.stats.enquiries > 0) &&
         (!q.status || b.status === q.status) &&
         (!needle || [b.accountName, b.cpMobile, b.cpEmail, b.reraNo].some((f) => f.toLowerCase().includes(needle))),
     );
@@ -486,6 +490,7 @@ export const mock = {
           (f.stage === 'booked' && e.status === 'Qualified' && Number(e.id.slice(-1)) % 2 === 0)) &&
         (!f.brokerId || e.brokerId === f.brokerId) &&
         (!f.projectId || e.projectId === f.projectId) &&
+        (!f.projects || f.projects.split(',').includes(e.projectId)) &&
         inRange(e.createdDate, f.from, f.to) &&
         (!needle ||
           [`${e.firstName} ${e.lastName}`, e.mobile, e.enquiryNumber ?? '', e.brokerName ?? ''].some((x) =>

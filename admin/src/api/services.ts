@@ -69,15 +69,17 @@ export const authApi = {
 };
 
 export const overviewApi = {
-  async get(from?: string): Promise<Overview> {
-    if (env.useMock) return mock.overview(from);
-    return map.overviewFromSf(await request(endpoints.overview(), { query: { from } }));
+  /** `projects`: only these (none = all the user's). */
+  async get(from?: string, projects: string[] = []): Promise<Overview> {
+    if (env.useMock) return mock.overview(from, projects);
+    return map.overviewFromSf(await request(endpoints.overview(), { query: { from, projects: projects.join(',') || undefined } }));
   },
 };
 
 export const brokerApi = {
   /** `from` limits the performance stats to enquiries created on or after that date. */
-  async list(q: { search?: string; status?: BrokerStatus; from?: string } = {}): Promise<BrokerWithStats[]> {
+  /** `projects`: comma-separated project IDs, only brokers with leads in them. */
+  async list(q: { search?: string; status?: BrokerStatus; from?: string; projects?: string } = {}): Promise<BrokerWithStats[]> {
     if (env.useMock) return mock.listBrokers(q);
     const res = await request<ListResponse>(endpoints.listBrokers(), { query: q });
     return res.records.map(map.brokerWithStatsFromSf);

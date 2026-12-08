@@ -4,7 +4,7 @@ import { brokerApi, enquiryApi, projectApi } from '@/api/services';
 import { EmptyState, ErrorState, Loading, PageHeader, StatusBadge } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
 import { useDebounced } from '@/hooks/useDebounced';
-import { ENQUIRY_STATUSES, type EnquiryFilters, type EnquiryStatus, type LeadStage } from '@/types';
+import { ENQUIRY_STATUSES, type EnquiryFilters, type EnquiryStatus, type LeadStage, type ProjectRef } from '@/types';
 import { downloadCsv } from '@/utils/csv';
 import { LeadRequestsCard } from './LeadRequestsCard';
 import { formatDate, toDateKey } from '@/utils/format';
@@ -31,12 +31,14 @@ export function EnquiriesPage() {
     from: params.get('from') || undefined,
     to: params.get('to') || undefined,
     stage: (params.get('stage') as LeadStage) || undefined,
+    projects: params.get('projects') || undefined,
   };
   const key = JSON.stringify(filters);
 
   const enquiries = useAsync(() => enquiryApi.list(filters), key);
   const lookups = useAsync(() => Promise.all([brokerApi.list(), projectApi.list()]));
   const [brokers, projects] = lookups.data ?? [[], []];
+  const chosenProjects = (filters.projects ?? '').split(',').filter(Boolean);
 
   const setParam = (name: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -155,14 +157,24 @@ export function EnquiriesPage() {
             <input type="date" aria-label="Created to" value={filters.to ?? ''} min={filters.from} onChange={(e) => setParam('to', e.target.value)} />
           </div>
         </div>
-        {filters.stage && STAGES[filters.stage] ? (
+        {(filters.stage && STAGES[filters.stage]) || chosenProjects.length ? (
           <div className="chips filter-chips">
-            <span className="filter-chip">
-              {STAGES[filters.stage]}
-              <button type="button" aria-label={`Remove filter: ${STAGES[filters.stage]}`} onClick={() => setParam('stage', '')}>
-                ×
-              </button>
-            </span>
+            {filters.stage && STAGES[filters.stage] ? (
+              <span className="filter-chip">
+                {STAGES[filters.stage]}
+                <button type="button" aria-label={`Remove filter: ${STAGES[filters.stage]}`} onClick={() => setParam('stage', '')}>
+                  ×
+                </button>
+              </span>
+            ) : null}
+            {chosenProjects.length ? (
+              <span className="filter-chip">
+                {projectsLabel(chosenProjects, projects)}
+                <button type="button" aria-label="Remove the projects filter" onClick={() => setParam('projects', '')}>
+                  ×
+                </button>
+              </span>
+            ) : null}
           </div>
         ) : null}
 
@@ -238,4 +250,11 @@ export function EnquiriesPage() {
       </section>
     </>
   );
+}
+
+/** "Utpalaa", or "Utpalaa, Neotia Greens", or "4 projects". */
+export function projectsLabel(ids: string[], projects: ProjectRef[]) {
+  const names = ids.map((id) => projects.find((p) => p.id === id)?.name).filter(Boolean);
+  if (names.length !== ids.length || names.length > 2) return `${ids.length} projects`;
+  return names.join(', ');
 }

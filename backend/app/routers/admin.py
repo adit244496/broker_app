@@ -130,10 +130,24 @@ def _enquiries_if_connected(sf: Salesforce, **filters) -> list[Record]:
         return []
 
 
+# Projects chosen in the portal, comma separated (Salesforce IDs have no commas).
+ProjectsParam = Annotated[str | None, Query(max_length=4000, pattern=r"^[A-Za-z0-9,]*$")]
+
+
+def _scope(db: Db, user: AdminUser, projects: str | None) -> set[str] | None:
+    """The projects to count: those chosen, within the user's own (a sales manager can't widen theirs). None = all."""
+    mine = sales_managers.project_ids(db, user)
+    chosen = {p for p in (projects or "").split(",") if p}
+    if not chosen:
+        return mine
+    return chosen if mine is None else mine & chosen
+
+
 @router.get("/overview")
-def overview(ctx: Reviewer, db: Db, sf: Salesforce, from_: FromParam = None):
-    """Sales managers: their projects, and the brokers with leads in them."""
+def overview(ctx: Reviewer, db: Db, sf: Salesforce, from_: FromParam = None, projects: ProjectsParam = None):
+    """Sales managers: their projects, and the brokers with leads in them. `projects` narrows it to some projects."""
     mine = sales_managers.project_ids(db, ctx.admin)
+    scope = _scope(db, ctx.admin, projects)
     partners = sf.list_partners()
     waiting = len(registrations.list_open(db, status=PENDING))
     try:
@@ -141,10 +155,10 @@ def overview(ctx: Reviewer, db: Db, sf: Salesforce, from_: FromParam = None):
     except SalesforceNotConnected:
         enquiries, connected = [], False
     in_salesforce = sum(1 for p in partners if p["Partner_Status__c"] == PENDING) if mine is None else 0  # admins decide those
-    if mine is not None:
-        known = sales_managers.broker_ids(db, _enquiries_if_connected(sf), mine)
+    if scope is not None:
+        known = sales_managers.broker_ids(db, _enquiries_if_connected(sf), scope)
         partners = [p for p in partners if p["Id"] in known]
-        enquiries = sales_managers.leads_in(enquiries, mine)
+        enquiries = sales_managers.leads_in(enquiries, scope)
     totals = broker_stats(enquiries)
     ranked = sorted(
         (b for b in (_with_stats(p, enquiries) for p in partners) if b["stats"]["enquiries"]),
@@ -153,7 +167,7 @@ def overview(ctx: Reviewer, db: Db, sf: Salesforce, from_: FromParam = None):
     )
     by_project = []
     for project in sf.list_projects():
-        if mine is not None and project["Id"] not in mine:
+        if scope is not None and project["Id"] not in scope:
             continue
         s = broker_stats([e for e in enquiries if e.get("Project__c") == project["Id"]])
         by_project.append(
@@ -200,15 +214,19 @@ def list_brokers(
     search: str | None = None,
     status: StatusParam | None = None,
     from_: FromParam = None,
+    projects: ProjectsParam = None,
 ):
     mine = sales_managers.project_ids(db, ctx.admin)
-    if mine is not None:
-        # Sales managers: registrations waiting for a decision, and the brokers with leads in their projects.
-        local = [_registration_view(db, r) for r in registrations.list_open(db, status=PENDING, search=search)] if status in (None, PENDING) else []
+    scope = _scope(db, ctx.admin, projects)
+    if scope is not None:
+        # Sales managers: registrations waiting for a decision (they have no project yet), and the brokers with leads in
+        # their projects. Admins who chose projects: those projects' brokers.
+        waiting = mine is not None and status in (None, PENDING)
+        local = [_registration_view(db, r) for r in registrations.list_open(db, status=PENDING, search=search)] if waiting else []
         leads = _enquiries_if_connected(sf)
-        known = sales_managers.broker_ids(db, leads, mine)
+        known = sales_managers.broker_ids(db, leads, scope)
         partners = [p for p in sf.list_partners(status=status, search=search) if p["Id"] in known and p["Partner_Status__c"] != PENDING]
-        shown = [e for e in sales_managers.leads_in(leads, mine) if not from_ or e["CreatedDate"][:10] >= from_]
+        shown = [e for e in sales_managers.leads_in(leads, scope) if not from_ or e["CreatedDate"][:10] >= from_]
         return {"records": local + [_with_stats(p, shown) for p in partners]}
     # Registrations not yet in Salesforce (pending, or approved but the Salesforce post failed) come first.
     local = [_registration_view(db, r) for r in registrations.list_open(db, status=status, search=search)]
@@ -359,6 +377,7 @@ def list_enquiries(
     to: DateParam = None,
     # The dashboard's derived figures, which aren't statuses: visit coming up, visit done, booked.
     stage: Annotated[str | None, Query(pattern="^(visit_confirmed|visit_done|booked)$")] = None,
+    projects: ProjectsParam = None,
 ):
     records = sf.list_enquiries(
         partner_id=brokerId,
@@ -368,7 +387,7 @@ def list_enquiries(
         created_to=to,
         search=search,
     )
-    records = sales_managers.leads_in(records, sales_managers.project_ids(db, ctx.admin))
+    records = sales_managers.leads_in(records, _scope(db, ctx.admin, projects))
     if stage == "booked":
         records = [e for e in records if metrics.is_booked(e)]
     elif stage:

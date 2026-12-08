@@ -175,3 +175,24 @@ def test_booked_counts_opportunity_stages_booked_and_closed_won():
     assert (s["bookings"], s["booked"]) == (3, 2)  # Qualified, Booked
     nov = [m for m in monthly(leads, "2026-11-01") if m["month"] == "2026-11"][0]
     assert (nov["bookings"], nov["booked"]) == (3, 2)
+
+
+def test_overview_for_chosen_projects(client):
+    admin = bearer(admin_token(client))
+    everything = client.get("/admin/overview", headers=admin).json()
+    by_project = {p["projectId"]: p for p in everything["byProject"] if p["enquiries"]}
+    assert len(by_project) >= 2
+    first, second = list(by_project)[:2]
+
+    one = client.get("/admin/overview", params={"projects": first}, headers=admin).json()
+    assert one["enquiries"] == by_project[first]["enquiries"] and [p["projectId"] for p in one["byProject"]] == [first]
+    two = client.get("/admin/overview", params={"projects": f"{first},{second}"}, headers=admin).json()
+    assert two["enquiries"] == by_project[first]["enquiries"] + by_project[second]["enquiries"]
+
+    # The tiles' lists follow the same projects.
+    leads = client.get("/admin/enquiries", params={"projects": f"{first},{second}"}, headers=admin).json()["records"]
+    assert len(leads) == two["enquiries"] and {e["Project__c"] for e in leads} <= {first, second}
+    brokers = client.get("/admin/brokers", params={"projects": first, "status": "Active"}, headers=admin).json()["records"]
+    assert len(brokers) == one["activeBrokers"]
+    assert client.get("/admin/overview", params={"projects": "a;b"}, headers=admin).status_code == 422
+

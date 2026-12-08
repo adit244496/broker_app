@@ -244,6 +244,8 @@ export interface EnquiryFilters {
   to?: string;
   /** As the Overview counts them: site visit coming up or done, or the opportunity booked. */
   stage?: LeadStage;
+  /** Several projects, comma separated (from the Overview). */
+  projects?: string;
 }
 
 export type LeadStage = 'visit_confirmed' | 'visit_done' | 'booked';

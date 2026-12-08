@@ -1,5 +1,7 @@
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { overviewApi } from '@/api/services';
+import { overviewApi, projectApi } from '@/api/services';
+import { ProjectPicker } from '@/components/ProjectPicker';
+import { projectsLabel } from './Enquiries';
 import { useAuth } from '@/auth';
 import { BarList, ColumnChart } from '@/components/charts';
 import { Card, EmptyState, ErrorState, Loading, PageHeader, PeriodSelect, StatTile } from '@/components/ui';
@@ -14,19 +16,34 @@ export function OverviewPage() {
   const manager = user?.role === 'sales_manager';
   const [params, setParams] = useSearchParams();
   const period = parsePeriod(params.get('period'));
-  const overview = useAsync(() => overviewApi.get(periodFrom(period)), period);
+  const chosen = (params.get('projects') ?? '').split(',').filter(Boolean);
+  const overview = useAsync(() => overviewApi.get(periodFrom(period), chosen), `${period}|${chosen.join(',')}`);
+  // A sales manager's list holds only their projects.
+  const projects = useAsync(() => projectApi.list());
+  const setFilter = (name: string, value: string) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(name, value);
+    else next.delete(name);
+    setParams(next, { replace: true });
+  };
   const d = overview.data;
   // The Leads page, limited to the same period as these figures.
   const from = periodFrom(period);
-  const leadsLink = (filter?: string) => `/enquiries?${[filter, from ? `from=${from}` : ''].filter(Boolean).join('&')}`;
+  const only = chosen.length ? `projects=${chosen.join(',')}` : '';
+  const leadsLink = (filter?: string) => `/enquiries?${[filter, from ? `from=${from}` : '', only].filter(Boolean).join('&')}`;
 
   return (
     <>
       <PageHeader
         eyebrow={new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}
         title={`${greeting()}${user?.name ? `, ${user.name.split(' ')[0]}` : ''}`}
-        subtitle={`${manager ? 'How your projects are doing' : 'How channel partners are doing'} · ${periodLabel(period)}`}
-        actions={<PeriodSelect value={period} onChange={(p) => setParams({ period: p })} />}
+        subtitle={`${chosen.length ? `How ${projectsLabel(chosen, projects.data ?? [])} ${chosen.length === 1 ? 'is' : 'are'} doing` : manager ? 'How your projects are doing' : 'How channel partners are doing'} · ${periodLabel(period)}`}
+        actions={
+          <div className="header-filters">
+            <ProjectPicker projects={projects.data ?? []} value={chosen} onChange={(ids) => setFilter('projects', ids.join(','))} />
+            <PeriodSelect value={period} onChange={(p) => setFilter('period', p)} />
+          </div>
+        }
       />
 
       {overview.error && !d ? <ErrorState message={overview.error} onRetry={overview.reload} /> : null}
@@ -51,7 +68,7 @@ export function OverviewPage() {
               label="Active brokers"
               value={formatNumber(d.activeBrokers)}
               hint={d.pendingApprovals ? `${d.pendingApprovals} awaiting approval` : 'No pending approvals'}
-              to="/brokers?status=Active"
+              to={`/brokers?${['status=Active', `period=${period}`, only].filter(Boolean).join('&')}`}
             />
             <StatTile icon="leads" label="Leads" value={formatNumber(d.enquiries)} hint={periodLabel(period)} to={leadsLink()} />
             <StatTile
@@ -108,7 +125,7 @@ export function OverviewPage() {
           </div>
 
           <div className="grid grid-2">
-            <Card title="Top brokers" note={<Link to={`/brokers?period=${period}`}>View all</Link>}>
+            <Card title="Top brokers" note={<Link to={`/brokers?${[`period=${period}`, only].filter(Boolean).join('&')}`}>View all</Link>}>
               {d.topBrokers.length ? (
                 <div className="table-wrap">
                   <table>

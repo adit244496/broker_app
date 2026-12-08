@@ -189,3 +189,14 @@ def test_email_only_contacts_become_sales_managers(client):
         assert db.query(AdminUser).filter_by(email=ADMIN_EMAIL).one().role == "admin"
     # No password: emails only, until an admin sets one.
     assert client.post("/admin/auth/login", json={"email": "neha@ambujaneotia.com", "password": ""}).status_code == 401
+
+
+def test_sales_manager_cant_widen_their_projects(client, sf):
+    _, rina = add_manager(client, bearer(admin_token(client)))
+    theirs = client.get("/admin/overview", headers=rina).json()
+    # Another project chosen: nothing of it, not its figures.
+    assert client.get("/admin/overview", params={"projects": OTHER}, headers=rina).json()["enquiries"] == 0
+    assert client.get("/admin/enquiries", params={"projects": OTHER}, headers=rina).json()["records"] == []
+    mixed = client.get("/admin/overview", params={"projects": f"{OTHER},{MINE}"}, headers=rina).json()
+    assert mixed["enquiries"] == theirs["enquiries"]
+

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { brokerApi } from '@/api/services';
+import { brokerApi, projectApi } from '@/api/services';
+import { projectsLabel } from './Enquiries';
 import { BrokerStatusBadge, Card, EmptyState, ErrorState, Loading, PageHeader, PeriodSelect } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
 import { useDebounced } from '@/hooks/useDebounced';
@@ -34,10 +35,12 @@ export function BrokersPage() {
   const q = useDebounced(search);
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'bookings', desc: true });
 
+  const chosenProjects = (params.get('projects') ?? '').split(',').filter(Boolean);
   const brokers = useAsync(
-    () => brokerApi.list({ search: q || undefined, status: status || undefined, from: periodFrom(period) }),
-    `${q}|${status}|${period}`,
+    () => brokerApi.list({ search: q || undefined, status: status || undefined, from: periodFrom(period), projects: chosenProjects.join(',') || undefined }),
+    `${q}|${status}|${period}|${chosenProjects.join(',')}`,
   );
+  const projectList = useAsync(() => projectApi.list(), chosenProjects.length ? 'load' : 'skip');
 
   const setParam = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -103,6 +106,14 @@ export function BrokersPage() {
       />
 
       <div className="toolbar">
+        {chosenProjects.length ? (
+          <span className="filter-chip">
+            {projectsLabel(chosenProjects, projectList.data ?? [])}
+            <button type="button" aria-label="Remove the projects filter" onClick={() => setParam('projects', '')}>
+              ×
+            </button>
+          </span>
+        ) : null}
         <div className="grow">
           <input
             className="input search"
