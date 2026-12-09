@@ -347,6 +347,13 @@ export interface StatusVisibilityInput {
   hiddenStages: string[];
 }
 
+/** Which customers brokers may submit. A booked customer never; after a site visit, not for this many days (0 = no block). */
+export interface LeadRules {
+  blockAfterVisitDays: number;
+  updatedAt?: string | null;
+  updatedBy?: string | null;
+}
+
 export type WhatsAppMethod = 'api_key' | 'password';
 
 /** The Gupshup WhatsApp account mobile login codes can be sent from. The API key and password are never returned. */

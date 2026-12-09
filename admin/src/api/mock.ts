@@ -13,6 +13,7 @@ import type {
   SmsSettingsInput,
   StatusVisibility,
   StatusVisibilityInput,
+  LeadRules,
   WhatsAppSettings,
   WhatsAppSettingsInput,
   Enquiry,
@@ -328,6 +329,8 @@ const statusView = (): StatusVisibility => ({
   updatedBy: statusesUpdated.by,
 });
 
+let leadRules: LeadRules = { blockAfterVisitDays: 30 };
+
 let whatsappSettings: WhatsAppSettings = {
   enabled: false,
   active: false,
@@ -585,6 +588,19 @@ export const mock = {
     hiddenFromBrokers = { hiddenStatuses: [...input.hiddenStatuses], hiddenStages: [...input.hiddenStages] };
     statusesUpdated = { at: new Date().toISOString(), by: session?.user.name };
     return statusView();
+  },
+
+  async getLeadRules(): Promise<LeadRules> {
+    await delay(200);
+    requireAdmin();
+    return { ...leadRules };
+  },
+
+  async saveLeadRules(blockAfterVisitDays: number): Promise<LeadRules> {
+    await delay(400);
+    requireAdmin();
+    leadRules = { blockAfterVisitDays, updatedAt: new Date().toISOString(), updatedBy: session?.user.name };
+    return { ...leadRules };
   },
 
   async getWhatsappSettings(): Promise<WhatsAppSettings> {

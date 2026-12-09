@@ -32,6 +32,7 @@ export const endpoints = {
   testSms: () => `/admin/settings/sms/test`,
   whatsappSettings: () => `/admin/settings/whatsapp`,
   statusVisibility: () => `/admin/settings/statuses`,
+  leadRules: () => `/admin/settings/lead-rules`,
   testWhatsapp: () => `/admin/settings/whatsapp/test`,
   whatsappMessages: () => `/admin/settings/whatsapp/messages`,
   salesManagers: () => `/admin/settings/sales-managers`,

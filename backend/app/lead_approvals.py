@@ -289,16 +289,15 @@ def lock(history: list[dict]) -> tuple[dict, datetime] | None:
     return (newest, until) if until > utcnow() else None
 
 
-def closed_to_new_leads(history: list[dict]) -> tuple[str, datetime | None] | None:
+def closed_to_new_leads(history: list[dict], days: int) -> tuple[str, datetime | None] | None:
     """
     Why nobody may submit this customer now, whatever the project: ("booked", None) once any of their leads reached
-    Booked or Closed Won; ("visited", when they can be submitted again) within LEAD_BLOCK_AFTER_VISIT_DAYS of a site
-    visit that was done. Only leads count, not submissions still waiting.
+    Booked or Closed Won; ("visited", when they can be submitted again) within `days` of a site visit that was done
+    (lead_rules: admins set it). Only leads count, not submissions still waiting.
     """
     leads = [d for d in history if d["kind"] == "lead"]
     if any(d.get("booked") for d in leads):
         return "booked", None
-    days = get_settings().lead_block_after_visit_days
     visits = [when for d in leads if d["visit"]["state"] == "done" and (when := _when(d["visit"]["date"]))]
     if days > 0 and visits:
         until = max(visits) + timedelta(days=days)

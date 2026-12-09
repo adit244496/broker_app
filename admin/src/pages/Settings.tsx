@@ -5,6 +5,7 @@ import { PageHeader } from '@/components/ui';
 import { AccountFormCard } from './AccountFormCard';
 import { EmailSettingsCard } from './EmailSettingsCard';
 import { LeadFormCard } from './LeadFormCard';
+import { LeadRulesCard } from './LeadRulesCard';
 import { SalesManagersCard } from './SalesManagersCard';
 import { SmsSettingsCard } from './SmsSettingsCard';
 import { StatusVisibilityCard } from './StatusVisibilityCard';
@@ -25,6 +26,7 @@ const GROUPS = [
     items: [
       { id: 'registration-form', label: 'Registration form' },
       { id: 'lead-form', label: 'Lead form' },
+      { id: 'lead-rules', label: 'Lead rules' },
       { id: 'statuses', label: 'Statuses shown' },
     ],
   },
@@ -45,6 +47,7 @@ export function SettingsPage() {
   const onManagers = useCallback((s: SectionStatus) => report('sales-managers', s), [report]);
   const onAccountForm = useCallback((s?: SectionStatus) => report('registration-form', s), [report]);
   const onLeadForm = useCallback((s?: SectionStatus) => report('lead-form', s), [report]);
+  const onLeadRules = useCallback((s: SectionStatus) => report('lead-rules', s), [report]);
   const onStatuses = useCallback((s: SectionStatus) => report('statuses', s), [report]);
 
   const content: Record<SectionId, ReactNode> = {
@@ -54,6 +57,7 @@ export function SettingsPage() {
     'sales-managers': <SalesManagersCard emailReady={emailReady} onStatus={onManagers} />,
     'registration-form': <AccountFormCard onStatus={onAccountForm} />,
     'lead-form': <LeadFormCard onStatus={onLeadForm} />,
+    'lead-rules': <LeadRulesCard onStatus={onLeadRules} />,
     statuses: <StatusVisibilityCard onStatus={onStatuses} />,
   };
 

@@ -601,7 +601,7 @@ def test_a_booked_customer_cant_be_submitted_again_for_any_project(client, mail,
     assert submit(client, skyline).status_code == 201
 
 
-def test_a_recent_site_visit_blocks_new_leads_for_30_days(client, mail, sf, monkeypatch):
+def test_a_recent_site_visit_blocks_new_leads_for_the_days_admins_set(client, mail, sf):
     abc = bearer(broker_token(client, mail, ABC_EMAIL))
     skyline = bearer(broker_token(client, mail, SKYLINE_EMAIL))
     lead_id = approved_lead(client, abc, LEAD)
@@ -616,6 +616,18 @@ def test_a_recent_site_visit_blocks_new_leads_for_30_days(client, mail, sf, monk
     _visit(sf, lead_id, "Visit Confirmed", (utcnow() + timedelta(days=2)).date().isoformat())
     assert submit(client, skyline).status_code == 201
 
-    monkeypatch.setattr(get_settings(), "lead_block_after_visit_days", 0)  # switched off
+    # Admins set the number of days in the portal; 0 switches it off.
+    admin = bearer(admin_token(client))
     _visit(sf, lead_id, "Visit Done", visited.isoformat())
+    assert client.get("/admin/settings/lead-rules", headers=admin).json()["blockAfterVisitDays"] == 30  # from .env until saved
+    saved = client.put("/admin/settings/lead-rules", json={"blockAfterVisitDays": 15}, headers=admin).json()
+    assert saved["blockAfterVisitDays"] == 15 and saved["updatedBy"]
+    res = submit(client, skyline, project="a0P001")
+    assert res.status_code == 409 and (visited + timedelta(days=15)).strftime("%d %b %Y") in res.json()["message"]
+    client.put("/admin/settings/lead-rules", json={"blockAfterVisitDays": 7}, headers=admin)
+    assert submit(client, skyline, project="a0P001").status_code == 201  # visited 10 days ago
+    client.put("/admin/settings/lead-rules", json={"blockAfterVisitDays": 0}, headers=admin)
     assert submit(client, bearer(broker_token(client, mail, "contact@primenestrealtors.in"))).status_code == 201
+
+    for bad in (-1, 366, "soon"):
+        assert client.put("/admin/settings/lead-rules", json={"blockAfterVisitDays": bad}, headers=admin).status_code == 422

@@ -14,7 +14,7 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from app import account_form, lead_approvals, lead_form, project_content, rera, sales_managers, status_visibility
+from app import account_form, lead_approvals, lead_form, lead_rules, project_content, rera, sales_managers, status_visibility
 from app.deps import Broker, Db, Salesforce
 from app.email_settings import get_email
 from app.lead_refresh import refresh_customers, refresh_partner
@@ -136,7 +136,7 @@ def create_enquiry(
     approve it; only then is it created in Salesforce. A customer who is already registered (same mobile) can
     be submitted too: the reviewers then see every lead for that customer side by side, and pick which to keep. (With
     LEAD_LOCK_DAYS set, they're locked for that long after the newest lead: 409.) The broker isn't told who has the
-    customer. A customer who has booked (any time) or had a site visit done in the last LEAD_BLOCK_AFTER_VISIT_DAYS, in
+    customer. A customer who has booked (any time) or had a site visit done in the last days admins set (Settings -> Lead rules), in
     any project, can't be submitted at all: 409. The broker's Salesforce Account Id is added here, never taken from the app.
     """
     _require_rera(db, sf, ctx)
@@ -159,7 +159,7 @@ def create_enquiry(
     history = lead_approvals.customer_leads(db, sf, mobile)
     # Booked any time, or a site visit done recently, in any project: nobody can bring this customer as a new lead.
     # The broker isn't told why, nor by whom.
-    closed = lead_approvals.closed_to_new_leads(history)
+    closed = lead_approvals.closed_to_new_leads(history, lead_rules.block_after_visit_days(db))
     if closed:
         _, until = closed
         again = f" You can submit them again from {until.astimezone(lead_approvals.IST).strftime('%d %b %Y')}." if until else ""

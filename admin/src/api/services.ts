@@ -10,6 +10,7 @@ import type {
   SmsSettings,
   StatusVisibility,
   StatusVisibilityInput,
+  LeadRules,
   SmsSettingsInput,
   WhatsAppSettings,
   WhatsAppSettingsInput,
@@ -162,6 +163,14 @@ export const settingsApi = {
   async saveStatusVisibility(input: StatusVisibilityInput): Promise<StatusVisibility> {
     if (env.useMock) return mock.saveStatusVisibility(input);
     return request<StatusVisibility>(endpoints.statusVisibility(), { method: 'PUT', body: input });
+  },
+  async getLeadRules(): Promise<LeadRules> {
+    if (env.useMock) return mock.getLeadRules();
+    return request<LeadRules>(endpoints.leadRules());
+  },
+  async saveLeadRules(blockAfterVisitDays: number): Promise<LeadRules> {
+    if (env.useMock) return mock.saveLeadRules(blockAfterVisitDays);
+    return request<LeadRules>(endpoints.leadRules(), { method: 'PUT', body: { blockAfterVisitDays } });
   },
   async getWhatsapp(): Promise<WhatsAppSettings> {
     if (env.useMock) return mock.getWhatsappSettings();

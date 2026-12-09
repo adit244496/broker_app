@@ -11,7 +11,7 @@ from app.config import get_settings
 from app.deps import Admin, Db, Reviewer, Salesforce
 from app.email_settings import PRESETS, Provider, SavedSmtp, Security, active_config, load_saved, save
 from app.db import utcnow
-from app import account_form, lead_form, sales_managers, sms_delivery, sms_settings, status_visibility, whatsapp_settings
+from app import account_form, lead_form, lead_rules, sales_managers, sms_delivery, sms_settings, status_visibility, whatsapp_settings
 from app.partners import MOBILE_RE, normalize_mobile
 from app.sms import GupshupSms, SmsError
 from app.whatsapp import WhatsAppError, client_for
@@ -660,3 +660,35 @@ def save_status_visibility(body: StatusVisibilityIn, ctx: Admin, db: Db):
     db.add(AuditLog(admin_id=ctx.admin.id, action="status_visibility_update", detail=f"Hidden from brokers: {hidden}"[:500]))
     db.commit()
     return _statuses_view(db)
+
+
+# ---------- Lead rules: which customers brokers may submit ----------
+
+
+def _lead_rules_view(db: Db) -> dict:
+    row = db.get(AppSetting, lead_rules.KEY)
+    by = db.get(AdminUser, row.updated_by) if row and row.updated_by else None
+    return {
+        "blockAfterVisitDays": lead_rules.block_after_visit_days(db),
+        "updatedAt": row.updated_at.isoformat() if row and row.updated_at else None,
+        "updatedBy": by.name if by else None,
+    }
+
+
+class LeadRulesIn(BaseModel):
+    blockAfterVisitDays: int = Field(ge=0, le=lead_rules.MAX_DAYS)
+
+
+@router.get("/lead-rules")
+def get_lead_rules(ctx: Admin, db: Db):
+    return _lead_rules_view(db)
+
+
+@router.put("/lead-rules")
+def save_lead_rules(body: LeadRulesIn, ctx: Admin, db: Db):
+    lead_rules.save(db, body.blockAfterVisitDays, ctx.admin.id)
+    days = body.blockAfterVisitDays
+    db.add(AuditLog(admin_id=ctx.admin.id, action="lead_rules_update",
+                    detail=f"After a site visit, new leads blocked for {days} days" if days else "A site visit doesn't block new leads"))
+    db.commit()
+    return _lead_rules_view(db)
