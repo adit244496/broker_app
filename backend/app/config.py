@@ -125,6 +125,9 @@ class Settings(BaseSettings):
     # After a lead is created, nobody can submit the same customer (mobile) again for this many days. 0 = no lock:
     # duplicates are always accepted, and the reviewers pick which lead to keep.
     lead_lock_days: int = 0
+    # A customer (mobile) can't be submitted by any broker, for any project, once they've booked (Opportunity stage
+    # Booked or Closed Won, any time), or for this many days after a site visit was done. 0 = visits don't block.
+    lead_block_after_visit_days: int = 30
     # JSON key sent as true when a reviewer approved a duplicate (same mobile as an existing lead) anyway. Salesforce's
     # endpoint must honour it, or it keeps answering 409. Empty = not sent.
     salesforce_lead_allow_duplicate_key: str = "allowDuplicate"

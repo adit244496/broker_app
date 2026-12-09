@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from app import lead_form, lead_store, sales_managers
 from app.config import get_settings
 from app.db import as_utc, utcnow
-from app.metrics import OPPORTUNITY_VISIT_DONE, visit_stage
+from app.metrics import OPPORTUNITY_VISIT_DONE, is_booked, visit_stage
 from app.models import ADMIN, AdminUser, AuditLog, LeadRecord, LeadRequest, LeadReviewLink, PartnerRecord
 from app.notify import EmailError, EmailSender, PushSender
 from app.salesforce.base import DuplicateLead, Record, SalesforceError, SalesforceGateway
@@ -238,7 +238,7 @@ def customer_leads(db: Session, sf: SalesforceGateway, mobile: str, leads: list[
             "projectId": e.get("Project__c"), "customer": " ".join(x for x in (e.get("FirstName"), e.get("LastName")) if x),
             "project": (e.get("Project__r") or {}).get("Name"), "broker": (e.get("Channel_Partner__r") or {}).get("Name"),
             "submitted": e.get("CreatedDate"), "status": e.get("Opportunity_Stage") or e.get("Status"),
-            "visit": _lead_visit(e, history, visit_field), "steps": steps,
+            "visit": _lead_visit(e, history, visit_field), "steps": steps, "booked": is_booked(e),
         })
     for r in db.scalars(select(LeadRequest).where(LeadRequest.mobile == mobile, LeadRequest.status != APPROVED)):
         created = as_utc(r.created_at).isoformat()
@@ -287,6 +287,24 @@ def lock(history: list[dict]) -> tuple[dict, datetime] | None:
     created, newest = max(dated, key=lambda x: as_utc(x[0]))
     until = as_utc(created) + timedelta(days=days)
     return (newest, until) if until > utcnow() else None
+
+
+def closed_to_new_leads(history: list[dict]) -> tuple[str, datetime | None] | None:
+    """
+    Why nobody may submit this customer now, whatever the project: ("booked", None) once any of their leads reached
+    Booked or Closed Won; ("visited", when they can be submitted again) within LEAD_BLOCK_AFTER_VISIT_DAYS of a site
+    visit that was done. Only leads count, not submissions still waiting.
+    """
+    leads = [d for d in history if d["kind"] == "lead"]
+    if any(d.get("booked") for d in leads):
+        return "booked", None
+    days = get_settings().lead_block_after_visit_days
+    visits = [when for d in leads if d["visit"]["state"] == "done" and (when := _when(d["visit"]["date"]))]
+    if days > 0 and visits:
+        until = max(visits) + timedelta(days=days)
+        if until > utcnow():
+            return "visited", until
+    return None
 
 
 def is_duplicate(linked: list[dict]) -> bool:

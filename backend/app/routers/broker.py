@@ -136,8 +136,8 @@ def create_enquiry(
     approve it; only then is it created in Salesforce. A customer who is already registered (same mobile) can
     be submitted too: the reviewers then see every lead for that customer side by side, and pick which to keep. (With
     LEAD_LOCK_DAYS set, they're locked for that long after the newest lead: 409.) The broker isn't told who has the
-    customer. The
-    broker's Salesforce Account Id is added here, never taken from the app.
+    customer. A customer who has booked (any time) or had a site visit done in the last LEAD_BLOCK_AFTER_VISIT_DAYS, in
+    any project, can't be submitted at all: 409. The broker's Salesforce Account Id is added here, never taken from the app.
     """
     _require_rera(db, sf, ctx)
     values = body.get("fields") if isinstance(body.get("fields"), dict) else body  # older apps send a flat object
@@ -157,6 +157,13 @@ def create_enquiry(
     first, last = (sf_values.get(by_key[k].sfField) or None for k in ("first_name", "last_name"))
     refresh_customers(db, sf, {mobile})  # reviewers compare the site visits on the other leads
     history = lead_approvals.customer_leads(db, sf, mobile)
+    # Booked any time, or a site visit done recently, in any project: nobody can bring this customer as a new lead.
+    # The broker isn't told why, nor by whom.
+    closed = lead_approvals.closed_to_new_leads(history)
+    if closed:
+        _, until = closed
+        again = f" You can submit them again from {until.astimezone(lead_approvals.IST).strftime('%d %b %Y')}." if until else ""
+        raise HTTPException(409, f"This customer is already registered with Ambuja Neotia.{again}")
     locked = lead_approvals.lock(history)
     if locked:
         newest, until = locked

@@ -472,10 +472,10 @@ def _three_brokers(client, mail, sf):
     brokers = {n: bearer(broker_token(client, mail, f"contact@{n}.in")) for n in ("abcbroker", "primenestrealtors", "skylinerealty", "urbankeypartners")}
     abc = approved_lead(client, brokers["abcbroker"], LEAD)
     prime = approved_lead(client, brokers["primenestrealtors"], LEAD)
-    _visit(sf, abc, "Visit Done", "2026-11-20")
-    _visit(sf, prime, "Visit Done", "2026-11-12")
+    _visit(sf, abc, "Visit Done", "2026-09-20")
+    _visit(sf, prime, "Visit Done", "2026-09-12")
     mail.sent.clear()
-    sky = submit(client, brokers["skylinerealty"], site_visit_date="2026-11-01").json()["id"]  # asked for, not a visit
+    sky = submit(client, brokers["skylinerealty"], site_visit_date="2026-09-01").json()["id"]  # asked for, not a visit
     urban = submit(client, brokers["urbankeypartners"], project="a0P001").json()["id"]
     return brokers, abc, prime, sky, urban
 
@@ -487,10 +487,10 @@ def test_all_linked_leads_are_shown_with_the_first_site_visit_on_top(client, mai
     for req_id in (sky, urban):
         linked = rows[req_id]["Linked_Leads"]
         assert {d["id"] for d in linked} == {abc, prime, sky, urban}
-        assert linked[0]["id"] == prime and linked[0]["first"] == "done" and linked[0]["visit"] == {"state": "done", "date": "2026-11-12"}
+        assert linked[0]["id"] == prime and linked[0]["first"] == "done" and linked[0]["visit"] == {"state": "done", "date": "2026-09-12"}
         assert [d["id"] for d in linked if d["first"]] == [prime] and [d["id"] for d in linked if d["current"]] == [req_id]
     text = admin_emails(mail)[-1]["text"]
-    assert "4 leads for this customer. Prime Nest Realtors had the first site visit (Done on 12 Nov 2026)." in text
+    assert "4 leads for this customer. Prime Nest Realtors had the first site visit (Done on 12 Sep 2026)." in text
     assert text.index("[FIRST SITE VISIT]") < text.index("[THIS LEAD]")
 
 
@@ -586,3 +586,36 @@ def test_first_visit_rules():
     assert order[0]["id"] == "done" and [d["first"] for d in order] == ["done", None, None]
     none_done = _in_visit_order([item("b", "planned", "2030-01-09"), item("a", "requested", "2030-01-02"), item("r", "requested", "2020-01-01", active=False)])
     assert none_done[0]["id"] == "a" and none_done[0]["first"] == "date" and none_done[-1]["id"] == "r"
+
+
+def test_a_booked_customer_cant_be_submitted_again_for_any_project(client, mail, sf):
+    abc = bearer(broker_token(client, mail, ABC_EMAIL))
+    lead_id = approved_lead(client, abc, LEAD)
+    _visit(sf, lead_id, "Booked", "2025-01-10")  # long ago: a booking blocks for good
+    skyline = bearer(broker_token(client, mail, SKYLINE_EMAIL))
+    for broker, project in ((skyline, PROJECT), (skyline, "a0P001"), (abc, "a0P001")):
+        res = submit(client, broker, project=project)
+        assert res.status_code == 409 and res.json()["message"] == "This customer is already registered with Ambuja Neotia."
+        assert "ABC" not in res.text and lead_id not in res.text
+    _visit(sf, lead_id, "Booking Cancelled", "2025-01-10")  # a cancelled booking doesn't count, nor a visit long ago
+    assert submit(client, skyline).status_code == 201
+
+
+def test_a_recent_site_visit_blocks_new_leads_for_30_days(client, mail, sf, monkeypatch):
+    abc = bearer(broker_token(client, mail, ABC_EMAIL))
+    skyline = bearer(broker_token(client, mail, SKYLINE_EMAIL))
+    lead_id = approved_lead(client, abc, LEAD)
+    visited = (utcnow() - timedelta(days=10)).astimezone(IST).date()
+    _visit(sf, lead_id, "Visit Done", visited.isoformat())
+    res = submit(client, skyline, project="a0P001")
+    again = (visited + timedelta(days=30)).strftime("%d %b %Y")
+    assert res.status_code == 409 and f"You can submit them again from {again}." in res.json()["message"]
+    assert client.get("/admin/lead-requests", headers=bearer(admin_token(client))).json()["records"] == []
+
+    # Only a visit that was done counts; a planned one doesn't.
+    _visit(sf, lead_id, "Visit Confirmed", (utcnow() + timedelta(days=2)).date().isoformat())
+    assert submit(client, skyline).status_code == 201
+
+    monkeypatch.setattr(get_settings(), "lead_block_after_visit_days", 0)  # switched off
+    _visit(sf, lead_id, "Visit Done", visited.isoformat())
+    assert submit(client, bearer(broker_token(client, mail, "contact@primenestrealtors.in"))).status_code == 201
