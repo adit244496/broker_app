@@ -317,10 +317,16 @@ def request_otp(
             mobile_sender.send_code(body.mobile, code)
         else:
             send_login_code(mailer, to, partner.get("Name") or "Partner", code, settings.otp_ttl_seconds // 60)
-    except (CodeNotSent, EmailError) as e:
+    except CodeNotSent as e:
+        if not settings.test_login_codes_in_log:
+            db.rollback()  # never keep a code the broker didn't receive
+            what = {"sms": "SMS", "whatsapp": "WhatsApp message"}[e.channel]
+            raise HTTPException(502, f"We couldn't send the {what}. Please try again shortly.") from None
+        # Testing switch: the SMS/WhatsApp account isn't working yet, so the code is read from this log instead.
+        log.warning("TEST login code for %s: %s (%s failed; TEST_LOGIN_CODES_IN_LOG is on)", to, code, e.channel)
+    except EmailError as e:
         db.rollback()  # never keep a code the broker didn't receive
-        what = {"sms": "SMS", "whatsapp": "WhatsApp message"}[e.channel] if isinstance(e, CodeNotSent) else "email"
-        raise HTTPException(502, f"We couldn't send the {what}. Please try again shortly.") from None
+        raise HTTPException(502, "We couldn't send the email. Please try again shortly.") from None
     db.commit()
     console = mobile_sender.console if body.mobile else isinstance(mailer, ConsoleEmail)
     if settings.log_login_codes and settings.environment == "development" and not console:

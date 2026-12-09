@@ -69,6 +69,21 @@ def test_failed_sms_keeps_no_code(client, sms):
     assert res.status_code == 400 and "expired" in res.json()["message"]
 
 
+def test_failed_sms_code_goes_to_the_log_while_testing(client, sms, monkeypatch, caplog):
+    """TEST_LOGIN_CODES_IN_LOG: a saved SMS account that Gupshup refuses mustn't block testing the app."""
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "test_login_codes_in_log", True)
+    sms.fail = True
+    with caplog.at_level("WARNING", logger="broker_app.auth"):
+        res = client.post("/auth/otp/request", json={"mobile": ABC_MOBILE})
+    assert res.status_code == 200, res.text
+    line = next(r.getMessage() for r in caplog.records if "TEST login code" in r.getMessage())
+    code = line.split(": ")[1].split(" ")[0]
+    res = client.post("/auth/otp/verify", json={"mobile": ABC_MOBILE, "otp": code})
+    assert res.status_code == 200, res.text
+
+
 def test_codes_per_hour_are_capped(client, sms):
     for _ in range(5):
         assert client.post("/auth/otp/request", json={"mobile": ABC_MOBILE}).status_code == 200
