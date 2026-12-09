@@ -24,7 +24,7 @@ from html import escape
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app import lead_form, lead_store, sales_managers
+from app import lead_form, lead_store, privacy, sales_managers
 from app.config import get_settings
 from app.db import as_utc, utcnow
 from app.metrics import OPPORTUNITY_VISIT_DONE, is_booked, visit_stage
@@ -314,7 +314,7 @@ def is_duplicate(linked: list[dict]) -> bool:
 def admin_record(db: Session, req: LeadRequest, linked: list[dict] | None = None) -> Record:
     """as_enquiry plus what only reviewers may see. `linked`: customer_leads (left out once decided)."""
     return {
-        **as_enquiry(req),
+        **privacy.masked_lead(as_enquiry(req), privacy.phone_fields(db)),
         "Approval_Decided_By": req.decided_by,
         "Lead_Id": req.lead_id,
         "Sync_Error": req.sync_error,
@@ -506,7 +506,10 @@ def show_date(value: str | None) -> str:
 
 
 def display_rows(db: Session, req: LeadRequest) -> list[tuple[str, str]]:
-    """Everything about the submission: each lead form field (also the ones left empty) and the broker's details."""
+    """
+    Everything about the submission: each lead form field (also the ones left empty) and the broker's details. For
+    reviewers (portal, review page, emails), so the customer's phone numbers are masked.
+    """
     values = json.loads(req.fields)
     rows: list[tuple[str, str]] = []
     for f in lead_form.load(db):
@@ -515,7 +518,8 @@ def display_rows(db: Session, req: LeadRequest) -> list[tuple[str, str]]:
             if f.enabled:
                 rows.append((f.label, "Not provided"))
             continue
-        rows.append((f.label, show_date(str(value)) if f.type == "date" else str(value)))
+        shown = show_date(str(value)) if f.type == "date" else privacy.mask_mobile(str(value)) if f.type == "phone" else str(value)
+        rows.append((f.label, shown))
     partner = db.get(PartnerRecord, req.partner_id)
     rows.append(("Channel Partner", req.partner_name or (partner.name if partner else None) or req.partner_id))
     if partner:

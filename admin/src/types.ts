@@ -86,7 +86,10 @@ export interface Enquiry {
   enquiryNumber?: string;
   firstName: string;
   lastName: string;
+  /** Masked for the portal, e.g. 98XXXXXX45: admins and sales managers never see a customer's full number. */
   mobile: string;
+  /** The same for every lead of one customer (from the full number), to group them without showing it. */
+  customerKey?: string;
   email?: string;
   projectId: string;
   projectName?: string;

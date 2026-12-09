@@ -14,7 +14,7 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from app import account_form, lead_approvals, lead_form, lead_rules, project_content, rera, sales_managers, status_visibility
+from app import account_form, lead_approvals, lead_form, lead_rules, privacy, project_content, rera, sales_managers, status_visibility
 from app.deps import Broker, Db, Salesforce
 from app.email_settings import get_email
 from app.lead_refresh import refresh_customers, refresh_partner
@@ -171,7 +171,7 @@ def create_enquiry(
         managers = [(m.name, m.email) for m in sales_managers.by_project(db).get(project_id, [])]
         if managers:
             tasks.add_task(lead_approvals.send_lock_alert, mailer, managers, broker=(partner.name if partner else None) or ctx.account_id,
-                           customer=" ".join(str(x) for x in (first, last) if x), mobile=mobile, project=project.get("Name"), until=until, history=history)
+                           customer=" ".join(str(x) for x in (first, last) if x), mobile=privacy.mask_mobile(mobile), project=project.get("Name"), until=until, history=history)
         own = newest["partnerId"] == ctx.account_id
         message = "You have already submitted this customer." if own else "This customer is already registered with Ambuja Neotia."
         # Returned, not raised: background tasks (the email) only run with a returned response.

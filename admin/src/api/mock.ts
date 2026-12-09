@@ -329,6 +329,15 @@ const statusView = (): StatusVisibility => ({
   updatedBy: statusesUpdated.by,
 });
 
+/** As the server does: reviewers see 98XXXXXX45, and a key to group one customer's leads. */
+const maskMobile = (m: string) => {
+  const d = m.replace(/\D/g, '').slice(-10);
+  return d.length < 6 ? 'X'.repeat(d.length) : `${d.slice(0, 2)}${'X'.repeat(d.length - 4)}${d.slice(-2)}`;
+};
+function masked<T extends { mobile: string; customerKey?: string }>(r: T): T {
+  return { ...r, mobile: maskMobile(r.mobile), customerKey: r.mobile.replace(/\D/g, '').slice(-10) };
+}
+
 let leadRules: LeadRules = { blockAfterVisitDays: 30 };
 
 let whatsappSettings: WhatsAppSettings = {
@@ -499,7 +508,7 @@ export const mock = {
           [`${e.firstName} ${e.lastName}`, e.mobile, e.enquiryNumber ?? '', e.brokerName ?? ''].some((x) =>
             x.toLowerCase().includes(needle),
           )),
-    );
+    ).map(masked);
   },
 
   async getEmailSettings(): Promise<EmailSettings> {
@@ -855,7 +864,7 @@ export const mock = {
   async listLeadRequests(status: LeadRequestStatus | ''): Promise<LeadRequest[]> {
     await delay();
     requireAdmin();
-    return leadRequests.filter((r) => !status || r.approvalStatus === status).map((r) => ({ ...r }));
+    return leadRequests.filter((r) => !status || r.approvalStatus === status).map(masked);
   },
 
   async approveLeadRequest(id: string, acceptDuplicate: boolean, rejectOthers: boolean): Promise<number> {

@@ -73,6 +73,7 @@ export const enquiryFromSf = (r: SfRecord): Enquiry => ({
   firstName: r.FirstName ?? r.First_Name__c,
   lastName: r.LastName ?? r.Last_Name__c,
   mobile: r.MobilePhone ?? r.Mobile__c,
+  customerKey: r.Customer_Key ?? undefined,
   email: r.Email ?? r.Email__c,
   projectId: r.Project__c,
   projectName: r.Project__r?.Name,

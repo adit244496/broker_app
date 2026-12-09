@@ -67,7 +67,8 @@ def test_email_has_every_detail(client, mail):
     [email] = admin_emails(mail)
     assert email["subject"] == "Lead approval needed: Asha Roy (Ambuja Neotia Riverside)"
     text = email["text"]
-    for part in ("Asha", "Roy", "9876501234", "asha.roy@example.com", "Ambuja Neotia Riverside", "20 Dec 2026", "12 Lake Road, Kolkata",
+    assert "9876501234" not in text  # reviewers see the customer's number masked
+    for part in ("Asha", "Roy", "98XXXXXX34", "asha.roy@example.com", "Ambuja Neotia Riverside", "20 Dec 2026", "12 Lake Road, Kolkata",
                  "Channel Partner: ABC Broker", "Channel Partner mobile: 9830012345", f"Channel Partner email: {ABC_EMAIL}", "Submitted on: ",
                  f"Request no.: {req_id}"):
         assert part in text, part
@@ -379,7 +380,7 @@ def test_with_a_lock_nobody_can_submit_the_customer_again_for_that_long(client, 
     assert own.status_code == 409 and "You have already submitted this customer" in own.json()["message"]
     # The project's sales managers hear of it; nothing is waiting for approval.
     alert = mail.sent[0]
-    assert alert["to"] == MANAGERS[0]["email"] and alert["subject"] == "Duplicate lead blocked: Asha Roy (9876501234)"
+    assert alert["to"] == MANAGERS[0]["email"] and alert["subject"] == "Duplicate lead blocked: Asha Roy (98XXXXXX34)" and "9876501234" not in alert["text"]
     assert "Skyline Realty tried to submit" in alert["text"] and "Channel Partner: ABC Broker" in alert["text"]
     assert client.get("/admin/lead-requests", headers=admin).json()["records"] == []
 
@@ -631,3 +632,24 @@ def test_a_recent_site_visit_blocks_new_leads_for_the_days_admins_set(client, ma
 
     for bad in (-1, 366, "soon"):
         assert client.put("/admin/settings/lead-rules", json={"blockAfterVisitDays": bad}, headers=admin).status_code == 422
+
+
+def test_reviewers_only_see_masked_customer_mobiles(client, mail):
+    admin = bearer(admin_token(client))
+    abc = bearer(broker_token(client, mail, ABC_EMAIL))
+    lead_id = approved_lead(client, abc, LEAD)
+    submit(client, bearer(broker_token(client, mail, SKYLINE_EMAIL)))  # same customer, waiting
+
+    leads = client.get("/admin/enquiries", params={"search": "9876501234"}, headers=admin)  # search by the full number
+    [lead] = [e for e in leads.json()["records"] if e["Id"] == lead_id]
+    assert lead["MobilePhone"] == "98XXXXXX34" and "9876501234" not in leads.text
+
+    requests = client.get("/admin/lead-requests", headers=admin)
+    [req] = requests.json()["records"]
+    assert req["MobilePhone"] == "98XXXXXX34" and "9876501234" not in requests.text
+    assert {"label": "Mobile", "value": "98XXXXXX34"} in req["Details"]
+    assert req["Customer_Key"] == lead["Customer_Key"] and len(req["Customer_Key"]) == 16  # groups duplicates
+
+    # The broker still sees their own customer's number in the app.
+    mine = client.get("/enquiries", headers=abc).json()["records"]
+    assert any(e["MobilePhone"] == "9876501234" for e in mine)

@@ -38,7 +38,9 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
 
   // A customer with several leads is decided as one; those come first. The rest one by one, as they came.
   const groups = new Map<string, LeadRequest[]>();
-  for (const r of rows) if (r.isDuplicate) groups.set(r.mobile, [...(groups.get(r.mobile) ?? []), r]);
+  // By customer key: masked numbers of two different customers can look the same.
+  const key = (r: LeadRequest) => r.customerKey ?? r.mobile;
+  for (const r of rows) if (r.isDuplicate) groups.set(key(r), [...(groups.get(key(r)) ?? []), r]);
   const singles = rows.filter((r) => !r.isDuplicate);
 
   /** `action` returns the message to show. */
@@ -126,7 +128,7 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
       {[...groups.values()].map((group) => {
         const inGroup = group.find((r) => r.id === rejecting);
         return (
-          <div key={group[0]!.mobile}>
+          <div key={key(group[0]!)}>
             <DuplicateGroup requests={group} manager={user?.role === 'sales_manager'} busy={!!busy} onSettle={(s) => settle(group, s)} onReject={startReject} />
             {inGroup ? rejectForm(inGroup) : null}
           </div>
