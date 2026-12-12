@@ -109,6 +109,7 @@ export const enquiryFromSf = (r: SfRecord): Enquiry => ({
   rejectionReason: r.Rejection_Reason ?? undefined,
   brokerId: r.Channel_Partner__c,
   brokerName: r.Channel_Partner__r?.Name,
+  brokerage: r.Brokerage ?? undefined,
   status: r.Status ?? r.Status__c ?? 'New',
   createdDate: r.CreatedDate,
   lastModifiedDate: r.LastModifiedDate,

@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { dashboardApi } from '@/api/services';
+import { brokerageApi, dashboardApi } from '@/api/services';
 import { useAuth } from '@/auth/AuthContext';
+import { BrokerageSummaryCard } from '@/components/Brokerage';
 import { BrandLogo, Button, Card, ErrorState, Loading, OpportunityBadge, SectionTitle, StageBadge } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
 import { useRefreshWhenShown } from '@/hooks/useRefreshWhenShown';
@@ -15,10 +16,15 @@ import { useLeadsLink } from './LeadsLink';
 export function DashboardTab() {
   const router = useRouter();
   const summary = useAsync(() => dashboardApi.getSummary());
+  // Shown once there is a booking. Its failure doesn't stop the dashboard.
+  const brokerage = useAsync(() => brokerageApi.list());
   const { user } = useAuth();
   const { openLeads } = useLeadsLink();
 
-  useRefreshWhenShown(summary.silentReload, 'dashboard');
+  useRefreshWhenShown(() => {
+    summary.silentReload();
+    brokerage.silentReload();
+  }, 'dashboard');
 
   if (summary.loading && !summary.data) return <Loading />;
   if (summary.error && !summary.data) return <ErrorState message={summary.error} onRetry={summary.reload} />;
@@ -44,7 +50,15 @@ export function DashboardTab() {
   return (
     <ScrollView
       contentContainerStyle={{ padding: spacing.lg, paddingBottom: TAB_BAR_HEIGHT + 48 }}
-      refreshControl={<RefreshControl refreshing={summary.refreshing} onRefresh={summary.refresh} />}
+      refreshControl={
+        <RefreshControl
+          refreshing={summary.refreshing}
+          onRefresh={() => {
+            summary.refresh();
+            brokerage.silentReload();
+          }}
+        />
+      }
     >
       <BrandLogo style={{ marginBottom: spacing.lg }} />
       <Text style={styles.hello}>Hello{user ? `, ${user.name}` : ''} 👋</Text>
@@ -70,6 +84,10 @@ export function DashboardTab() {
           </Card>
         ))}
       </View>
+
+      {brokerage.data?.summary.bookings ? (
+        <BrokerageSummaryCard summary={brokerage.data.summary} onPress={() => router.push('/brokerage')} />
+      ) : null}
 
       <View style={styles.actions}>
         <Button title="Create New Lead" icon="add-circle" disabled={!!d.reraPending} style={{ flex: 1 }} onPress={() => router.push('/enquiries/new')} />

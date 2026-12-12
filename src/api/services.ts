@@ -6,6 +6,8 @@ import { File } from 'expo-file-system';
 import { describeLoginId, isMobileId, type LoginId } from '@/auth/loginId';
 import { env } from '@/config/env';
 import type {
+  Brokerage,
+  BrokerageSummary,
   Enquiry,
   AccountForm,
   PickedDocument,
@@ -122,6 +124,14 @@ export const dashboardApi = {
 };
 
 // ---------- Enquiries ----------
+
+/** Brokerage on the broker's bookings. Amounts only: payments are made outside the app. */
+export const brokerageApi = {
+  async list(): Promise<{ summary: BrokerageSummary; records: Brokerage[] }> {
+    if (env.useMock) return mock.listBrokerage();
+    return request(endpoints.brokerage());
+  },
+};
 
 export const enquiryApi = {
   async list(search?: string) {

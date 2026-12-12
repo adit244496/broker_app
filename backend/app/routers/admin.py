@@ -17,7 +17,7 @@ from app.notify import PushSender, get_push
 from app.project_access import Access, access_by_project, set_access
 from app.project_media import MediaError, as_json as media_json, media_by_project, remove_image, save_image, set_videos
 from app.ratelimit import admin_login_limit
-from app import account_form, broker_documents, lead_approvals, metrics, privacy, project_content, registrations, rera, sales_managers
+from app import account_form, broker_documents, brokerage, lead_approvals, metrics, privacy, project_content, registrations, rera, sales_managers
 from app.reviews import NotPending, decide, get_record
 from app.salesforce.base import ACTIVE, APPROVED, PENDING, Record, SalesforceNotConnected
 from app.security import hash_password, new_token, verify_password
@@ -405,6 +405,7 @@ def list_projects(ctx: Reviewer, db: Db, sf: Salesforce):
     access = access_by_project(db)
     media = media_by_project(db)
     managers = sales_managers.by_project(db)
+    terms = brokerage.all_terms(db)
     return {
         "records": [
             {
@@ -416,6 +417,7 @@ def list_projects(ctx: Reviewer, db: Db, sf: Salesforce):
                 "media": {**media_json(media.get(p["Id"])), "salesforceImageUrl": p.get("Cover_Image_URL__c")},
                 # They run the project: approve its leads, as every admin can, and upload its content.
                 "salesManagers": [sales_managers.as_json(m) for m in managers.get(p["Id"], [])],
+                "brokerage": brokerage.terms_json(terms.get(p["Id"])),
             }
             for p in sf.list_projects()
             if mine is None or p["Id"] in mine

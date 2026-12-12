@@ -62,6 +62,7 @@ Errors are always `{ "message": "..." }`. Bearer tokens come from the login endp
 | broker | `GET /me`, `GET /dashboard/summary` | |
 | broker | `GET /enquiries`, `GET /enquiries/{id}`, `GET /enquiries/{id}/status-history`, `POST /enquiries` | Leads (the paths keep their old name). Always the caller's own; another broker's id → 404; `Channel_Partner__c` set from the session. `POST` → `pendingApproval: true`: the lead waits for approval (see below), duplicates included |
 | broker | `GET /projects`, `GET /projects/{id}` | |
+| broker | `GET /brokerage` | `{ summary, records }`: brokerage on the caller's bookings (see "Brokerage"); `GET /enquiries/{id}` carries the lead's as `Brokerage` |
 | public | `POST /admin/auth/login` | `{ email, password }` → `{ token, user }`; 5 failures lock for 15 min |
 | admin | `POST /admin/auth/logout` | |
 | admin | `GET /admin/overview?from=`, `GET /admin/brokers?status=&search=&from=`, `GET /admin/brokers/{id}` | metrics are computed here from Salesforce data |
@@ -72,6 +73,9 @@ Errors are always `{ "message": "..." }`. Bearer tokens come from the login endp
 | admin | `PUT /admin/projects/{id}/media/icon` or `/cover` (multipart `file`), `DELETE` the same | PNG/JPG/WebP checked by content; icon ≤ 1 MB, cover ≤ 5 MB. Served at `/media/<random>.png`. Audited |
 | admin | `PUT /admin/projects/{id}/videos` | `{ videos: [{ title, url }] }`, https links, up to 10; YouTube links get a thumbnail |
 | admin | `PUT /admin/projects/{id}/access` | `{ restricted, brokerIds }`. `restricted: false` = every broker (the default); `true` = only `brokerIds` (none = hidden from all). Audited |
+| admin, sales manager | `GET /admin/brokerage?status=all\|on_hold\|released\|pending\|cancelled&projectId=` | bookings with their brokerage; sales managers get their projects only |
+| admin, sales manager | `POST /admin/brokerage/{leadId}/release` | releases the held part (409 if nothing is held or the booking was cancelled); pushes "Brokerage released" to the broker. Audited |
+| admin, sales manager | `PUT /admin/projects/{id}/brokerage` | `{ brokeragePercent?, withdrawablePercent? }` (0–100, 2 decimals). Only admins send `brokeragePercent` (403 for sales managers). Audited |
 | Salesforce | `POST /webhooks/salesforce/partner-updated` | see below |
 | Salesforce | `POST /webhooks/salesforce/lead-updated` | a lead's status changed; see below |
 
@@ -190,7 +194,7 @@ sent, `leadId` and `status` are optional (empty strings count as not sent; a mis
 an update may name only the Opportunity (we store it the first time it's sent with the lead). Stage names are matched
 without regard to capitalisation; `siteVisitDate` (the Lead's Site Visit Date, `New_Site_Visit_Date__c`: `YYYY-MM-DD`
 or an ISO 8601 date-time; left out = unchanged),
-`changedAt` (ISO 8601) and `changedBy` are optional. A new visit date with the same status counts as a change. `status` is always the Lead Status; once converted, `opportunityStage` carries the Opportunity's Stage (StageName, a
+`changedAt` (ISO 8601) and `changedBy` are optional; times without a zone are GMT, as Salesforce sends them. `bookingAmount` (whole rupees, may be null) comes with a booked stage (see "Brokerage"); the answer then has `booking` set to the booking's brokerage status. A new visit date with the same status counts as a change. `status` is always the Lead Status; once converted, `opportunityStage` carries the Opportunity's Stage (StageName, a
 separate picklist: Site Visit, Visit Confirmed, Visit Done, Revisit, Booked, Closed Won, ...), stored next to it (left
 out = unchanged). With a stage, it decides the visit split: Site Visit / Visit Confirmed = confirmed, Visit Done or any
 later stage = done. The newest update by `changedAt` wins: an older one
@@ -227,6 +231,24 @@ leads whose Opportunity stage is Booked or Closed Won (Booking Cancelled doesn't
 4. When approving, the reviewer can suggest another site visit date. Salesforce is given that date if the form's site visit
    date has an endpoint key; our copy keeps the broker's date with it, and the broker is told.
 5. Rejecting needs a reason, which the broker sees. The lead never reaches Salesforce.
+
+## Brokerage
+
+A broker earns brokerage on each booking: the project's **brokerage %** of the booking amount. Once booked, they can
+withdraw the project's **withdrawable %** of it (default 90%); the rest is **on hold** until an admin or one of the
+project's sales managers releases it (portal → Brokerage). The app only shows the amounts; payments are made outside it.
+
+- **Terms per project** (portal → Projects → Brokerage): admins set the brokerage %; admins and the project's sales
+  managers set the withdrawable %. Stored in `project_brokerage` (basis points).
+- **Locked at booking**: a booking (`bookings` table, one per lead) keeps the terms in force when it was booked. A
+  booking made before its project had a brokerage % takes the first one set.
+- **Booking amount**: `bookingAmount` (`Booking_Amount__c`, whole rupees) from the lead-updated webhook or from
+  `GET /v1/broker-app/opportunities`. It is the unit's total price, sent once and never changed by Salesforce: we store the first amount received and ignore any later value, so a booking's brokerage never moves.
+- **Booked** = Opportunity stage Booked or Closed Won. **Booking Cancelled** stage: nothing more is withdrawable (shown
+  as cancelled); any amount already paid is recovered outside the app. Leads booked before this existed get their
+  booking the next time the broker's leads refresh.
+- Amounts are worked out in paise: brokerage = amount × % rounded to the paisa; withdrawable = brokerage × withdrawable
+  % rounded; on hold = the rest.
 
 ## Lead form
 

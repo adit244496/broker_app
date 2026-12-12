@@ -11,7 +11,7 @@ from app.config import get_settings
 from app.db import Base, SessionLocal, add_missing_columns, engine
 from app.project_media import media_dir
 from app.sales_managers import merge_contacts
-from app.routers import admin, auth, broker, dev, hod, lead_review, settings as settings_router, sms_reports, webhooks
+from app.routers import admin, auth, broker, brokerage, dev, hod, lead_review, settings as settings_router, sms_reports, webhooks
 from app.salesforce.base import SalesforceError, SalesforceNotConnected
 
 log = logging.getLogger("broker_app")
@@ -86,6 +86,7 @@ def create_app() -> FastAPI:
 
     app.include_router(auth.router)
     app.include_router(broker.router)
+    app.include_router(brokerage.router)
     app.include_router(admin.router)
     app.include_router(settings_router.router)
     app.include_router(hod.router, prefix="/broker-review")

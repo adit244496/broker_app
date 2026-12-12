@@ -11,6 +11,15 @@ export function formatDate(iso?: string, withTime = false) {
   return `${date}, ${h}:${m} ${d.getHours() < 12 ? 'am' : 'pm'}`;
 }
 
+/** "₹1,25,000" or "₹21,604.92": Indian grouping, paise only when there are some. */
+export function formatRupees(n?: number | null) {
+  if (n == null) return '—';
+  const [whole, paise] = Math.abs(n).toFixed(2).split('.');
+  // Last three digits, then pairs: 1,23,45,678. Done by hand: Hermes' Intl may lack en-IN grouping.
+  const grouped = whole!.length > 3 ? whole!.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',') + ',' + whole!.slice(-3) : whole;
+  return `${n < 0 ? '-' : ''}₹${grouped}${paise === '00' ? '' : `.${paise}`}`;
+}
+
 export function initials(name: string) {
   return name
     .split(/\s+/)

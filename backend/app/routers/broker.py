@@ -14,7 +14,7 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from app import account_form, lead_approvals, lead_form, lead_rules, privacy, project_content, rera, sales_managers, status_visibility
+from app import account_form, brokerage, lead_approvals, lead_form, lead_rules, privacy, project_content, rera, sales_managers, status_visibility
 from app.deps import Broker, Db, Salesforce
 from app.email_settings import get_email
 from app.lead_refresh import refresh_customers, refresh_partner
@@ -95,7 +95,11 @@ def get_enquiry(enquiry_id: str, ctx: Broker, db: Db, sf: Salesforce):
     if lead_approvals.is_request_id(enquiry_id):
         return lead_approvals.as_enquiry(_own_request(db, ctx, enquiry_id))
     refresh_partner(db, sf, ctx.account_id)
-    return status_visibility.annotate(db, [_own_enquiry(sf, ctx, enquiry_id)])[0]
+    record = status_visibility.annotate(db, [_own_enquiry(sf, ctx, enquiry_id)])[0]
+    booking = brokerage.for_lead(db, enquiry_id)
+    if booking:
+        booking.pop("partnerName", None)
+    return {**record, "Brokerage": booking}
 
 
 @router.get("/enquiries/{enquiry_id}/status-history")

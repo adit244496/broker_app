@@ -36,6 +36,10 @@ import type {
   ProjectContent,
   ProjectManager,
   SalesManager,
+  BrokerageFilter,
+  BrokerageRecord,
+  BrokerageSummary,
+  BrokerageTerms,
 } from '@/types';
 import { ENQUIRY_STATUSES } from '@/types';
 import { countsAsSiteVisit, isOpen } from '@/utils/metrics';
@@ -62,6 +66,64 @@ const projects: (ProjectRef & { location: string })[] = [
   { id: 'a0P003', name: 'Neotia Greens', location: 'Rajarhat, New Town' },
   { id: 'a0P004', name: 'Ecostation Residences', location: 'Sector V, Salt Lake' },
 ];
+// Brokerage terms per project (percent). Missing = no rate yet, 90% withdrawable.
+const brokerageTerms = new Map<string, { brokeragePercent: number | null; withdrawablePercent: number }>([
+  ['a0P001', { brokeragePercent: 2, withdrawablePercent: 90 }],
+  ['a0P002', { brokeragePercent: 1.5, withdrawablePercent: 90 }],
+]);
+const termsOf = (id: string): BrokerageTerms => {
+  const t = brokerageTerms.get(id) ?? { brokeragePercent: null, withdrawablePercent: 90 };
+  return { ...t, holdPercent: 100 - t.withdrawablePercent, updatedBy: t.brokeragePercent == null ? null : 'Admin', updatedAt: null };
+};
+// Demo bookings: amount and terms locked when booked.
+type MockBooking = { leadId: string; customer: string; projectId: string; partnerId: string; bookedAt: string; amount: number | null; rate: number | null; release: number; releasedBy?: string; releasedAt?: string; cancelledAt?: string };
+const mockBookings: MockBooking[] = [
+  { leadId: '00QB1', customer: 'Asha Roy', projectId: 'a0P001', partnerId: '001A1', bookedAt: new Date(Date.now() - 12 * 86400000).toISOString(), amount: 12_500_000, rate: 2, release: 90 },
+  { leadId: '00QB2', customer: 'Rohan Dutta', projectId: 'a0P002', partnerId: '001A2', bookedAt: new Date(Date.now() - 40 * 86400000).toISOString(), amount: 8_400_000, rate: 1.5, release: 90, releasedBy: 'Admin', releasedAt: new Date(Date.now() - 5 * 86400000).toISOString() },
+  { leadId: '00QB3', customer: 'Meera Sen', projectId: 'a0P003', partnerId: '001A1', bookedAt: new Date(Date.now() - 3 * 86400000).toISOString(), amount: 6_000_000, rate: null, release: 90 },
+  { leadId: '00QB4', customer: 'Kunal Bose', projectId: 'a0P001', partnerId: '001A3', bookedAt: new Date(Date.now() - 1 * 86400000).toISOString(), amount: null, rate: 2, release: 90 },
+];
+const paise = (rupees: number) => Math.round(rupees * 100);
+function bookingRecord(b: MockBooking): BrokerageRecord {
+  const status = b.cancelledAt ? 'cancelled' : b.amount == null ? 'awaiting_amount' : b.rate == null ? 'awaiting_rate' : b.releasedAt ? 'released' : 'on_hold';
+  const total = b.amount != null && b.rate != null ? Math.round(paise(b.amount) * b.rate / 100) : 0;
+  const first = Math.round((total * b.release) / 100);
+  const withdrawable = status === 'cancelled' ? 0 : status === 'released' ? total : first;
+  const onHold = status === 'on_hold' ? total - first : 0;
+  return {
+    leadId: b.leadId,
+    opportunityId: null,
+    customer: b.customer,
+    projectId: b.projectId,
+    projectName: projects.find((p) => p.id === b.projectId)?.name,
+    partnerId: b.partnerId,
+    partnerName: brokers.find((x) => x.id === b.partnerId)?.accountName,
+    bookedAt: b.bookedAt,
+    bookingAmount: b.amount,
+    brokeragePercent: b.rate,
+    withdrawablePercent: b.rate == null ? null : b.release,
+    status,
+    brokerage: b.amount != null && b.rate != null ? total / 100 : null,
+    withdrawable: withdrawable / 100,
+    onHold: onHold / 100,
+    holdReleasedAt: b.releasedAt ?? null,
+    holdReleasedBy: b.releasedBy ?? null,
+    cancelledAt: b.cancelledAt ?? null,
+  };
+}
+function brokerageSummary(rows: BrokerageRecord[]): BrokerageSummary {
+  const live = rows.filter((r) => r.status === 'on_hold' || r.status === 'released');
+  const sum = (k: 'brokerage' | 'withdrawable' | 'onHold') => live.reduce((a, r) => a + (r[k] ?? 0), 0);
+  return {
+    bookings: rows.length,
+    totalBrokerage: sum('brokerage'),
+    withdrawable: sum('withdrawable'),
+    onHold: sum('onHold'),
+    pending: rows.filter((r) => r.status === 'awaiting_amount' || r.status === 'awaiting_rate').length,
+    cancelled: rows.filter((r) => r.status === 'cancelled').length,
+  };
+}
+
 // Admin's per-project visibility. Missing = all brokers. Neotia Greens starts limited to two brokers for the demo.
 const projectAccess = new Map<string, ProjectAccess>([['a0P003', { restricted: true, brokerIds: ['001A1', '001A2'] }]]);
 // Admin-added media. Uploaded images become blob: URLs in demo mode.
@@ -768,6 +830,7 @@ export const mock = {
         access: a ? { restricted: a.restricted, brokerIds: [...a.brokerIds] } : { restricted: false, brokerIds: [] },
         media: mediaFor(p.id),
         salesManagers: managersOf(p.id),
+        brokerage: termsOf(p.id),
       };
     });
   },
@@ -827,6 +890,41 @@ export const mock = {
       return { ...m, projectIds: managerIds.includes(m.id) ? [...others, id] : others };
     });
     return managersOf(id);
+  },
+
+  async setProjectBrokerage(id: string, terms: { brokeragePercent?: number; withdrawablePercent?: number }): Promise<BrokerageTerms> {
+    await delay(300);
+    requireAdmin();
+    const valid = (v?: number) => v == null || (v >= 0 && v <= 100 && Math.round(v * 100) === v * 100);
+    if (!valid(terms.brokeragePercent) || !valid(terms.withdrawablePercent)) throw new Error('Enter a percentage from 0 to 100, with at most 2 decimals.');
+    const was = termsOf(id);
+    const rate = terms.brokeragePercent ?? was.brokeragePercent;
+    brokerageTerms.set(id, { brokeragePercent: rate, withdrawablePercent: terms.withdrawablePercent ?? was.withdrawablePercent });
+    // Bookings made before the project had a rate take the first one.
+    for (const b of mockBookings) if (b.projectId === id && b.rate == null && rate != null) b.rate = rate;
+    return { ...termsOf(id), updatedBy: session?.user.name ?? 'Admin', updatedAt: new Date().toISOString() };
+  },
+
+  async listBrokerage(q: { status?: BrokerageFilter; projectId?: string }) {
+    await delay(250);
+    requireAdmin();
+    const all = mockBookings.map(bookingRecord).filter((r) => !q.projectId || r.projectId === q.projectId);
+    const pending = (r: BrokerageRecord) => r.status === 'awaiting_amount' || r.status === 'awaiting_rate';
+    const records = all
+      .filter((r) => !q.status || q.status === 'all' || (q.status === 'pending' ? pending(r) : r.status === q.status))
+      .sort((a, b) => b.bookedAt.localeCompare(a.bookedAt));
+    return { summary: brokerageSummary(records), records };
+  },
+
+  async releaseBrokerage(leadId: string): Promise<BrokerageRecord> {
+    await delay(300);
+    requireAdmin();
+    const b = mockBookings.find((x) => x.leadId === leadId);
+    if (!b) throw new Error('Booking not found');
+    if (bookingRecord(b).status !== 'on_hold') throw new Error('Nothing is on hold for this booking.');
+    b.releasedAt = new Date().toISOString();
+    b.releasedBy = session?.user.name ?? 'Admin';
+    return bookingRecord(b);
   },
 
   async listProjectContent(id: string): Promise<ProjectContent[]> {

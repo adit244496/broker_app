@@ -739,7 +739,7 @@ def test_opportunities_no_lead_points_to_are_passed_on_with_their_mobile(fake):
     extra = [l for l in leads if not l.get("leadId")]
     # 006C...01 has no mobile: nothing to match it by.
     assert extra == [{"leadId": None, "opportunityId": "006C1000000AAA03AA", "opportunityStage": "Site Visit",
-                      "mobile": "9876501234", "partnerId": PARTNER_ID}]
+                      "mobile": "9876501234", "partnerId": PARTNER_ID, "bookingAmount": None}]
 
 
 def test_opportunities_endpoint_down_still_returns_the_leads(fake):

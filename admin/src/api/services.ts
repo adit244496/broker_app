@@ -33,6 +33,10 @@ import type {
   ProjectContent,
   ProjectManager,
   SalesManager,
+  BrokerageFilter,
+  BrokerageRecord,
+  BrokerageSummary,
+  BrokerageTerms,
 } from '@/types';
 import { env, mediaUrl, request, requestFile } from './client';
 import { endpoints } from './endpoints';
@@ -277,6 +281,11 @@ export const projectApi = {
     if (env.useMock) return mock.setProjectManagers(id, managerIds);
     return (await request<{ salesManagers: ProjectManager[] }>(endpoints.projectSalesManagers(id), { method: 'PUT', body: { managerIds } })).salesManagers;
   },
+  /** Sales managers send only `withdrawablePercent`; the brokerage % is the admins'. Applies to bookings from now on. */
+  async setBrokerage(id: string, terms: { brokeragePercent?: number; withdrawablePercent?: number }): Promise<BrokerageTerms> {
+    if (env.useMock) return mock.setProjectBrokerage(id, terms);
+    return request<BrokerageTerms>(endpoints.projectBrokerage(id), { method: 'PUT', body: terms });
+  },
   /** Schemes, photos, documents and videos, newest first. */
   async listContent(id: string): Promise<ProjectContent[]> {
     if (env.useMock) return mock.listProjectContent(id);
@@ -331,5 +340,18 @@ export const leadRequestApi = {
       body: { reason, rejectOthers: !!keep, keptLeadId: keep?.leadId ?? null },
     });
     return res.othersRejected;
+  },
+};
+
+/** Brokerage on bookings, for the user's projects. */
+export const brokerageApi = {
+  async list(q: { status?: BrokerageFilter; projectId?: string } = {}): Promise<{ summary: BrokerageSummary; records: BrokerageRecord[] }> {
+    if (env.useMock) return mock.listBrokerage(q);
+    return request(endpoints.brokerage(), { query: { status: q.status === 'all' ? undefined : q.status, projectId: q.projectId || undefined } });
+  },
+  /** Lets the broker withdraw the held part too. The broker gets a notification. */
+  async release(leadId: string): Promise<BrokerageRecord> {
+    if (env.useMock) return mock.releaseBrokerage(leadId);
+    return request<BrokerageRecord>(endpoints.releaseBrokerage(leadId), { method: 'POST' });
   },
 };

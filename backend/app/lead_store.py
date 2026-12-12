@@ -110,16 +110,25 @@ def apply_salesforce_statuses(db: Session, leads: list[Record]) -> int:
         stage = _text(_pick(lead, "opportunityStage", "stageName", "opportunityStageName"))
         if not row or not (status or row.status):
             continue
-        if (
+        unchanged = (
             (not status or row.status == status)
             and (not opportunity_id or row.opportunity_id == opportunity_id)
             and (visit is None or row.site_visit_date == visit)
             and (stage is None or row.opportunity_stage == stage)
-        ):
-            continue
-        if record_status(db, row, status, None, "Salesforce", visit, opportunity_id, stage):
+        )
+        if not unchanged and record_status(db, row, status, None, "Salesforce", visit, opportunity_id, stage):
+            changed += 1
+        if _observe_booking(db, row, lead.get("bookingAmount")):
             changed += 1
     return changed
+
+
+def _observe_booking(db: Session, row: LeadRecord, amount) -> bool:
+    """The booking (and its amount, from the same GET), once the stage is booked. Whether it changed."""
+    from app import brokerage
+
+    b = brokerage.observe(db, row, amount)
+    return b is not None and (b in db.new or db.is_modified(b))
 
 
 def _unconverted_by_mobile(db: Session, partner_id: str | None, mobile: str | None) -> LeadRecord | None:

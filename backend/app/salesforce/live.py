@@ -675,7 +675,12 @@ class LiveSalesforce:
         if res.status_code >= 400 or data.get("success") is not True:
             raise SalesforceError(f"Leads not read: {data.get('message') or res.status_code}")
         leads = [lead for lead in data.get("leads") or [] if isinstance(lead, dict) and lead.get("leadId")]
-        if not leads or all(lead.get("opportunityStage") for lead in leads):
+        # The Opportunities too, unless every lead has its stage already and none is booked (their GET carries the
+        # booking amount).
+        booked = {"booked", "closed won"}
+        if not leads or all(
+            lead.get("opportunityStage") and str(lead["opportunityStage"]).strip().lower() not in booked for lead in leads
+        ):
             return leads
         # The broker's Opportunities: the Stage of converted leads (by Opportunity Id), and Opportunities Salesforce
         # created for a customer without converting the lead (no lead points to them), matched by mobile later.
@@ -685,15 +690,18 @@ class LiveSalesforce:
             log.warning("Opportunities not read for %s: %s", partner_id, e)
             return leads
         stages = {o["id"]: o["stageName"] for o in opportunities if o["stageName"]}
+        amounts = {o["id"]: o["bookingAmount"] for o in opportunities if o.get("bookingAmount") is not None}
         for lead in leads:
             stage = stages.get(lead.get("opportunityId") or "")
             if stage and not lead.get("opportunityStage"):
                 lead["opportunityStage"] = stage
+            if lead.get("opportunityId") in amounts and lead.get("bookingAmount") is None:
+                lead["bookingAmount"] = amounts[lead["opportunityId"]]
         linked = {lead.get("opportunityId") for lead in leads}
         for o in opportunities:
             if o["id"] not in linked and o["mobile"]:
                 leads.append({"leadId": None, "opportunityId": o["id"], "opportunityStage": o["stageName"],
-                              "mobile": o["mobile"], "partnerId": partner_id})
+                              "mobile": o["mobile"], "partnerId": partner_id, "bookingAmount": o.get("bookingAmount")})
         return leads
 
     def broker_opportunity_stages(self, partner_id: str) -> dict[str, str] | None:
@@ -704,8 +712,8 @@ class LiveSalesforce:
         return {o["id"]: o["stageName"] for o in opportunities if o["stageName"]}
 
     def broker_opportunities(self, partner_id: str) -> list[Record] | None:
-        """This broker's Opportunities as [{"id", "stageName", "mobile"}] (mobile: 10 digits or None). None when the
-        opportunities endpoint isn't set."""
+        """This broker's Opportunities as [{"id", "stageName", "mobile", "bookingAmount"}] (mobile: 10 digits or None;
+        bookingAmount: whole rupees once Booked, else None). None when the opportunities endpoint isn't set."""
         endpoint = self._s.salesforce_opportunities_endpoint
         if not endpoint:
             return None
@@ -724,7 +732,8 @@ class LiveSalesforce:
                 continue
             stage = o.get("stageName").strip() if isinstance(o.get("stageName"), str) else ""
             mobile = re.sub(r"\D", "", str(o.get("accountMobileNumber") or ""))[-10:]
-            result.append({"id": str(o["id"]), "stageName": stage or None, "mobile": mobile if len(mobile) == 10 else None})
+            result.append({"id": str(o["id"]), "stageName": stage or None, "mobile": mobile if len(mobile) == 10 else None,
+                           "bookingAmount": o.get("bookingAmount")})
         return result
 
     def get_enquiry(self, enquiry_id: str) -> Record | None:

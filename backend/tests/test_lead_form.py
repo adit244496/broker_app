@@ -149,7 +149,7 @@ def test_salesforce_reports_a_lead_status_change(client, mail, push):
                             "changedAt": "2026-11-10T09:30:00Z", "changedBy": "Priya (Presales)"})
     res = client.post("/webhooks/salesforce/lead-updated", content=body, headers=headers)
     assert res.json() == {"received": True, "known": True, "leadId": lead_id, "opportunityId": None, "status": "Visit confirmed", "opportunityStage": None,
-                          "siteVisitDate": "2026-11-12", "changed": True, "pushSent": True}
+                          "siteVisitDate": "2026-11-12", "changed": True, "pushSent": True, "booking": None}
     assert push.sent[-1]["title"] == "Lead update"
     assert push.sent[-1]["data"] == {"type": "lead_status", "leadId": lead_id, "status": "Visit confirmed", "opportunityStage": None, "siteVisitDate": "12 Nov 2026"}
 

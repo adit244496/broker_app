@@ -1,14 +1,14 @@
 """Calls from Salesforce to us. Each is signed with SALESFORCE_WEBHOOK_SECRET."""
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app.deps import Db, Salesforce
-from app import lead_store, status_visibility
+from app import brokerage, lead_store, status_visibility
 from app.models import PartnerRecord
 from app.notify import PushSender, get_push, send_lead_status
 from app.partners import notify_if_ready, sync_partner
@@ -33,6 +33,8 @@ class LeadUpdated(BaseModel):
     changedBy: str | None = Field(default=None, max_length=255)
     # The scheduled site visit: "2026-11-12" or "2026-11-12T11:00:00+05:30". Left out = unchanged.
     siteVisitDate: str | None = Field(default=None, max_length=40)
+    # Once the stage is Booked: the unit's total price in whole rupees (null otherwise). Fixed after booking.
+    bookingAmount: Any = None
 
     @field_validator("leadId", "opportunityId", "status", "opportunityStage", "changedBy", "siteVisitDate", mode="before")
     @classmethod
@@ -47,7 +49,11 @@ class LeadUpdated(BaseModel):
             return None
         v = v.strip()
         try:
-            return date.fromisoformat(v).isoformat() if len(v) == 10 else datetime.fromisoformat(v.replace("Z", "+00:00")).isoformat()
+            if len(v) == 10:
+                return date.fromisoformat(v).isoformat()
+            parsed = datetime.fromisoformat(v.replace("Z", "+00:00"))
+            # Salesforce sends "2026-12-10 06:30:00" in GMT, without saying so.
+            return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).isoformat()
         except ValueError:
             raise ValueError("siteVisitDate must be YYYY-MM-DD or an ISO 8601 date-time") from None
 
@@ -129,6 +135,7 @@ async def lead_updated(
         db, lead, event.status, event.changedAt, event.changedBy, event.siteVisitDate, event.opportunityId,
         event.opportunityStage,
     )
+    booking = brokerage.observe(db, lead, event.bookingAmount, event.changedAt)
     pushed = False
     shown = status_visibility.load(db).event_shown(lead.status, lead.opportunity_stage)
     if changed and shown:
@@ -148,6 +155,7 @@ async def lead_updated(
         "siteVisitDate": lead.site_visit_date,
         "changed": changed,
         "pushSent": pushed,
+        "booking": brokerage.amounts(booking)["status"] if booking else None,
     }
 
 

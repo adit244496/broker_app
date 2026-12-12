@@ -169,7 +169,56 @@ export interface ProjectWithAccess extends ProjectRef {
   media: ProjectMedia;
   /** Who run it: approve its leads (as admins can) and upload its content. */
   salesManagers: ProjectManager[];
+  brokerage: BrokerageTerms;
 }
+
+/** A project's brokerage: % of the booking amount, and how much of it brokers can withdraw at once (the rest is held). */
+export interface BrokerageTerms {
+  /** Not set yet: bookings wait for it. Only admins set it. */
+  brokeragePercent: number | null;
+  /** Admins and the project's sales managers set it. Default 90. */
+  withdrawablePercent: number;
+  holdPercent: number;
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
+
+export type BrokerageStatus = 'awaiting_amount' | 'awaiting_rate' | 'on_hold' | 'released' | 'cancelled';
+
+/** A booking and the broker's brokerage on it. Amounts in rupees, locked at the terms in force when it was booked. */
+export interface BrokerageRecord {
+  leadId: string;
+  opportunityId?: string | null;
+  customer: string | null;
+  projectId: string;
+  projectName?: string | null;
+  partnerId: string;
+  partnerName?: string | null;
+  bookedAt: string;
+  bookingAmount: number | null;
+  brokeragePercent: number | null;
+  withdrawablePercent: number | null;
+  status: BrokerageStatus;
+  /** Null until the booking has an amount and a rate. */
+  brokerage: number | null;
+  withdrawable: number;
+  onHold: number;
+  holdReleasedAt?: string | null;
+  holdReleasedBy?: string | null;
+  cancelledAt?: string | null;
+}
+
+export interface BrokerageSummary {
+  bookings: number;
+  totalBrokerage: number;
+  withdrawable: number;
+  onHold: number;
+  /** Bookings without an amount or a rate yet. */
+  pending: number;
+  cancelled: number;
+}
+
+export type BrokerageFilter = 'all' | 'on_hold' | 'released' | 'pending' | 'cancelled';
 
 export type LeadRequestStatus = 'Pending' | 'Approved' | 'Rejected';
 

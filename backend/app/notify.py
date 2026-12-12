@@ -18,6 +18,7 @@ log = logging.getLogger("broker_app.notify")
 
 PARTNER_ADDED = "partner_added"
 LEAD_STATUS = "lead_status"
+BROKERAGE_RELEASED = "brokerage_released"
 
 
 class EmailError(Exception):
@@ -160,6 +161,13 @@ def send_lead_status(
     shown = stage or status
     return push.send(token, "Lead update", f"{customer}{where}: {shown}{visit}",
                      {"type": LEAD_STATUS, "leadId": lead_id, "status": status, "opportunityStage": stage, "siteVisitDate": site_visit})
+
+
+def send_brokerage_released(push: PushSender, token: str, lead_id: str, customer: str, project: str | None, rupees: float) -> bool:
+    """Tells the broker the brokerage that was on hold for a booking can now be withdrawn."""
+    where = f" ({project})" if project else ""
+    return push.send(token, "Brokerage released", f"₹{rupees:,.2f} held back on {customer}'s booking{where} can now be withdrawn.",
+                     {"type": BROKERAGE_RELEASED, "leadId": lead_id})
 
 
 def send_account_ready(push: PushSender, token: str, email: str, mobile: str) -> bool:

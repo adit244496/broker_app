@@ -20,6 +20,12 @@ export function formatMonth(key: string) {
 
 export const formatNumber = (n: number) => n.toLocaleString('en-IN');
 
+/** "₹1,25,000" or "₹21,604.92": Indian grouping, paise only when there are some. */
+export function formatRupees(n?: number | null) {
+  if (n == null) return '—';
+  return '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+}
+
 /** Local YYYY-MM-DD, as sent to the APIs. */
 export function toDateKey(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

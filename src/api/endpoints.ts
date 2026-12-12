@@ -17,6 +17,7 @@ export const endpoints = {
 
   // Dashboard
   dashboardSummary: () => `/dashboard/summary`,
+  brokerage: () => `/brokerage`,
 
   // Enquiries
   listEnquiries: () => `/enquiries`,

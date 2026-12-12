@@ -3,6 +3,8 @@
 
 import type {
   Broker,
+  Brokerage,
+  BrokerageSummary,
   DashboardSummary,
   Enquiry,
   EnquiryStatus,
@@ -212,6 +214,34 @@ const myEnquiries = () => {
   const { id } = currentBroker();
   return enquiries.filter((e) => e.brokerId === id);
 };
+/** Demo brokerage on a booked lead: 2% of a booking amount, 90% withdrawable, every other booking's hold released. */
+function brokerageFor(e: Enquiry, i: number): Brokerage | undefined {
+  if (e.opportunityStage !== 'Booked' && e.opportunityStage !== 'Closed Won') return undefined;
+  const amount = [12_500_000, 8_400_000, 15_000_000][i % 3]!;
+  const total = (amount * 2) / 100;
+  const released = i % 2 === 1;
+  return {
+    leadId: e.id,
+    customer: `${e.firstName} ${e.lastName}`,
+    projectId: e.projectId,
+    projectName: e.projectName,
+    bookedAt: e.lastModifiedDate ?? e.createdDate,
+    bookingAmount: amount,
+    brokeragePercent: 2,
+    withdrawablePercent: 90,
+    status: released ? 'released' : 'on_hold',
+    brokerage: total,
+    withdrawable: released ? total : total * 0.9,
+    onHold: released ? 0 : total * 0.1,
+    holdReleasedAt: released ? e.lastModifiedDate : null,
+  };
+}
+const myBrokerage = () =>
+  myEnquiries()
+    .map(brokerageFor)
+    .filter((b): b is Brokerage => !!b)
+    .sort((a, b) => b.bookedAt.localeCompare(a.bookedAt));
+
 const findByMobile = (m: string) => brokers.find((x) => normalizeMobile(x.cpMobile) === normalizeMobile(m));
 const findByEmail = (e: string) => brokers.find((x) => x.cpEmail.toLowerCase() === e.trim().toLowerCase());
 const findById = (id: LoginId) => (isMobileId(id) ? findByMobile(id.mobile) : findByEmail(id.email));
@@ -413,9 +443,19 @@ export const mock = {
   async getEnquiry(id: string) {
     await delay(250);
     // Another broker's lead is reported as not found, same as the real API.
-    const e = myEnquiries().find((x) => x.id === id);
-    if (!e) throw new Error('Lead not found');
-    return e;
+    const mine = myEnquiries();
+    const i = mine.findIndex((x) => x.id === id);
+    if (i < 0) throw new Error('Lead not found');
+    return { ...mine[i]!, brokerage: brokerageFor(mine[i]!, i) };
+  },
+  async listBrokerage(): Promise<{ summary: BrokerageSummary; records: Brokerage[] }> {
+    await delay(300);
+    const records = myBrokerage();
+    const sum = (k: 'brokerage' | 'withdrawable' | 'onHold') => records.reduce((n, r) => n + (r[k] ?? 0), 0);
+    return {
+      summary: { bookings: records.length, totalBrokerage: sum('brokerage'), withdrawable: sum('withdrawable'), onHold: sum('onHold'), pending: 0, cancelled: 0 },
+      records,
+    };
   },
   async getEnquiryStatusHistory(id: string) {
     const e = await mock.getEnquiry(id);

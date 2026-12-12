@@ -6,6 +6,7 @@ import { Layout } from '@/components/Layout';
 import { AccountPage } from '@/pages/Account';
 import { ApprovalsPage } from '@/pages/Approvals';
 import { BrokerDetailPage } from '@/pages/BrokerDetail';
+import { BrokeragePage } from '@/pages/Brokerage';
 import { BrokersPage } from '@/pages/Brokers';
 import { EnquiriesPage } from '@/pages/Enquiries';
 import { LoginPage } from '@/pages/Login';
@@ -39,6 +40,7 @@ function App() {
         <Route path="brokers/:id" element={<BrokerDetailPage />} />
         <Route path="enquiries" element={<EnquiriesPage />} />
         <Route path="projects" element={<ProjectsPage />} />
+        <Route path="brokerage" element={<BrokeragePage />} />
         <Route element={<AdminOnly />}>
           <Route path="settings/:section?" element={<SettingsPage />} />
         </Route>

@@ -98,6 +98,8 @@ export interface Enquiry {
   rejectionReason?: string;
   brokerId: string;
   brokerName?: string;
+  /** Once booked: the broker's brokerage on it. */
+  brokerage?: Brokerage;
   status: EnquiryStatus;
   createdDate: string;
   lastModifiedDate?: string;
@@ -314,4 +316,35 @@ export interface Session {
 export interface RegistrationResult {
   id: string;
   status: BrokerStatus;
+}
+
+export type BrokerageStatus = 'awaiting_amount' | 'awaiting_rate' | 'on_hold' | 'released' | 'cancelled';
+
+/** Brokerage on a booking, in rupees, at the project's terms when it was booked. */
+export interface Brokerage {
+  leadId: string;
+  customer?: string | null;
+  projectId: string;
+  projectName?: string | null;
+  bookedAt: string;
+  bookingAmount: number | null;
+  brokeragePercent: number | null;
+  /** The part withdrawable once booked; the rest is held until Ambuja Neotia releases it. */
+  withdrawablePercent: number | null;
+  status: BrokerageStatus;
+  /** Null until the booking has an amount and the project a brokerage %. */
+  brokerage: number | null;
+  withdrawable: number;
+  onHold: number;
+  holdReleasedAt?: string | null;
+  cancelledAt?: string | null;
+}
+
+export interface BrokerageSummary {
+  bookings: number;
+  totalBrokerage: number;
+  withdrawable: number;
+  onHold: number;
+  pending: number;
+  cancelled: number;
 }

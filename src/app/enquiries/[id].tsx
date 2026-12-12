@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { enquiryApi } from '@/api/services';
+import { BrokerageDetail } from '@/components/Brokerage';
 import { Card, ErrorState, InfoRow, Loading, SectionTitle, StageBadge } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
 import { colors, spacing } from '@/theme';
@@ -114,6 +115,13 @@ export default function EnquiryDetailScreen() {
             </Text>
           </View>
         </View>
+      ) : null}
+
+      {e.brokerage ? (
+        <>
+          <SectionTitle>Brokerage</SectionTitle>
+          <BrokerageDetail b={e.brokerage} />
+        </>
       ) : null}
 
       <SectionTitle>Progress</SectionTitle>

@@ -3,7 +3,8 @@ import { brokerApi, projectApi } from '@/api/services';
 import { useAuth } from '@/auth';
 import { BrokerStatusBadge, Card, EmptyState, ErrorState, Loading, PageHeader } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
-import type { BrokerWithStats, ProjectAccess, ProjectMedia, ProjectManager, ProjectWithAccess } from '@/types';
+import type { BrokerageTerms, BrokerWithStats, ProjectAccess, ProjectMedia, ProjectManager, ProjectWithAccess } from '@/types';
+import { brokerageLabel, ProjectBrokerageEditor } from './ProjectBrokerageEditor';
 import { ProjectMediaEditor } from './ProjectMediaEditor';
 import { ProjectContentEditor } from './ProjectContentEditor';
 import { ProjectManagersEditor } from './ProjectManagersEditor';
@@ -43,6 +44,7 @@ export function ProjectsPage() {
   const [saved, setSaved] = useState<Record<string, ProjectAccess>>({});
   const [savedMedia, setSavedMedia] = useState<Record<string, ProjectMedia>>({});
   const [savedManagers, setSavedManagers] = useState<Record<string, ProjectManager[]>>({});
+  const [savedBrokerage, setSavedBrokerage] = useState<Record<string, BrokerageTerms>>({});
   // "access:<id>", "media:<id>", "content:<id>" or "managers:<id>": which editor is open, for which project.
   const [editing, setEditing] = useState<string>();
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string }>();
@@ -52,12 +54,14 @@ export function ProjectsPage() {
     access: saved[p.id] ?? p.access,
     media: savedMedia[p.id] ?? p.media,
     salesManagers: savedManagers[p.id] ?? p.salesManagers,
+    brokerage: savedBrokerage[p.id] ?? p.brokerage,
   }));
   const current = rows.find((p) => editing === `access:${p.id}`);
   const mediaProject = rows.find((p) => editing === `media:${p.id}`);
   const managersProject = rows.find((p) => editing === `managers:${p.id}`);
   const contentProject = rows.find((p) => editing === `content:${p.id}`);
-  const open = (what: 'access' | 'media' | 'content' | 'managers', id: string) => {
+  const brokerageProject = rows.find((p) => editing === `brokerage:${p.id}`);
+  const open = (what: 'access' | 'media' | 'content' | 'managers' | 'brokerage', id: string) => {
     setNotice(undefined);
     setEditing(`${what}:${id}`);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -69,8 +73,8 @@ export function ProjectsPage() {
         title="Projects"
         subtitle={
           isAdmin
-            ? 'Who sees each project, who runs it, and what brokers find in the app: schemes, photos, documents and videos. Projects come from Salesforce; only the ones it makes available to the app are listed.'
-            : 'Your projects. Upload schemes, photos, documents and videos, and brokers see them in the app straight away.'
+            ? 'Who sees each project, who runs it, its brokerage, and what brokers find in the app: schemes, photos, documents and videos. Projects come from Salesforce; only the ones it makes available to the app are listed.'
+            : 'Your projects. Upload schemes, photos, documents and videos, and brokers see them in the app straight away. You can also set how much brokerage brokers withdraw once a booking is confirmed.'
         }
       />
 
@@ -113,6 +117,23 @@ export function ProjectsPage() {
         />
       ) : null}
 
+      {brokerageProject ? (
+        <ProjectBrokerageEditor
+          key={brokerageProject.id}
+          project={brokerageProject}
+          isAdmin={isAdmin}
+          onCancel={() => setEditing(undefined)}
+          onSaved={(terms) => {
+            setSavedBrokerage((b) => ({ ...b, [brokerageProject.id]: terms }));
+            setEditing(undefined);
+            setNotice({
+              kind: 'success',
+              text: `${brokerageProject.name}: brokerage ${brokerageLabel(terms)}, ${terms.withdrawablePercent}% withdrawable once booked and ${terms.holdPercent}% on hold, for bookings from now on.`,
+            });
+          }}
+        />
+      ) : null}
+
       {contentProject ? (
         <Card title={`Schemes, photos, documents & videos: ${contentProject.name}`} note="Brokers see these on the project in the app" className="access-editor">
           <ProjectContentEditor key={contentProject.id} projectId={contentProject.id} />
@@ -147,6 +168,7 @@ export function ProjectsPage() {
                   <th>Look &amp; media</th>
                   <th>Visible to</th>
                   <th>Sales managers</th>
+                  <th>Brokerage</th>
                   <th />
                 </tr>
               </thead>
@@ -170,6 +192,21 @@ export function ProjectsPage() {
                     </td>
                     <td>
                       {p.salesManagers.length ? p.salesManagers.map((m) => m.name).join(', ') : <span className="danger-text">None</span>}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="link-button"
+                        style={{ fontSize: 14 }}
+                        disabled={editing === `brokerage:${p.id}`}
+                        onClick={() => open('brokerage', p.id)}
+                        title="Change the brokerage"
+                      >
+                        {p.brokerage.brokeragePercent == null ? <span className="danger-text">Not set</span> : `${p.brokerage.brokeragePercent}%`}
+                      </button>
+                      <span className="sub">
+                        {p.brokerage.withdrawablePercent}% now · {p.brokerage.holdPercent}% held
+                      </span>
                     </td>
                     <td className="num">
                       <div className="row-actions">

@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text, false
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base, utcnow
@@ -302,6 +302,45 @@ class SiteVisitEvent(Base):
     # Where it came from: "app" (the broker, on the lead form), "lead" or "opportunity" (Salesforce).
     source: Mapped[str] = mapped_column(String(20))
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ProjectBrokerage(Base):
+    """
+    A project's brokerage terms (app/brokerage.py). Percentages are stored in basis points (2.5% = 250). Of each
+    booking's brokerage, `release_bp` can be withdrawn once it's booked; the rest is on hold until released.
+    """
+
+    __tablename__ = "project_brokerage"
+
+    sf_project_id: Mapped[str] = mapped_column(String(18), primary_key=True)
+    brokerage_bp: Mapped[int | None] = mapped_column(Integer)  # of the booking amount; set by admins only
+    release_bp: Mapped[int] = mapped_column(Integer, default=9000)  # admins and the project's sales managers
+    updated_by: Mapped[str | None] = mapped_column(String(255))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Booking(Base):
+    """
+    A lead whose Opportunity Salesforce reported as booked, and the broker's brokerage on it. The project's rates
+    are copied in when the booking (or, if the project had none yet, the first rate) is recorded, so later
+    changes don't move amounts brokers have seen. Money is in paise.
+    """
+
+    __tablename__ = "bookings"
+
+    lead_id: Mapped[str] = mapped_column(String(18), ForeignKey("leads.id"), primary_key=True)
+    opportunity_id: Mapped[str | None] = mapped_column(String(18))
+    partner_id: Mapped[str] = mapped_column(String(18), index=True)
+    project_id: Mapped[str] = mapped_column(String(18), index=True)
+    booked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # The unit's total price, whole rupees, from Salesforce. Fixed once known; None until Salesforce sends it.
+    booking_amount: Mapped[int | None] = mapped_column(BigInteger)
+    brokerage_bp: Mapped[int | None] = mapped_column(Integer)
+    release_bp: Mapped[int | None] = mapped_column(Integer)
+    hold_released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    hold_released_by: Mapped[str | None] = mapped_column(String(255))
+    # Salesforce moved the Opportunity to Booking Cancelled: nothing more is withdrawable.
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ProjectSalesManager(Base):

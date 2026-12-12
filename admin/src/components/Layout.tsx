@@ -80,6 +80,7 @@ export function Layout() {
           <Item to="/enquiries" icon="leads" label="Leads" />
           <Item to="/brokers" icon="brokers" label="Brokers" />
           <Item to="/projects" icon="projects" label="Projects" />
+          <Item to="/brokerage" icon="rupee" label="Brokerage" />
           <div className="nav-group">Account</div>
           {manager ? null : <Item to="/settings" icon="settings" label="Settings" />}
           <Item to="/account" icon="key" label="Change password" />
