@@ -40,6 +40,8 @@ import type {
   BrokerageRecord,
   BrokerageSummary,
   BrokerageTerms,
+  Withdrawal,
+  WithdrawalFilter,
 } from '@/types';
 import { ENQUIRY_STATUSES } from '@/types';
 import { countsAsSiteVisit, isOpen } from '@/utils/metrics';
@@ -111,6 +113,11 @@ function bookingRecord(b: MockBooking): BrokerageRecord {
     cancelledAt: b.cancelledAt ?? null,
   };
 }
+const mockWithdrawals: Withdrawal[] = [
+  { id: 1, leadId: '00QB1', customer: 'Asha Roy', projectName: 'Utpalaa', partnerId: '001A1', partnerName: 'ABC Broker', amount: 150_000, note: 'Invoice AB/24-25/017', status: 'requested', billName: 'invoice-017.pdf', createdAt: new Date(Date.now() - 2 * 86400000).toISOString(), booking: { withdrawable: 225_000, requested: 150_000, paid: 50_000, available: 25_000 } },
+  { id: 2, leadId: '00QB2', customer: 'Rohan Dutta', projectName: 'Ambuja Neotia Riverside', partnerId: '001A2', partnerName: 'Skyline Realty', amount: 126_000, status: 'acknowledged', billName: null, createdAt: new Date(Date.now() - 4 * 86400000).toISOString(), acknowledgedAt: new Date(Date.now() - 3 * 86400000).toISOString(), acknowledgedBy: 'Admin', booking: { withdrawable: 126_000, requested: 126_000, paid: 0, available: 0 } },
+  { id: 3, partnerId: '001A1', partnerName: 'ABC Broker', amount: 50_000, status: 'paid', billName: 'bill.jpg', createdAt: new Date(Date.now() - 20 * 86400000).toISOString(), acknowledgedAt: new Date(Date.now() - 19 * 86400000).toISOString(), acknowledgedBy: 'Admin', paidAt: new Date(Date.now() - 18 * 86400000).toISOString(), paidBy: 'Admin', reference: 'UTR4521889', leadId: '00QB1', customer: 'Asha Roy', projectName: 'Utpalaa', booking: { withdrawable: 225_000, requested: 150_000, paid: 50_000, available: 25_000 } },
+];
 function brokerageSummary(rows: BrokerageRecord[]): BrokerageSummary {
   const live = rows.filter((r) => r.status === 'on_hold' || r.status === 'released');
   const sum = (k: 'brokerage' | 'withdrawable' | 'onHold') => live.reduce((a, r) => a + (r[k] ?? 0), 0);
@@ -925,6 +932,35 @@ export const mock = {
     b.releasedAt = new Date().toISOString();
     b.releasedBy = session?.user.name ?? 'Admin';
     return bookingRecord(b);
+  },
+
+  async listWithdrawals(status: WithdrawalFilter) {
+    await delay(250);
+    requireAdmin();
+    const open = (w: Withdrawal) => w.status === 'requested' || w.status === 'acknowledged';
+    const rows = mockWithdrawals.filter((w) => (status === 'all' ? true : status === 'open' ? open(w) : w.status === status));
+    rows.sort((a, b) => (status === 'open' ? a.createdAt.localeCompare(b.createdAt) : b.createdAt.localeCompare(a.createdAt)));
+    return { waiting: mockWithdrawals.filter((w) => w.status === 'requested').length, records: rows.map((w) => ({ ...w })) };
+  },
+
+  async acknowledgeWithdrawal(id: number): Promise<Withdrawal> {
+    await delay(300);
+    requireAdmin();
+    const w = mockWithdrawals.find((x) => x.id === id);
+    if (!w) throw new Error('Withdrawal request not found');
+    if (w.status !== 'requested') throw new Error(`This request is already ${w.status}.`);
+    Object.assign(w, { status: 'acknowledged', acknowledgedAt: new Date().toISOString(), acknowledgedBy: session?.user.name ?? 'Admin' });
+    return { ...w };
+  },
+
+  async closeWithdrawal(id: number, reference?: string): Promise<Withdrawal> {
+    await delay(300);
+    requireAdmin();
+    const w = mockWithdrawals.find((x) => x.id === id);
+    if (!w) throw new Error('Withdrawal request not found');
+    if (w.status !== 'acknowledged') throw new Error(w.status === 'requested' ? 'Acknowledge the request first.' : `This request is already ${w.status}.`);
+    Object.assign(w, { status: 'paid', paidAt: new Date().toISOString(), paidBy: session?.user.name ?? 'Admin', reference: reference?.trim() || null });
+    return { ...w };
   },
 
   async listProjectContent(id: string): Promise<ProjectContent[]> {

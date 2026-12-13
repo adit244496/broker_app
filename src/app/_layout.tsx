@@ -55,6 +55,7 @@ function RootStack() {
         <Stack.Screen name="enquiries/[id]" options={{ title: 'Lead' }} />
         <Stack.Screen name="projects/[id]" options={{ title: 'Project' }} />
         <Stack.Screen name="brokerage" options={{ title: 'Brokerage' }} />
+        <Stack.Screen name="withdraw/[leadId]" options={{ title: 'Withdraw brokerage', presentation: 'modal' }} />
         <Stack.Screen name="password" options={{ title: 'Password' }} />
       </Stack.Protected>
 

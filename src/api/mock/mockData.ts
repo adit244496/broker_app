@@ -5,6 +5,9 @@ import type {
   Broker,
   Brokerage,
   BrokerageSummary,
+  PickedDocument,
+  Withdrawal,
+  WithdrawalBalance,
   DashboardSummary,
   Enquiry,
   EnquiryStatus,
@@ -234,7 +237,18 @@ function brokerageFor(e: Enquiry, i: number): Brokerage | undefined {
     withdrawable: released ? total : total * 0.9,
     onHold: released ? 0 : total * 0.1,
     holdReleasedAt: released ? e.lastModifiedDate : null,
+    balance: balanceOf(e.id, released ? total : total * 0.9),
   };
+}
+
+/** Demo withdrawal requests made this session. */
+const mockWithdrawals: Withdrawal[] = [];
+let withdrawalSeq = 1;
+function balanceOf(leadId: string, withdrawable: number): WithdrawalBalance {
+  const mine = mockWithdrawals.filter((w) => w.leadId === leadId && w.status !== 'cancelled');
+  const requested = mine.filter((w) => w.status !== 'paid').reduce((n, w) => n + w.amount, 0);
+  const paid = mine.filter((w) => w.status === 'paid').reduce((n, w) => n + w.amount, 0);
+  return { withdrawable, requested, paid, available: Math.max(0, withdrawable - requested - paid) };
 }
 const myBrokerage = () =>
   myEnquiries()
@@ -446,16 +460,44 @@ export const mock = {
     const mine = myEnquiries();
     const i = mine.findIndex((x) => x.id === id);
     if (i < 0) throw new Error('Lead not found');
-    return { ...mine[i]!, brokerage: brokerageFor(mine[i]!, i) };
+    const b = brokerageFor(mine[i]!, i);
+    return { ...mine[i]!, brokerage: b && { ...b, withdrawals: mockWithdrawals.filter((w) => w.leadId === id).reverse() } };
   },
-  async listBrokerage(): Promise<{ summary: BrokerageSummary; records: Brokerage[] }> {
+  async listBrokerage() {
     await delay(300);
     const records = myBrokerage();
     const sum = (k: 'brokerage' | 'withdrawable' | 'onHold') => records.reduce((n, r) => n + (r[k] ?? 0), 0);
+    const total = (k: keyof WithdrawalBalance) => records.reduce((n, r) => n + (r.balance?.[k] ?? 0), 0);
+    const ids = new Set(records.map((r) => r.leadId));
     return {
-      summary: { bookings: records.length, totalBrokerage: sum('brokerage'), withdrawable: sum('withdrawable'), onHold: sum('onHold'), pending: 0, cancelled: 0 },
+      summary: { bookings: records.length, totalBrokerage: sum('brokerage'), withdrawable: sum('withdrawable'), onHold: sum('onHold'), pending: 0, cancelled: 0 } as BrokerageSummary,
       records,
+      balance: { withdrawable: total('withdrawable'), requested: total('requested'), paid: total('paid'), available: total('available') },
+      withdrawals: mockWithdrawals.filter((w) => ids.has(w.leadId)).reverse(),
     };
+  },
+  async withdraw(leadId: string, amount: string, note?: string, bill?: PickedDocument): Promise<Withdrawal> {
+    await delay(600);
+    const b = myBrokerage().find((x) => x.leadId === leadId);
+    if (!b) throw new ApiError('Booking not found', 404);
+    const rupees = Number(amount.replace(/,/g, ''));
+    if (!(rupees > 0) || Math.round(rupees * 100) !== rupees * 100) throw new ApiError('Enter an amount above zero, with at most two decimals.', 422);
+    const left = b.balance?.available ?? 0;
+    if (rupees > left) throw new ApiError(left ? `You can withdraw up to ₹${left.toLocaleString('en-IN')} on this booking.` : "There's nothing to withdraw on this booking right now.", 422);
+    const w: Withdrawal = {
+      id: withdrawalSeq++, leadId, customer: b.customer, projectName: b.projectName, amount: rupees, note: note?.trim() || null,
+      status: 'requested', billName: bill?.name ?? null, createdAt: new Date().toISOString(),
+    };
+    mockWithdrawals.push(w);
+    return w;
+  },
+  async cancelWithdrawal(id: number): Promise<Withdrawal> {
+    await delay(300);
+    const w = mockWithdrawals.find((x) => x.id === id);
+    if (!w) throw new ApiError('Withdrawal request not found', 404);
+    if (w.status !== 'requested') throw new ApiError('Ambuja Neotia has already acknowledged this request.', 409);
+    Object.assign(w, { status: 'cancelled', cancelledAt: new Date().toISOString() });
+    return w;
   },
   async getEnquiryStatusHistory(id: string) {
     const e = await mock.getEnquiry(id);

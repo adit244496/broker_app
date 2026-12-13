@@ -343,6 +343,33 @@ class Booking(Base):
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class Withdrawal(Base):
+    """A broker's request to be paid the brokerage on one booking (app/withdrawals.py): an admin acknowledges it, then
+    closes it once paid."""
+
+    __tablename__ = "withdrawals"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    lead_id: Mapped[str] = mapped_column(String(18), ForeignKey("bookings.lead_id"), index=True)
+    partner_id: Mapped[str] = mapped_column(String(18), index=True)
+    partner_name: Mapped[str | None] = mapped_column(String(255))
+    amount: Mapped[int] = mapped_column(BigInteger)  # paise
+    note: Mapped[str | None] = mapped_column(Text)  # the broker's
+    status: Mapped[str] = mapped_column(String(20), default="requested", index=True)  # requested, acknowledged, paid, cancelled
+    # The bill the broker attached (PDF, JPG or PNG), kept in the database like registration documents.
+    filename: Mapped[str | None] = mapped_column(String(200))
+    content_type: Mapped[str | None] = mapped_column(String(40))
+    size: Mapped[int | None] = mapped_column(Integer)
+    data: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    acknowledged_by: Mapped[str | None] = mapped_column(String(255))
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    paid_by: Mapped[str | None] = mapped_column(String(255))
+    reference: Mapped[str | None] = mapped_column(String(100))  # the transfer's UTR / reference, from the admin
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class ProjectSalesManager(Base):
     """Former email-only contacts of a project. Converted to sales managers on start (sales_managers.merge_contacts)."""
 

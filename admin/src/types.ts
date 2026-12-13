@@ -220,6 +220,44 @@ export interface BrokerageSummary {
 
 export type BrokerageFilter = 'all' | 'on_hold' | 'released' | 'pending' | 'cancelled';
 
+export type WithdrawalStatus = 'requested' | 'acknowledged' | 'paid' | 'cancelled';
+export type WithdrawalFilter = 'open' | WithdrawalStatus | 'all';
+
+/** One booking's withdrawals, in rupees: its withdrawable part, requested (not paid yet), paid, and what's left. */
+export interface WithdrawalBalance {
+  withdrawable: number;
+  requested: number;
+  paid: number;
+  available: number;
+}
+
+/** A broker's request to be paid the brokerage on one booking. Admins acknowledge it, transfer the money, then close it as paid. */
+export interface Withdrawal {
+  id: number;
+  /** The booking (lead) it's for: each booking is withdrawn on its own. */
+  leadId: string;
+  customer?: string | null;
+  projectName?: string | null;
+  partnerId: string;
+  partnerName?: string | null;
+  /** Rupees. */
+  amount: number;
+  note?: string | null;
+  status: WithdrawalStatus;
+  /** Set when the broker attached a bill. */
+  billName?: string | null;
+  createdAt: string;
+  acknowledgedAt?: string | null;
+  acknowledgedBy?: string | null;
+  paidAt?: string | null;
+  paidBy?: string | null;
+  /** The transfer's UTR or reference. */
+  reference?: string | null;
+  cancelledAt?: string | null;
+  /** The booking's figures now, to check the request against. */
+  booking?: WithdrawalBalance;
+}
+
 export type LeadRequestStatus = 'Pending' | 'Approved' | 'Rejected';
 
 /** One of a customer's leads and submissions (same mobile number), to compare when there are several. */

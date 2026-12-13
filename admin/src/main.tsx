@@ -7,6 +7,7 @@ import { AccountPage } from '@/pages/Account';
 import { ApprovalsPage } from '@/pages/Approvals';
 import { BrokerDetailPage } from '@/pages/BrokerDetail';
 import { BrokeragePage } from '@/pages/Brokerage';
+import { WithdrawalsPage } from '@/pages/Withdrawals';
 import { BrokersPage } from '@/pages/Brokers';
 import { EnquiriesPage } from '@/pages/Enquiries';
 import { LoginPage } from '@/pages/Login';
@@ -43,6 +44,7 @@ function App() {
         <Route path="brokerage" element={<BrokeragePage />} />
         <Route element={<AdminOnly />}>
           <Route path="settings/:section?" element={<SettingsPage />} />
+          <Route path="withdrawals" element={<WithdrawalsPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

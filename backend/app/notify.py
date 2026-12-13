@@ -19,6 +19,7 @@ log = logging.getLogger("broker_app.notify")
 PARTNER_ADDED = "partner_added"
 LEAD_STATUS = "lead_status"
 BROKERAGE_RELEASED = "brokerage_released"
+WITHDRAWAL_UPDATE = "withdrawal_update"
 
 
 class EmailError(Exception):
@@ -168,6 +169,17 @@ def send_brokerage_released(push: PushSender, token: str, lead_id: str, customer
     where = f" ({project})" if project else ""
     return push.send(token, "Brokerage released", f"₹{rupees:,.2f} held back on {customer}'s booking{where} can now be withdrawn.",
                      {"type": BROKERAGE_RELEASED, "leadId": lead_id})
+
+
+def send_withdrawal_update(push: PushSender, token: str, withdrawal_id: int, lead_id: str, customer: str | None, rupees: float,
+                           status: str, reference: str | None = None) -> bool:
+    """Tells the broker an admin acknowledged their withdrawal request on a booking, or paid it."""
+    on = f" on {customer}'s booking" if customer else ""
+    if status == "paid":
+        title, body = "Brokerage paid", f"₹{rupees:,.2f}{on} has been transferred to you" + (f" (reference {reference})." if reference else ".")
+    else:
+        title, body = "Withdrawal request received", f"Ambuja Neotia is processing your request for ₹{rupees:,.2f}{on}."
+    return push.send(token, title, body, {"type": WITHDRAWAL_UPDATE, "withdrawalId": withdrawal_id, "leadId": lead_id, "status": status})
 
 
 def send_account_ready(push: PushSender, token: str, email: str, mobile: str) -> bool:

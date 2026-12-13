@@ -1,9 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors, spacing } from '@/theme';
-import type { Brokerage, BrokerageStatus, BrokerageSummary } from '@/types/models';
+import type { Brokerage, BrokerageStatus, BrokerageSummary, Withdrawal, WithdrawalBalance, WithdrawalStatus } from '@/types/models';
 import { formatDate, formatRupees } from '@/utils/format';
-import { Card, Pill } from './ui';
+import { Button, Card, Pill } from './ui';
 
 const STATUS: Record<BrokerageStatus, { label: string; fg: string; bg: string }> = {
   on_hold: { label: 'Part on hold', fg: colors.accentText, bg: colors.accentSoft },
@@ -43,9 +43,71 @@ function Row({ label, value, strong, tint }: { label: string; value: string; str
   );
 }
 
-/** One booking's brokerage: amounts and a line on what's withdrawable. */
-export function BrokerageDetail({ b, showCustomer, onPress }: { b: Brokerage; showCustomer?: boolean; onPress?: () => void }) {
+const REQUEST: Record<WithdrawalStatus, { label: string; fg: string; bg: string }> = {
+  requested: { label: 'Requested', fg: colors.accentText, bg: colors.accentSoft },
+  acknowledged: { label: 'Being processed', fg: '#2F6C9C', bg: '#E6F0F8' },
+  paid: { label: 'Paid', fg: '#15803D', bg: '#DCFCE7' },
+  cancelled: { label: 'Cancelled', fg: colors.textMuted, bg: colors.bg },
+};
+
+/** A booking's withdrawal requests, newest first. A request can be cancelled until it's acknowledged. */
+function Requests({ items, onCancel }: { items: Withdrawal[]; onCancel?: (w: Withdrawal) => void }) {
+  return (
+    <View style={styles.requests}>
+      <Text style={styles.requestsTitle}>Withdrawal requests</Text>
+      {items.map((w) => {
+        const st = REQUEST[w.status];
+        const when =
+          w.status === 'paid'
+            ? `Paid ${formatDate(w.paidAt ?? undefined)}${w.reference ? ` · Ref ${w.reference}` : ''}`
+            : w.status === 'acknowledged'
+              ? `Acknowledged ${formatDate(w.acknowledgedAt ?? undefined)}`
+              : w.status === 'cancelled'
+                ? `Cancelled ${formatDate(w.cancelledAt ?? undefined)}`
+                : `Requested ${formatDate(w.createdAt)}`;
+        return (
+          <View key={w.id} style={styles.request}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.requestAmount}>{formatRupees(w.amount)}</Text>
+              <Text style={styles.meta}>
+                {when}
+                {w.billName ? ' · bill attached' : ''}
+              </Text>
+            </View>
+            <View style={{ alignItems: 'flex-end', gap: 4 }}>
+              <Pill text={st.label} color={st.fg} bg={st.bg} />
+              {w.status === 'requested' && onCancel ? (
+                <Pressable onPress={() => onCancel(w)} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Cancel the request for ${formatRupees(w.amount)}`}>
+                  <Text style={styles.cancel}>Cancel request</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+/**
+ * One booking's brokerage: amounts, what's left to withdraw on it, and its requests. Each booking is withdrawn on its
+ * own. `onWithdraw`: shows the Withdraw button while something is left.
+ */
+export function BrokerageDetail({
+  b,
+  showCustomer,
+  onPress,
+  onWithdraw,
+  onCancel,
+}: {
+  b: Brokerage;
+  showCustomer?: boolean;
+  onPress?: () => void;
+  onWithdraw?: () => void;
+  onCancel?: (w: Withdrawal) => void;
+}) {
   const worked = b.brokerage != null;
+  const bal: WithdrawalBalance | undefined = b.balance;
   return (
     <Card onPress={onPress}>
       <View style={styles.head}>
@@ -63,43 +125,63 @@ export function BrokerageDetail({ b, showCustomer, onPress }: { b: Brokerage; sh
           <Row label={`Brokerage (${b.brokeragePercent}%)`} value={formatRupees(b.brokerage)} strong />
           <Row label="Withdrawable" value={formatRupees(b.withdrawable)} tint={b.withdrawable ? '#15803D' : undefined} />
           {b.status === 'on_hold' ? <Row label="On hold" value={formatRupees(b.onHold)} tint={colors.accentText} /> : null}
+          {bal && (bal.paid || bal.requested) ? (
+            <>
+              {bal.paid ? <Row label="Paid to you" value={formatRupees(bal.paid)} /> : null}
+              {bal.requested ? <Row label="Requested, not paid yet" value={formatRupees(bal.requested)} /> : null}
+            </>
+          ) : null}
+          {bal ? <Row label="Left to withdraw" value={formatRupees(bal.available)} strong tint={bal.available ? '#15803D' : undefined} /> : null}
         </>
       ) : null}
       <Text style={styles.note}>{explain(b)}</Text>
+      {onWithdraw && bal && bal.available > 0 ? (
+        <Button title={`Withdraw (up to ${formatRupees(bal.available)})`} icon="cash-outline" onPress={onWithdraw} style={{ marginTop: spacing.md }} />
+      ) : null}
+      {b.withdrawals?.length ? <Requests items={b.withdrawals} onCancel={onCancel} /> : null}
     </Card>
   );
 }
 
 /** The dashboard's totals across bookings. */
-export function BrokerageSummaryCard({ summary, onPress }: { summary: BrokerageSummary; onPress: () => void }) {
+export function BrokerageSummaryCard({ summary, balance, onPress }: { summary: BrokerageSummary; balance?: WithdrawalBalance; onPress: () => void }) {
   return (
     <Pressable
       onPress={onPress}
       style={({ pressed }) => [styles.summary, pressed && { opacity: 0.85 }]}
       accessibilityRole="button"
-      accessibilityLabel={`Brokerage: ${formatRupees(summary.withdrawable)} withdrawable, ${formatRupees(summary.onHold)} on hold`}
+      accessibilityLabel={`Brokerage: ${formatRupees(balance?.available ?? summary.withdrawable)} available to withdraw, ${formatRupees(summary.onHold)} on hold`}
     >
       <View style={styles.summaryHead}>
         <Ionicons name="wallet" size={20} color={colors.white} />
         <Text style={styles.summaryTitle}>Your brokerage</Text>
         <Ionicons name="chevron-forward" size={18} color={colors.white} style={{ marginLeft: 'auto', opacity: 0.8 }} />
       </View>
-      <Text style={styles.summaryLabel}>Withdrawable</Text>
-      <Text style={styles.summaryValue}>{formatRupees(summary.withdrawable)}</Text>
+      <Text style={styles.summaryLabel}>Available to withdraw</Text>
+      <Text style={styles.summaryValue}>{formatRupees(balance?.available ?? summary.withdrawable)}</Text>
       <View style={styles.summaryRow}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.summaryLabel}>On hold</Text>
-          <Text style={styles.summarySmall}>{formatRupees(summary.onHold)}</Text>
-        </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.summaryLabel}>Total earned</Text>
           <Text style={styles.summarySmall}>{formatRupees(summary.totalBrokerage)}</Text>
         </View>
-        <View>
-          <Text style={styles.summaryLabel}>Bookings</Text>
-          <Text style={styles.summarySmall}>{summary.bookings}</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.summaryLabel}>Paid to you</Text>
+          <Text style={styles.summarySmall}>{formatRupees(balance?.paid ?? 0)}</Text>
         </View>
       </View>
+      <View style={styles.summaryRow}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.summaryLabel}>Requested, not paid</Text>
+          <Text style={styles.summarySmall}>{formatRupees(balance?.requested ?? 0)}</Text>
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.summaryLabel}>On hold</Text>
+          <Text style={styles.summarySmall}>{formatRupees(summary.onHold)}</Text>
+        </View>
+      </View>
+      <Text style={[styles.summaryLabel, { marginTop: spacing.md }]}>
+        {summary.bookings} booking{summary.bookings === 1 ? '' : 's'} · withdraw on each booking separately
+      </Text>
     </Pressable>
   );
 }
@@ -120,4 +202,9 @@ const styles = StyleSheet.create({
   summaryValue: { color: colors.white, fontSize: 28, fontWeight: '800', marginTop: 2 },
   summaryRow: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.md },
   summarySmall: { color: colors.white, fontSize: 15, fontWeight: '700', marginTop: 2 },
+  requests: { marginTop: spacing.md, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.sm },
+  requestsTitle: { fontSize: 13, fontWeight: '700', color: colors.text },
+  request: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  requestAmount: { fontSize: 14.5, fontWeight: '700', color: colors.text },
+  cancel: { fontSize: 12.5, fontWeight: '600', color: colors.danger },
 });

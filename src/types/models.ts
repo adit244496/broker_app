@@ -338,6 +338,38 @@ export interface Brokerage {
   onHold: number;
   holdReleasedAt?: string | null;
   cancelledAt?: string | null;
+  /** This booking's withdrawals: each booking is withdrawn on its own. */
+  balance?: WithdrawalBalance;
+  /** On the lead's page: this booking's requests, newest first. */
+  withdrawals?: Withdrawal[];
+}
+
+/** Rupees: withdrawable, asked for and not paid yet, paid, and what can still be asked for. */
+export interface WithdrawalBalance {
+  withdrawable: number;
+  requested: number;
+  paid: number;
+  available: number;
+}
+
+export type WithdrawalStatus = 'requested' | 'acknowledged' | 'paid' | 'cancelled';
+
+/** A request to be paid the brokerage on one booking. Ambuja Neotia acknowledges it, then pays it. */
+export interface Withdrawal {
+  id: number;
+  leadId: string;
+  customer?: string | null;
+  projectName?: string | null;
+  amount: number;
+  note?: string | null;
+  status: WithdrawalStatus;
+  billName?: string | null;
+  createdAt: string;
+  acknowledgedAt?: string | null;
+  paidAt?: string | null;
+  /** The transfer's UTR or reference. */
+  reference?: string | null;
+  cancelledAt?: string | null;
 }
 
 export interface BrokerageSummary {

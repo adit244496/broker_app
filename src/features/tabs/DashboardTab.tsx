@@ -86,7 +86,7 @@ export function DashboardTab() {
       </View>
 
       {brokerage.data?.summary.bookings ? (
-        <BrokerageSummaryCard summary={brokerage.data.summary} onPress={() => router.push('/brokerage')} />
+        <BrokerageSummaryCard summary={brokerage.data.summary} balance={brokerage.data.balance} onPress={() => router.push('/brokerage')} />
       ) : null}
 
       <View style={styles.actions}>

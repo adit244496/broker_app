@@ -184,3 +184,115 @@ def test_amounts_round_to_the_paisa():
     a = brokerage.amounts(b)
     assert a["brokerage"] == 2_160_492  # ₹21,604.92 (1.75% of ₹12,34,567)
     assert a["withdrawable"] + a["hold"] == a["brokerage"] and a["withdrawable"] == 1_944_443
+
+
+# ---------- Withdrawals (one booking at a time) ----------
+
+PDF = b"%PDF-1.4 bill"
+
+
+def withdraw(client, broker, lead_id, amount, *, bill: bytes | None = PDF, note="Invoice 12"):
+    files = {"file": ("bill.pdf", bill, "application/pdf")} if bill is not None else None
+    return client.post(f"/brokerage/{lead_id}/withdrawals", data={"amount": str(amount), "note": note}, files=files, headers=broker)
+
+
+def booking_row(client, broker, lead_id):
+    return next(r for r in mine(client, broker)["records"] if r["leadId"] == lead_id)
+
+
+def test_each_booking_is_withdrawn_on_its_own(client, mail):
+    admin = bearer(admin_token(client))
+    terms(client, admin, brokeragePercent=2)
+    broker, first = booked_lead(client, mail)  # ₹2,00,000 brokerage: ₹1,80,000 withdrawable, ₹20,000 on hold
+    _, second = booked_lead(client, mail, mobile="9876505678", amount=5_000_000)  # ₹1,00,000: ₹90,000 withdrawable
+    assert booking_row(client, broker, first)["balance"] == {"withdrawable": 180_000, "requested": 0, "paid": 0, "available": 180_000}
+    assert mine(client, broker)["balance"]["available"] == 270_000  # dashboard total
+
+    # Never more than that booking has, even if the broker has more in all.
+    assert withdraw(client, broker, second, 90_000.01).status_code == 422
+    assert withdraw(client, broker, first, 0).status_code == 422
+    assert withdraw(client, broker, first, "12.345").status_code == 422
+    assert withdraw(client, broker, first, 1000, bill=b"not a pdf").status_code == 422
+    res = withdraw(client, broker, first, 100_000)
+    assert res.status_code == 201, res.text
+    w = res.json()
+    assert (w["status"], w["billName"], w["leadId"], w["customer"]) == ("requested", "bill.pdf", first, "Asha Roy")
+    assert w["balance"]["available"] == 80_000
+    assert withdraw(client, broker, first, 80_000.5).status_code == 422  # the waiting request counts
+    assert withdraw(client, broker, first, 80_000, bill=None).status_code == 201  # the bill is optional
+    assert booking_row(client, broker, first)["balance"]["available"] == 0
+    assert booking_row(client, broker, second)["balance"]["available"] == 90_000  # untouched
+    data = mine(client, broker)
+    assert data["balance"] == {"withdrawable": 270_000, "requested": 180_000, "paid": 0, "available": 90_000}
+    assert {x["leadId"] for x in data["withdrawals"]} == {first}
+
+    # The lead's page shows its own requests.
+    detail = client.get(f"/enquiries/{first}", headers=broker).json()["Brokerage"]
+    assert detail["balance"]["available"] == 0 and len(detail["withdrawals"]) == 2
+    assert client.get(f"/enquiries/{second}", headers=broker).json()["Brokerage"]["withdrawals"] == []
+
+    # Releasing the hold makes more withdrawable on that booking.
+    client.post(f"/admin/brokerage/{first}/release", headers=admin)
+    assert booking_row(client, broker, first)["balance"]["available"] == 20_000
+
+
+def test_admin_acknowledges_then_closes_a_withdrawal_as_paid(client, mail, push):
+    admin = bearer(admin_token(client))
+    terms(client, admin, brokeragePercent=2)
+    client.post("/auth/check-email", json={"email": ABC_EMAIL, "pushToken": "ExponentPushToken[abc]"})
+    broker, lead_id = booked_lead(client, mail)
+    wid = withdraw(client, broker, lead_id, 50_000).json()["id"]
+
+    listed = client.get("/admin/withdrawals", headers=admin).json()
+    assert listed["waiting"] == 1
+    row = listed["records"][0]
+    assert (row["id"], row["leadId"], row["customer"], row["amount"], row["status"]) == (wid, lead_id, "Asha Roy", 50_000, "requested")
+    assert row["booking"] == {"withdrawable": 180_000, "requested": 50_000, "paid": 0, "available": 130_000} and row["partnerName"]
+    bill = client.get(f"/admin/withdrawals/{wid}/bill", headers=admin)
+    assert bill.status_code == 200 and bill.content == PDF and bill.headers["content-type"] == "application/pdf"
+    assert client.get(f"/admin/withdrawals/{wid}/bill", headers=broker).status_code in (401, 403)
+
+    assert client.post(f"/admin/withdrawals/{wid}/close", json={}, headers=admin).status_code == 409  # acknowledge first
+    res = client.post(f"/admin/withdrawals/{wid}/acknowledge", headers=admin)
+    assert res.status_code == 200 and res.json()["status"] == "acknowledged" and res.json()["acknowledgedBy"]
+    assert push.sent[-1]["data"] == {"type": "withdrawal_update", "withdrawalId": wid, "leadId": lead_id, "status": "acknowledged"}
+    assert client.post(f"/brokerage/withdrawals/{wid}/cancel", headers=broker).status_code == 409  # too late to cancel
+    assert client.post(f"/admin/withdrawals/{wid}/acknowledge", headers=admin).status_code == 409
+
+    res = client.post(f"/admin/withdrawals/{wid}/close", json={"reference": "UTR123456"}, headers=admin)
+    assert res.status_code == 200 and res.json()["status"] == "paid" and res.json()["reference"] == "UTR123456"
+    assert push.sent[-1]["title"] == "Brokerage paid"
+    assert client.get("/admin/withdrawals", headers=admin).json()["records"] == []  # nothing open
+    assert client.get("/admin/withdrawals", params={"status": "paid"}, headers=admin).json()["records"][0]["id"] == wid
+    assert booking_row(client, broker, lead_id)["balance"] == {"withdrawable": 180_000, "requested": 0, "paid": 50_000, "available": 130_000}
+
+
+def test_a_broker_cancels_a_waiting_request_and_sales_managers_cannot_handle_them(client, mail):
+    admin = bearer(admin_token(client))
+    terms(client, admin, brokeragePercent=2)
+    broker, lead_id = booked_lead(client, mail)
+    _, rina = add_manager(client, admin, "Rina", (PROJECT,))
+    wid = withdraw(client, broker, lead_id, 180_000).json()["id"]
+    assert client.get("/admin/withdrawals", headers=rina).status_code in (401, 403)
+    assert client.post(f"/admin/withdrawals/{wid}/acknowledge", headers=rina).status_code in (401, 403)
+    res = client.post(f"/brokerage/withdrawals/{wid}/cancel", headers=broker)
+    assert res.status_code == 200 and res.json()["status"] == "cancelled" and res.json()["balance"]["available"] == 180_000
+    assert client.post(f"/admin/withdrawals/{wid}/acknowledge", headers=admin).status_code == 409
+
+
+def test_withdrawals_only_on_the_brokers_own_bookings(client, mail):
+    admin = bearer(admin_token(client))
+    terms(client, admin, brokeragePercent=2)
+    broker, lead_id = booked_lead(client, mail)
+    assert withdraw(client, broker, "00QNOTMINE0000000A", 1).status_code == 404
+    assert withdraw(client, admin, lead_id, 1).status_code in (401, 403)
+
+
+def test_a_cancelled_booking_leaves_nothing_more_to_withdraw(client, mail):
+    admin = bearer(admin_token(client))
+    terms(client, admin, brokeragePercent=2)
+    broker, lead_id = booked_lead(client, mail)
+    assert withdraw(client, broker, lead_id, 100_000).status_code == 201
+    webhook(client, leadId=lead_id, opportunityStage="Booking Cancelled", changedAt="2026-12-12 10:00:00")
+    assert booking_row(client, broker, lead_id)["balance"]["available"] == 0
+    assert withdraw(client, broker, lead_id, 1).status_code == 422

@@ -1,9 +1,11 @@
 import { useRouter } from 'expo-router';
-import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { brokerageApi } from '@/api/services';
 import { BrokerageDetail } from '@/components/Brokerage';
 import { EmptyState, ErrorState, Loading } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
+import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
+import type { Withdrawal } from '@/types/models';
 import { colors, spacing } from '@/theme';
 import { formatRupees } from '@/utils/format';
 
@@ -11,10 +13,31 @@ import { formatRupees } from '@/utils/format';
 export default function BrokerageScreen() {
   const router = useRouter();
   const data = useAsync(() => brokerageApi.list());
+  // Back from the withdraw screen: show the new request.
+  useRefreshOnFocus(data.silentReload);
 
   if (data.loading && !data.data) return <Loading />;
   if (data.error && !data.data) return <ErrorState message={data.error} onRetry={data.reload} />;
-  const { summary, records } = data.data!;
+  const { summary, balance, withdrawals } = data.data!;
+  // Each booking with its own requests: withdrawals are made booking by booking.
+  const records = data.data!.records.map((r) => ({ ...r, withdrawals: withdrawals.filter((w) => w.leadId === r.leadId) }));
+
+  const cancel = (w: Withdrawal) =>
+    Alert.alert('Cancel this request?', `Your request for ${formatRupees(w.amount)} will be withdrawn.`, [
+      { text: 'Keep it', style: 'cancel' },
+      {
+        text: 'Cancel request',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await brokerageApi.cancelWithdrawal(w.id);
+            data.silentReload();
+          } catch (e) {
+            Alert.alert("Couldn't cancel", (e as Error).message);
+          }
+        },
+      },
+    ]);
 
   return (
     <FlatList
@@ -25,9 +48,9 @@ export default function BrokerageScreen() {
       ListHeaderComponent={
         records.length ? (
           <View style={styles.totals}>
-            <Total label="Withdrawable" value={formatRupees(summary.withdrawable)} color="#15803D" />
+            <Total label="Available" value={formatRupees(balance.available)} color="#15803D" />
+            <Total label="Paid to you" value={formatRupees(balance.paid)} color={colors.text} />
             <Total label="On hold" value={formatRupees(summary.onHold)} color={colors.accentText} />
-            <Total label="Total" value={formatRupees(summary.totalBrokerage)} color={colors.text} />
           </View>
         ) : undefined
       }
@@ -39,7 +62,13 @@ export default function BrokerageScreen() {
         />
       }
       renderItem={({ item }) => (
-        <BrokerageDetail b={item} showCustomer onPress={() => router.push({ pathname: '/enquiries/[id]', params: { id: item.leadId } })} />
+        <BrokerageDetail
+          b={item}
+          showCustomer
+          onPress={() => router.push({ pathname: '/enquiries/[id]', params: { id: item.leadId } })}
+          onWithdraw={() => router.push({ pathname: '/withdraw/[leadId]', params: { leadId: item.leadId } })}
+          onCancel={cancel}
+        />
       )}
     />
   );

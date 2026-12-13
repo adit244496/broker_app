@@ -25,7 +25,21 @@ async function pickFile(): Promise<PickedDocument | undefined> {
 }
 
 /** "Attach document" under a number on the registration form: a photo, or a PDF from the phone's files. */
-export function DocumentField({ label, value, onChange }: { label: string; value?: PickedDocument; onChange: (doc?: PickedDocument) => void }) {
+export function DocumentField({
+  label,
+  value,
+  onChange,
+  placeholder = `Attach ${label} document (optional)`,
+  prompt = 'Attach a photo or a PDF, so we can check the number.',
+}: {
+  label: string;
+  value?: PickedDocument;
+  onChange: (doc?: PickedDocument) => void;
+  /** Shown until a file is attached. */
+  placeholder?: string;
+  /** The line under the picker's title. */
+  prompt?: string;
+}) {
   const pick = async (from: () => Promise<PickedDocument | undefined>) => {
     try {
       const doc = await from();
@@ -40,7 +54,7 @@ export function DocumentField({ label, value, onChange }: { label: string; value
     }
   };
   const choose = () =>
-    Alert.alert(`${label} document`, 'Attach a photo or a PDF, so we can check the number.', [
+    Alert.alert(`${label} document`, prompt, [
       { text: 'Choose a photo', onPress: () => void pick(pickPhoto) },
       { text: 'Choose a file (PDF)', onPress: () => void pick(pickFile) },
       { text: 'Cancel', style: 'cancel' },
@@ -51,7 +65,7 @@ export function DocumentField({ label, value, onChange }: { label: string; value
       <Pressable style={styles.button} onPress={choose} accessibilityRole="button" accessibilityLabel={`Attach ${label} document`}>
         <Ionicons name={value ? 'document-attach' : 'attach'} size={18} color={value ? colors.success : colors.primary} />
         <Text style={[styles.text, value && { color: colors.text }]} numberOfLines={1}>
-          {value ? value.name : `Attach ${label} document (optional)`}
+          {value ? value.name : placeholder}
         </Text>
       </Pressable>
       {value ? (

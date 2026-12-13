@@ -18,6 +18,8 @@ export const endpoints = {
   // Dashboard
   dashboardSummary: () => `/dashboard/summary`,
   brokerage: () => `/brokerage`,
+  withdraw: (leadId: string) => `/brokerage/${encodeURIComponent(leadId)}/withdrawals`,
+  cancelWithdrawal: (id: number) => `/brokerage/withdrawals/${id}/cancel`,
 
   // Enquiries
   listEnquiries: () => `/enquiries`,

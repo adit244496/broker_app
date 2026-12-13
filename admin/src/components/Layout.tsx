@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
-import { brokerApi } from '@/api/services';
+import { brokerApi, withdrawalApi } from '@/api/services';
 import { useAuth } from '@/auth';
 import { useAsync } from '@/hooks/useAsync';
 import { Icon, type IconName } from './icons';
@@ -43,6 +43,9 @@ export function Layout() {
   // Refetched on navigation so the badge drops after approvals.
   const pending = useAsync(() => brokerApi.list({ status: 'Pending Approval' }), pathname);
   const pendingCount = pending.data?.length ?? 0;
+  // Withdrawal requests not acknowledged yet (admins only handle them).
+  const waiting = useAsync(() => (manager ? Promise.resolve(undefined) : withdrawalApi.list('requested')), pathname);
+  const waitingCount = waiting.data?.waiting ?? 0;
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const toggle = () => {
     setCollapsed((c) => {
@@ -81,6 +84,7 @@ export function Layout() {
           <Item to="/brokers" icon="brokers" label="Brokers" />
           <Item to="/projects" icon="projects" label="Projects" />
           <Item to="/brokerage" icon="rupee" label="Brokerage" />
+          {manager ? null : <Item to="/withdrawals" icon="wallet" label="Withdrawals" badge={waitingCount} />}
           <div className="nav-group">Account</div>
           {manager ? null : <Item to="/settings" icon="settings" label="Settings" />}
           <Item to="/account" icon="key" label="Change password" />

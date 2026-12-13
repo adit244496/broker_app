@@ -2,7 +2,8 @@
 Brokerage on bookings. When Salesforce reports a broker's Opportunity as booked (webhook or the opportunities GET), we
 record the booking with the unit's total price (`bookingAmount`). The broker earns the project's brokerage % of it.
 Part of that (the project's withdrawable %, 90 by default) can be withdrawn at once; the rest is on hold until an admin
-or one of the project's sales managers releases it. The app only shows these amounts: brokerage is paid outside it.
+or one of the project's sales managers releases it. Brokers ask to be paid what's withdrawable (app/withdrawals.py);
+the transfer itself happens outside the app.
 
 Rates are copied onto each booking when it's recorded (or, for a project without a brokerage % yet, when an admin first
 sets one), so a later change only affects new bookings. If Salesforce moves the Opportunity to Booking Cancelled,

@@ -8,6 +8,8 @@ import { env } from '@/config/env';
 import type {
   Brokerage,
   BrokerageSummary,
+  Withdrawal,
+  WithdrawalBalance,
   Enquiry,
   AccountForm,
   PickedDocument,
@@ -125,11 +127,30 @@ export const dashboardApi = {
 
 // ---------- Enquiries ----------
 
-/** Brokerage on the broker's bookings. Amounts only: payments are made outside the app. */
+/** Brokerage on the broker's bookings, and their requests to be paid it (one booking per request). */
 export const brokerageApi = {
-  async list(): Promise<{ summary: BrokerageSummary; records: Brokerage[] }> {
+  /** `balance`: totals over every booking, for the dashboard. Each record has its own `balance`. */
+  async list(): Promise<{ summary: BrokerageSummary; records: Brokerage[]; balance: WithdrawalBalance; withdrawals: Withdrawal[] }> {
     if (env.useMock) return mock.listBrokerage();
     return request(endpoints.brokerage());
+  },
+  /** Up to what the booking has left to withdraw (`balance.available`). The bill is optional. */
+  async withdraw(leadId: string, amount: string, note?: string, bill?: PickedDocument): Promise<Withdrawal> {
+    if (env.useMock) return mock.withdraw(leadId, amount, note, bill);
+    const form = new FormData();
+    form.append('amount', amount.replace(/,/g, '').trim());
+    if (note?.trim()) form.append('note', note.trim());
+    if (bill) {
+      form.append('filename', bill.name);
+      // Expo's fetch takes expo-file-system files, not React Native's { uri, name, type }.
+      form.append('file', new File(bill.uri) as unknown as Blob);
+    }
+    return request<Withdrawal>(endpoints.withdraw(leadId), { method: 'POST', body: form });
+  },
+  /** Only until Ambuja Neotia acknowledges it. */
+  async cancelWithdrawal(id: number): Promise<Withdrawal> {
+    if (env.useMock) return mock.cancelWithdrawal(id);
+    return request<Withdrawal>(endpoints.cancelWithdrawal(id), { method: 'POST' });
   },
 };
 

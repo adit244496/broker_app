@@ -1,14 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Stack, useLocalSearchParams } from 'expo-router';
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { enquiryApi } from '@/api/services';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { brokerageApi, enquiryApi } from '@/api/services';
 import { BrokerageDetail } from '@/components/Brokerage';
 import { Card, ErrorState, InfoRow, Loading, SectionTitle, StageBadge } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
+import { useRefreshOnFocus } from '@/hooks/useRefreshOnFocus';
 import { colors, spacing } from '@/theme';
 import { awaitingApproval, CLOSED_STATUSES, isConverted, type EnquiryStatus } from '@/types/models';
 import { historySteps, shownStatus, statusColor } from '@/utils/brokerStage';
-import { formatDate } from '@/utils/format';
+import { formatDate, formatRupees } from '@/utils/format';
 import { visitStage } from '@/utils/visits';
 
 // The progress tracker: Salesforce's statuses grouped into the stages a broker cares about. Closed statuses
@@ -27,7 +28,10 @@ const STAGE_OF: Partial<Record<EnquiryStatus, number>> = {
 
 export default function EnquiryDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
   const data = useAsync(() => Promise.all([enquiryApi.get(id), enquiryApi.statusHistory(id)]), [id]);
+  // Back from the withdraw screen: show the new request.
+  useRefreshOnFocus(data.silentReload);
 
   if (data.loading && !data.data) return <Loading />;
   if (data.error || !data.data) return <ErrorState message={data.error ?? ''} onRetry={data.reload} />;
@@ -120,7 +124,27 @@ export default function EnquiryDetailScreen() {
       {e.brokerage ? (
         <>
           <SectionTitle>Brokerage</SectionTitle>
-          <BrokerageDetail b={e.brokerage} />
+          <BrokerageDetail
+            b={e.brokerage}
+            onWithdraw={() => router.push({ pathname: '/withdraw/[leadId]', params: { leadId: e.id } })}
+            onCancel={(w) =>
+              Alert.alert('Cancel this request?', `Your request for ${formatRupees(w.amount)} will be withdrawn.`, [
+                { text: 'Keep it', style: 'cancel' },
+                {
+                  text: 'Cancel request',
+                  style: 'destructive',
+                  onPress: async () => {
+                    try {
+                      await brokerageApi.cancelWithdrawal(w.id);
+                      data.silentReload();
+                    } catch (err) {
+                      Alert.alert("Couldn't cancel", (err as Error).message);
+                    }
+                  },
+                },
+              ])
+            }
+          />
         </>
       ) : null}
 

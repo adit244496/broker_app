@@ -37,6 +37,8 @@ import type {
   BrokerageRecord,
   BrokerageSummary,
   BrokerageTerms,
+  Withdrawal,
+  WithdrawalFilter,
 } from '@/types';
 import { env, mediaUrl, request, requestFile } from './client';
 import { endpoints } from './endpoints';
@@ -353,5 +355,28 @@ export const brokerageApi = {
   async release(leadId: string): Promise<BrokerageRecord> {
     if (env.useMock) return mock.releaseBrokerage(leadId);
     return request<BrokerageRecord>(endpoints.releaseBrokerage(leadId), { method: 'POST' });
+  },
+};
+
+/** Brokers' requests to be paid brokerage. Admins only. */
+export const withdrawalApi = {
+  /** `waiting`: requests not acknowledged yet (for the menu badge). */
+  async list(status: WithdrawalFilter = 'open'): Promise<{ waiting: number; records: Withdrawal[] }> {
+    if (env.useMock) return mock.listWithdrawals(status);
+    return request(endpoints.withdrawals(), { query: { status } });
+  },
+  /** Seen, and the transfer is on its way. The broker is notified and can no longer cancel it. */
+  async acknowledge(id: number): Promise<Withdrawal> {
+    if (env.useMock) return mock.acknowledgeWithdrawal(id);
+    return request<Withdrawal>(endpoints.acknowledgeWithdrawal(id), { method: 'POST' });
+  },
+  /** The money has been transferred. `reference`: the UTR or transfer reference, shown to the broker. */
+  async close(id: number, reference?: string): Promise<Withdrawal> {
+    if (env.useMock) return mock.closeWithdrawal(id, reference);
+    return request<Withdrawal>(endpoints.closeWithdrawal(id), { method: 'POST', body: { reference: reference?.trim() || null } });
+  },
+  async openBill(id: number): Promise<Blob> {
+    if (env.useMock) return new Blob(['Demo bill'], { type: 'text/plain' });
+    return requestFile(endpoints.withdrawalBill(id));
   },
 };

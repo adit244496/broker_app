@@ -62,7 +62,9 @@ Errors are always `{ "message": "..." }`. Bearer tokens come from the login endp
 | broker | `GET /me`, `GET /dashboard/summary` | |
 | broker | `GET /enquiries`, `GET /enquiries/{id}`, `GET /enquiries/{id}/status-history`, `POST /enquiries` | Leads (the paths keep their old name). Always the caller's own; another broker's id → 404; `Channel_Partner__c` set from the session. `POST` → `pendingApproval: true`: the lead waits for approval (see below), duplicates included |
 | broker | `GET /projects`, `GET /projects/{id}` | |
-| broker | `GET /brokerage` | `{ summary, records }`: brokerage on the caller's bookings (see "Brokerage"); `GET /enquiries/{id}` carries the lead's as `Brokerage` |
+| broker | `GET /brokerage` | `{ summary, records, balance, withdrawals }`: brokerage on the caller's bookings, each with its own `balance` (see "Brokerage"); `balance` = totals for the dashboard. `GET /enquiries/{id}` carries the lead's as `Brokerage`, with its `balance` and `withdrawals` |
+| broker | `POST /brokerage/{leadId}/withdrawals` | multipart `amount` (rupees, 2 decimals), `note?`, `file?` (bill: PDF/JPG/PNG ≤ 5 MB), `filename?`. One booking per request, up to its `balance.available` (422 otherwise) |
+| broker | `POST /brokerage/withdrawals/{id}/cancel` | until an admin acknowledges it (409 after) |
 | public | `POST /admin/auth/login` | `{ email, password }` → `{ token, user }`; 5 failures lock for 15 min |
 | admin | `POST /admin/auth/logout` | |
 | admin | `GET /admin/overview?from=`, `GET /admin/brokers?status=&search=&from=`, `GET /admin/brokers/{id}` | metrics are computed here from Salesforce data |
@@ -76,6 +78,9 @@ Errors are always `{ "message": "..." }`. Bearer tokens come from the login endp
 | admin, sales manager | `GET /admin/brokerage?status=all\|on_hold\|released\|pending\|cancelled&projectId=` | bookings with their brokerage; sales managers get their projects only |
 | admin, sales manager | `POST /admin/brokerage/{leadId}/release` | releases the held part (409 if nothing is held or the booking was cancelled); pushes "Brokerage released" to the broker. Audited |
 | admin, sales manager | `PUT /admin/projects/{id}/brokerage` | `{ brokeragePercent?, withdrawablePercent? }` (0–100, 2 decimals). Only admins send `brokeragePercent` (403 for sales managers). Audited |
+| admin | `GET /admin/withdrawals?status=open\|requested\|acknowledged\|paid\|cancelled\|all` | `{ waiting, records }`; `open` (default) = requested or acknowledged, oldest first; each with the booking's `booking` balance |
+| admin | `POST /admin/withdrawals/{id}/acknowledge`, `POST /admin/withdrawals/{id}/close` `{ reference? }` | acknowledge, then close as paid once transferred (409 out of order). Each pushes to the broker. Audited |
+| admin | `GET /admin/withdrawals/{id}/bill` | the attached bill |
 | Salesforce | `POST /webhooks/salesforce/partner-updated` | see below |
 | Salesforce | `POST /webhooks/salesforce/lead-updated` | a lead's status changed; see below |
 
@@ -236,7 +241,8 @@ leads whose Opportunity stage is Booked or Closed Won (Booking Cancelled doesn't
 
 A broker earns brokerage on each booking: the project's **brokerage %** of the booking amount. Once booked, they can
 withdraw the project's **withdrawable %** of it (default 90%); the rest is **on hold** until an admin or one of the
-project's sales managers releases it (portal → Brokerage). The app only shows the amounts; payments are made outside it.
+project's sales managers releases it (portal → Brokerage). Brokers request withdrawals in the app; the transfer itself is
+made outside it.
 
 - **Terms per project** (portal → Projects → Brokerage): admins set the brokerage %; admins and the project's sales
   managers set the withdrawable %. Stored in `project_brokerage` (basis points).
@@ -247,6 +253,12 @@ project's sales managers releases it (portal → Brokerage). The app only shows 
 - **Booked** = Opportunity stage Booked or Closed Won. **Booking Cancelled** stage: nothing more is withdrawable (shown
   as cancelled); any amount already paid is recovered outside the app. Leads booked before this existed get their
   booking the next time the broker's leads refresh.
+- **Withdrawals** (portal → Withdrawals, admins only): a broker asks to be paid the brokerage on **one booking** at a
+  time (never pooled across bookings), up to what that booking has left: its withdrawable amount minus its requests
+  not cancelled. A bill (PDF or photo) is optional. An admin **acknowledges** the request, transfers the money outside
+  the app, then **closes** it as paid with the transfer reference; the broker is notified each time and can cancel
+  only before it's acknowledged. Stored in `withdrawals` (paise; the bill in the database, like registration
+  documents). The dashboard shows totals across bookings.
 - Amounts are worked out in paise: brokerage = amount × % rounded to the paisa; withdrawable = brokerage × withdrawable
   % rounded; on hold = the rest.
 

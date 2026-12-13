@@ -14,12 +14,12 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from app import account_form, brokerage, lead_approvals, lead_form, lead_rules, privacy, project_content, rera, sales_managers, status_visibility
+from app import account_form, brokerage, withdrawals, lead_approvals, lead_form, lead_rules, privacy, project_content, rera, sales_managers, status_visibility
 from app.deps import Broker, Db, Salesforce
 from app.email_settings import get_email
 from app.lead_refresh import refresh_customers, refresh_partner
 from app.notify import EmailSender
-from app.models import BrokerCredential, PartnerRecord
+from app.models import Booking, BrokerCredential, PartnerRecord
 from app.metrics import broker_stats
 from app.project_access import can_see, visible_to
 from app.project_media import media_by_project, with_media, with_media_all
@@ -99,6 +99,9 @@ def get_enquiry(enquiry_id: str, ctx: Broker, db: Db, sf: Salesforce):
     booking = brokerage.for_lead(db, enquiry_id)
     if booking:
         booking.pop("partnerName", None)
+        b = db.get(Booking, enquiry_id)
+        booking["balance"] = withdrawals.balance_json(withdrawals.booking_balance(db, b))
+        booking["withdrawals"] = [withdrawals.as_json(w, lead) for w, lead in withdrawals.for_partner(db, ctx.account_id, enquiry_id)]
     return {**record, "Brokerage": booking}
 
 
