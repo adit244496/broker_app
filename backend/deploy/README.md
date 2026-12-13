@@ -108,6 +108,7 @@ sudo ufw allow 80/tcp && sudo ufw allow 443/tcp   # already allowed on this VM
 ```bash
 cd ~/broker_app/broker_app && git pull
 cd backend && source venv/bin/activate && pip install -r requirements.txt
+python -m app.cli init-db    # always: creates tables/columns added by the update (AUTO_CREATE_TABLES is off here)
 sudo systemctl restart broker-api
 # admin changed? repeat step 5
 ```

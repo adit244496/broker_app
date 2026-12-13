@@ -116,6 +116,14 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
           </div>
         ) : null}
         <Notice notice={notice} />
+        {projects.error && !projects.data ? (
+          <div className="alert alert-error" role="alert" style={{ margin: 0 }}>
+            Couldn’t load the projects, so sales managers’ projects can’t be changed right now ({projects.error}).{' '}
+            <button type="button" className="link-button" style={{ display: 'inline', fontSize: 'inherit' }} onClick={projects.reload}>
+              Try again
+            </button>
+          </div>
+        ) : null}
 
         {managers.error && !managers.data ? (
           <ErrorState message={managers.error} onRetry={managers.reload} />
