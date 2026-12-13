@@ -209,19 +209,19 @@ export function ProjectsPage() {
                       </span>
                     </td>
                     <td className="num">
-                      <div className="row-actions">
-                        <button className="btn btn-primary" disabled={editing === `content:${p.id}`} onClick={() => open('content', p.id)}>
+                      <div className="row-actions project-actions">
+                        <button className="btn btn-primary btn-small" disabled={editing === `content:${p.id}`} onClick={() => open('content', p.id)}>
                           Upload content
                         </button>
-                        <button className="btn btn-secondary" disabled={editing === `media:${p.id}`} onClick={() => open('media', p.id)}>
+                        <button className="btn btn-secondary btn-small" disabled={editing === `media:${p.id}`} onClick={() => open('media', p.id)}>
                           Look &amp; links
                         </button>
                         {isAdmin ? (
                           <>
-                            <button className="btn btn-secondary" disabled={editing === `access:${p.id}`} onClick={() => open('access', p.id)}>
+                            <button className="btn btn-secondary btn-small" disabled={editing === `access:${p.id}`} onClick={() => open('access', p.id)}>
                               Visibility
                             </button>
-                            <button className="btn btn-secondary" disabled={editing === `managers:${p.id}`} onClick={() => open('managers', p.id)}>
+                            <button className="btn btn-secondary btn-small" disabled={editing === `managers:${p.id}`} onClick={() => open('managers', p.id)}>
                               Sales managers
                             </button>
                           </>
