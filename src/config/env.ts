@@ -9,4 +9,9 @@ export const env = {
   /** Demo data is used until a backend URL is set. */
   useMock: process.env.EXPO_PUBLIC_USE_MOCK === 'true' || baseUrl === '',
   requestTimeoutMs: 20000,
+  /** Opened by Profile -> Privacy & Security. Hidden while empty. */
+  privacyUrl: process.env.EXPO_PUBLIC_PRIVACY_URL ?? '',
+  /** Profile -> Help & Support offers these. The row is hidden while both are empty. */
+  supportEmail: process.env.EXPO_PUBLIC_SUPPORT_EMAIL ?? '',
+  supportPhone: process.env.EXPO_PUBLIC_SUPPORT_PHONE ?? '',
 };

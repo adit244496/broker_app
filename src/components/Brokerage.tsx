@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { colors, spacing } from '@/theme';
+import { colors, shadow, spacing } from '@/theme';
 import type { Brokerage, BrokerageStatus, BrokerageSummary, Withdrawal, WithdrawalBalance, WithdrawalStatus } from '@/types/models';
 import { formatDate, formatRupees } from '@/utils/format';
 import { Button, Card, Pill } from './ui';
@@ -153,9 +153,12 @@ export function BrokerageSummaryCard({ summary, balance, onPress }: { summary: B
       accessibilityLabel={`Brokerage: ${formatRupees(balance?.available ?? summary.withdrawable)} available to withdraw, ${formatRupees(summary.onHold)} on hold`}
     >
       <View style={styles.summaryHead}>
-        <Ionicons name="wallet" size={20} color={colors.white} />
+        <View style={styles.walletIcon}>
+          <Ionicons name="wallet" size={18} color="#15803D" />
+        </View>
         <Text style={styles.summaryTitle}>Your brokerage</Text>
-        <Ionicons name="chevron-forward" size={18} color={colors.white} style={{ marginLeft: 'auto', opacity: 0.8 }} />
+        <Text style={styles.summaryLink}>View</Text>
+        <Ionicons name="chevron-forward" size={16} color={colors.primary} />
       </View>
       <Text style={styles.summaryLabel}>Available to withdraw</Text>
       <Text style={styles.summaryValue}>{formatRupees(balance?.available ?? summary.withdrawable)}</Text>
@@ -195,13 +198,25 @@ const styles = StyleSheet.create({
   rowValue: { fontSize: 14, color: colors.text, fontWeight: '600' },
   rowStrong: { fontSize: 15, fontWeight: '800' },
   note: { fontSize: 12.5, lineHeight: 18, color: colors.textMuted, marginTop: spacing.sm },
-  summary: { marginTop: spacing.lg, padding: spacing.lg, borderRadius: 18, backgroundColor: colors.primary },
+  summary: {
+    marginTop: spacing.lg,
+    padding: spacing.lg,
+    borderRadius: 20,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+    borderLeftWidth: 5,
+    borderLeftColor: '#16A34A',
+    ...shadow,
+  },
   summaryHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
-  summaryTitle: { color: colors.white, fontSize: 15, fontWeight: '700' },
-  summaryLabel: { color: colors.white, opacity: 0.75, fontSize: 12 },
-  summaryValue: { color: colors.white, fontSize: 28, fontWeight: '800', marginTop: 2 },
+  walletIcon: { width: 32, height: 32, borderRadius: 10, backgroundColor: '#DCFCE7', alignItems: 'center', justifyContent: 'center' },
+  summaryTitle: { flex: 1, color: colors.text, fontSize: 15, fontWeight: '800' },
+  summaryLink: { color: colors.primary, fontSize: 13, fontWeight: '700' },
+  summaryLabel: { color: colors.textMuted, fontSize: 12 },
+  summaryValue: { color: '#15803D', fontSize: 30, fontWeight: '800', marginTop: 2 },
   summaryRow: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.md },
-  summarySmall: { color: colors.white, fontSize: 15, fontWeight: '700', marginTop: 2 },
+  summarySmall: { color: colors.text, fontSize: 15, fontWeight: '700', marginTop: 2 },
   requests: { marginTop: spacing.md, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.sm },
   requestsTitle: { fontSize: 13, fontWeight: '700', color: colors.text },
   request: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },

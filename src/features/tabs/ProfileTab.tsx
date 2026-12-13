@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '@/auth/AuthContext';
 import { Card, InfoRow, Loading, SectionTitle } from '@/components/ui';
 import { env } from '@/config/env';
@@ -13,6 +13,15 @@ export function ProfileTab() {
   const router = useRouter();
   const { user: p, signOut } = useAuth();
   if (!p) return <Loading />;
+
+  const support = () =>
+    Alert.alert('Help & Support', 'How would you like to reach Ambuja Neotia?', [
+      ...(env.supportPhone ? [{ text: `Call ${env.supportPhone}`, onPress: () => void Linking.openURL(`tel:${env.supportPhone.replace(/\s/g, '')}`) }] : []),
+      ...(env.supportEmail
+        ? [{ text: 'Send an email', onPress: () => void Linking.openURL(`mailto:${env.supportEmail}?subject=${encodeURIComponent('Partner app help')}`) }]
+        : []),
+      { text: 'Cancel', style: 'cancel' as const },
+    ]);
 
   const logout = () =>
     Alert.alert('Log out', 'Are you sure you want to log out?', [
@@ -75,9 +84,12 @@ export function ProfileTab() {
           label={p.hasPassword ? 'Change password' : 'Set a password'}
           onPress={() => router.push('/password')}
         />
-        <MenuItem icon="notifications-outline" label="Notifications" />
-        <MenuItem icon="shield-checkmark-outline" label="Privacy & Security" />
-        <MenuItem icon="help-circle-outline" label="Help & Support" />
+        {/* The phone's own settings for this app: notifications on or off. */}
+        <MenuItem icon="notifications-outline" label="Notifications" onPress={() => void Linking.openSettings()} />
+        {env.privacyUrl ? (
+          <MenuItem icon="shield-checkmark-outline" label="Privacy & Security" onPress={() => void Linking.openURL(env.privacyUrl)} />
+        ) : null}
+        {env.supportEmail || env.supportPhone ? <MenuItem icon="help-circle-outline" label="Help & Support" onPress={support} /> : null}
         <MenuItem icon="log-out-outline" label="Log out" danger onPress={logout} last />
       </Card>
 
