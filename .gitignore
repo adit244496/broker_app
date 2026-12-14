@@ -47,3 +47,6 @@ yarn-error.*
 
 # Gupshup's API document (copyrighted)
 EnterpriseAPIDocument*.pdf
+
+# Google Play upload key (client's service account): never commit
+play-service-account.json

@@ -21,7 +21,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.ambujaneotia.brokerapp"
+      "package": "com.ambujaneotia.neocp"
     },
     "web": {
       "favicon": "./assets/favicon.png"

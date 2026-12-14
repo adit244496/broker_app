@@ -1,0 +1,39 @@
+# What EAS Build uploads. This file replaces .gitignore for EAS, so it repeats it, and leaves out everything the
+# phone app doesn't need: the backend and the admin portal (each is deployed separately).
+
+# Not part of the mobile app
+backend/
+admin/
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.db
+
+# Same as .gitignore
+node_modules/
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+.metro-health-check*
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+.DS_Store
+*.pem
+.env*.local
+*.tsbuildinfo
+/ios
+/android
+.env
+*.docx
+EnterpriseAPIDocument*.pdf
+play-service-account.json
