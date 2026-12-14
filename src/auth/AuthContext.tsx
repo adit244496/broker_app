@@ -9,7 +9,8 @@ interface AuthState {
   session?: Session;
   user?: UserProfile;
   signIn: (session: Session) => Promise<void>;
-  signOut: () => Promise<void>;
+  /** `remote: false`: the server already ended the session (e.g. the account was deleted). */
+  signOut: (opts?: { remote?: boolean }) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -18,8 +19,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [restoring, setRestoring] = useState(true);
   const [session, setSession] = useState<Session>();
 
-  const signOut = useCallback(async () => {
-    authApi.logout();
+  const signOut = useCallback(async (opts?: { remote?: boolean }) => {
+    if (opts?.remote !== false) authApi.logout();
     await sessionStore.clear();
     setSession(undefined);
   }, []);

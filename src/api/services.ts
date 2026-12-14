@@ -109,6 +109,15 @@ export const authApi = {
     if (env.useMock) mock.restore(session);
   },
 
+  /**
+   * Deletes the broker's account (Google Play requires this): the server logs them out everywhere and won't let the
+   * account log in to the app again. Then clear the stored session without calling logout().
+   */
+  async deleteAccount(): Promise<void> {
+    if (env.useMock) return mock.logout();
+    await request(endpoints.deleteAccount(), { method: 'POST' });
+  },
+
   /** Ends the session on the server too. Call before clearing the stored token. */
   logout() {
     if (env.useMock) return mock.logout();

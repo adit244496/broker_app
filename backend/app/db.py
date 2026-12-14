@@ -46,6 +46,7 @@ def add_missing_columns() -> None:
         ("lead_requests", "duplicate_accepted"): "BOOLEAN NOT NULL DEFAULT FALSE",
         ("lead_review_links", "admin_id"): "INTEGER",
         ("sms_messages", "channel"): "VARCHAR(10) NOT NULL DEFAULT 'sms'",
+        ("partners", "deletion_requested_at"): timestamp,
     }
     with engine.begin() as conn:
         tables = inspect(conn).get_table_names()

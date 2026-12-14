@@ -23,6 +23,12 @@ class Settings(BaseSettings):
 
     # This backend's public address, used in links we email (sales manager approve/deny). No trailing slash.
     public_base_url: str = "http://localhost:8000"
+    # Named on the public Privacy policy and Delete your account pages (app/routers/public.py), and in the app's
+    # Google Play listing. PRIVACY_EMAIL is where brokers write about their data; the pages ask for it until set.
+    company_name: str = "Ambuja Neotia"
+    app_name: str = "Neo CP"
+    privacy_email: str = ""
+    privacy_phone: str = ""
     review_link_days: int = 7
 
     # Where admin-uploaded project images (icons, covers) are kept; served at /media. Must survive restarts

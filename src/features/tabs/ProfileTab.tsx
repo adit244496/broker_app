@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { authApi } from '@/api/services';
 import { useAuth } from '@/auth/AuthContext';
 import { Card, InfoRow, Loading, SectionTitle } from '@/components/ui';
 import { env } from '@/config/env';
@@ -28,6 +29,29 @@ export function ProfileTab() {
       { text: 'Cancel', style: 'cancel' },
       { text: 'Log out', style: 'destructive', onPress: () => void signOut() },
     ]);
+
+  const deleteAccount = () =>
+    Alert.alert(
+      'Delete your account?',
+      'You’ll be logged out on every device and won’t be able to use this account in the app again. Ambuja Neotia will then deactivate your channel partner account and erase your personal data, except records it must keep by law (such as bookings and brokerage paid). This can’t be undone in the app.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete account',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await authApi.deleteAccount();
+            } catch (e) {
+              Alert.alert('Could not delete your account', (e as Error).message || 'Please try again.');
+              return;
+            }
+            await signOut({ remote: false });
+            Alert.alert('Account deleted', 'Your account has been deleted. Thank you for working with Ambuja Neotia.');
+          },
+        },
+      ],
+    );
 
   return (
     <ScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: TAB_BAR_HEIGHT + 48 }}>
@@ -90,7 +114,8 @@ export function ProfileTab() {
           <MenuItem icon="shield-checkmark-outline" label="Privacy & Security" onPress={() => void Linking.openURL(env.privacyUrl)} />
         ) : null}
         {env.supportEmail || env.supportPhone ? <MenuItem icon="help-circle-outline" label="Help & Support" onPress={support} /> : null}
-        <MenuItem icon="log-out-outline" label="Log out" danger onPress={logout} last />
+        <MenuItem icon="log-out-outline" label="Log out" danger onPress={logout} />
+        <MenuItem icon="trash-outline" label="Delete account" danger onPress={deleteAccount} last />
       </Card>
 
       <Text style={styles.version}>

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import as_utc, utcnow
 from app.deps import Broker, Db, Salesforce
-from app import account_form, broker_documents, registrations
+from app import account_deletion, account_form, broker_documents, registrations
 from app.account_form import AccountField
 from app.models import AuthSession, BrokerCredential, OtpCode, Registration
 from app.email_settings import get_email
@@ -162,7 +162,13 @@ def _active_partner(sf: SalesforceGateway, login: LoginIn) -> Record:
     return partner
 
 
+def _refuse_deleted(db: Session, account_id: str) -> None:
+    if account_deletion.is_deleted(db, account_id):
+        raise HTTPException(403, account_deletion.deleted_message())
+
+
 def _start_session(db: Session, partner: Record, method: str) -> dict:
+    _refuse_deleted(db, partner["Id"])  # also for a password login
     settings = get_settings()
     sync_partner(db, partner)
     token, token_hash = new_token()
@@ -300,6 +306,7 @@ def request_otp(
     """Sends a login code to an active, added partner: by SMS or WhatsApp for a mobile, by email for an email."""
     settings = get_settings()
     partner = _active_partner(sf, body)
+    _refuse_deleted(db, partner["Id"])  # no code is sent for a deleted account
     sync_partner(db, partner)
     to = body.recipient
     _check_send_limits(db, to)
@@ -410,6 +417,19 @@ def set_password(body: SetPasswordIn, ctx: Broker, db: Db):
         .values(revoked_at=utcnow())
     )
     db.commit()
+
+
+@router.post("/account/delete", status_code=204)
+def delete_account(ctx: Broker, db: Db, tasks: BackgroundTasks, mailer: Annotated[EmailSender, Depends(get_email)]):
+    """
+    The broker deletes their account (Google Play's account deletion requirement): logged out everywhere, password and
+    push token removed, and no more logins to it in the app. The admins are emailed to deactivate it in Salesforce.
+    """
+    record = account_deletion.delete_account(db, ctx.account_id)
+    admins = account_deletion.admin_emails(db)
+    db.commit()
+    tasks.add_task(account_deletion.notify_admins, mailer, admins, account_id=ctx.account_id,
+                   name=(record.name if record else None) or ctx.account_id, email=record.email if record else None)
 
 
 @router.post("/logout", status_code=204)

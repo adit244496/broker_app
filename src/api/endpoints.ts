@@ -14,6 +14,7 @@ export const endpoints = {
   registerBroker: () => `/auth/register`,
   accountForm: () => `/auth/account-form`,
   logout: () => `/auth/logout`,
+  deleteAccount: () => `/auth/account/delete`,
 
   // Dashboard
   dashboardSummary: () => `/dashboard/summary`,

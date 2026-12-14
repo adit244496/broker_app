@@ -100,6 +100,8 @@ class PartnerRecord(Base):
     rejection_reason: Mapped[str | None] = mapped_column(Text)
     push_token: Mapped[str | None] = mapped_column(String(255))
     account_ready_push_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The broker deleted their account in the app (app/account_deletion.py): they can't log in to it again.
+    deletion_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
