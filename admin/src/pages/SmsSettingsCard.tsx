@@ -3,11 +3,12 @@ import { settingsApi } from '@/api/services';
 import { MoreHelp, Notice, SettingsSection, StatusPill, type NoticeMessage, type SectionStatus } from '@/components/settings';
 import { ErrorState, Loading } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
-import type { SmsMessage, SmsSettings } from '@/types';
+import type { SmsMessage, SmsProvider, SmsSettings } from '@/types';
 import { formatDate, formatTime } from '@/utils/format';
 
 const TITLE = 'SMS';
-const DESCRIPTION = 'The Gupshup account that sends brokers their login code by SMS. It’s used unless WhatsApp is switched on.';
+const DESCRIPTION = 'The SMS account that sends brokers their login code. It’s used unless WhatsApp is switched on.';
+const NAMES: Record<SmsProvider, string> = { smscannon: 'SMSCannon', gupshup: 'Gupshup' };
 const CODE = '{code}';
 const DLT_VAR = '{#var#}';
 
@@ -16,7 +17,7 @@ function statusOf(s: SmsSettings): SectionStatus {
   return s.source === 'none' ? { label: 'Not set up', tone: 'warning' } : { label: 'Active', tone: 'success' };
 }
 
-/** The Gupshup account (and DLT registration) broker login codes are sent by SMS from. */
+/** The SMS account (SMSCannon or Gupshup, and the DLT registration) broker login codes are sent from. */
 export function SmsSettingsCard({ onStatus }: { onStatus: (s: SectionStatus) => void }) {
   const settings = useAsync(() => settingsApi.getSms());
   if (settings.data) return <SmsForm initial={settings.data} onStatus={onStatus} />;
@@ -29,8 +30,10 @@ export function SmsSettingsCard({ onStatus }: { onStatus: (s: SectionStatus) => 
 
 function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: SectionStatus) => void }) {
   const [current, setCurrent] = useState(initial);
+  const [provider, setProvider] = useState<SmsProvider>(initial.provider ?? (initial.source === 'admin' ? 'gupshup' : 'smscannon'));
   const [userid, setUserid] = useState(initial.userid ?? '');
   const [password, setPassword] = useState('');
+  const [apiKey, setApiKey] = useState('');
   const [senderId, setSenderId] = useState(initial.senderId ?? '');
   const [entityId, setEntityId] = useState(initial.entityId ?? '');
   const [templateId, setTemplateId] = useState(initial.templateId ?? '');
@@ -51,13 +54,17 @@ function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: Se
 
   useEffect(() => onStatus(statusOf(current)), [current, onStatus]);
 
-  const needsPassword = !current.hasPassword || current.passwordUnreadable;
+  const cannon = provider === 'smscannon';
+  const name = NAMES[provider];
+  // A saved secret only counts while it's readable and the saved account is this provider's.
+  const savedAs = current.source === 'admin' ? (current.provider ?? 'gupshup') : undefined;
+  const unreadable = !!current.passwordUnreadable && savedAs === provider;
+  const needsPassword = !current.hasPassword || unreadable;
+  const needsApiKey = !current.hasApiKey || unreadable;
   const placeholders = template.split(DLT_VAR).length - 1 + template.split(CODE).length - 1;
-  const complete =
-    !!userid.trim() &&
-    (!senderId.trim() || senderId.trim().length === 6) &&
-    placeholders === 1 &&
-    (!needsPassword || !!password.trim());
+  const complete = cannon
+    ? senderId.trim().length === 6 && !!templateId.trim() && placeholders === 1 && (!needsApiKey || !!apiKey.trim())
+    : !!userid.trim() && (!senderId.trim() || senderId.trim().length === 6) && placeholders === 1 && (!needsPassword || !!password.trim());
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
@@ -65,8 +72,10 @@ function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: Se
     setNotice(undefined);
     try {
       const saved = await settingsApi.saveSms({
-        userid: userid.trim(),
-        password: password.trim() || undefined,
+        provider,
+        userid: cannon ? '' : userid.trim(),
+        password: cannon ? undefined : password.trim() || undefined,
+        apiKey: cannon ? apiKey.trim() || undefined : undefined,
         senderId: senderId.trim(),
         entityId: entityId.trim(),
         templateId: templateId.trim(),
@@ -76,7 +85,8 @@ function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: Se
       setSenderId(saved.senderId ?? senderId);
       setTemplate(saved.template.replace(CODE, DLT_VAR));
       setPassword('');
-      setNotice({ kind: 'success', text: 'Saved. Send a test SMS to check it works.' });
+      setApiKey('');
+      setNotice({ kind: 'success', text: `Saved. Login codes now go by SMS through ${name}. Send a test SMS to check it works.` });
     } catch (err) {
       setNotice({ kind: 'error', text: (err as Error).message });
     } finally {
@@ -89,7 +99,9 @@ function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: Se
     setNotice(undefined);
     try {
       const res = await settingsApi.testSms(testMobile.trim());
-      setNotice({ kind: 'success', text: `Gupshup accepted the test SMS to ${res.to} (code ${res.code}). Check the phone, and the delivery status below.` });
+      const by = NAMES[res.provider ?? 'gupshup'];
+      const reply = res.reply ? ` ${by} replied: ${res.reply}` : '';
+      setNotice({ kind: 'success', text: `${by} accepted the test SMS to ${res.to} (code ${res.code}). Check the phone.${reply}` });
     } catch (err) {
       setNotice({ kind: 'error', text: (err as Error).message });
     } finally {
@@ -101,18 +113,65 @@ function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: Se
   return (
     <SettingsSection title={TITLE} description={DESCRIPTION} status={statusOf(current)} meta={savedNote(current)}>
       <form className="settings-form" onSubmit={save} noValidate>
+        <fieldset className="choice-group">
+          <legend>Which company sends the SMS?</legend>
+          {(
+            [
+              ['smscannon', 'SMSCannon', 'Signs in with an API key from the SMSCannon panel.'],
+              ['gupshup', 'Gupshup', 'Enterprise SMS account with a user ID (usually starts with 2000) and password.'],
+            ] as const
+          ).map(([value, label, help]) => (
+            <label key={value} className={`choice ${provider === value ? 'checked' : ''}`}>
+              <input type="radio" name="sms-provider" checked={provider === value} onChange={() => edit(setProvider)(value)} />
+              <span>
+                <strong>
+                  {label}
+                  {savedAs === value ? ' · in use' : ''}
+                </strong>
+                <span className="choice-help">{help}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
         <MoreHelp title="Where do I find these details?">
-          The user ID and password are from the Gupshup <strong>Enterprise SMS</strong> account. The sender ID, entity ID, template
-          ID and template text are from the company’s DLT registration. If Gupshup already keeps the sender ID or the DLT IDs with your
-          account, you can leave those empty here.
+          {cannon ? (
+            <>
+              The API key is in the SMSCannon panel (sign in at smscannon.com). The sender ID, template ID and template text are from the
+              company’s DLT registration; SMSCannon needs the sender ID and template ID with every message.
+            </>
+          ) : (
+            <>
+              The user ID and password are from the Gupshup <strong>Enterprise SMS</strong> account. The sender ID, entity ID, template ID
+              and template text are from the company’s DLT registration. If Gupshup already keeps the sender ID or the DLT IDs with your
+              account, you can leave those empty here.
+            </>
+          )}
         </MoreHelp>
         <Notice notice={notice} />
-        {current.passwordUnreadable ? (
+        {unreadable ? (
           <div className="alert alert-warning" role="status" style={{ margin: 0 }}>
-            The saved Gupshup password can no longer be read (the server’s secret key changed). Enter it again.
+            The saved {cannon ? 'SMSCannon API key' : 'Gupshup password'} can no longer be read (the server’s secret key changed). Enter
+            it again.
           </div>
         ) : null}
 
+        {cannon ? (
+          <>
+            <h3 className="settings-group">SMSCannon account</h3>
+            <label className="field">
+              API key
+              <input
+                className="input"
+                type="password"
+                autoComplete="new-password"
+                placeholder={needsApiKey ? 'From the SMSCannon panel' : 'Saved · leave empty to keep it'}
+                value={apiKey}
+                onChange={(e) => edit(setApiKey)(e.target.value)}
+              />
+            </label>
+          </>
+        ) : (
+          <>
         <h3 className="settings-group">Gupshup account</h3>
         <div className="settings-row">
           <label className="field">
@@ -138,11 +197,13 @@ function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: Se
             />
           </label>
         </div>
+          </>
+        )}
 
         <h3 className="settings-group">DLT registration</h3>
         <div className="settings-row settings-row-ids">
           <label className="field">
-            Sender ID (optional)
+            Sender ID{cannon ? '' : ' (optional)'}
             <input
               className="input"
               autoComplete="off"
@@ -152,18 +213,20 @@ function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: Se
               onChange={(e) => edit(setSenderId)(e.target.value.replace(/[^a-z]/gi, '').toUpperCase())}
             />
           </label>
+          {!cannon ? (
+            <label className="field">
+              DLT entity ID (optional)
+              <input
+                className="input"
+                inputMode="numeric"
+                autoComplete="off"
+                value={entityId}
+                onChange={(e) => edit(setEntityId)(e.target.value.replace(/\D/g, ''))}
+              />
+            </label>
+          ) : null}
           <label className="field">
-            DLT entity ID (optional)
-            <input
-              className="input"
-              inputMode="numeric"
-              autoComplete="off"
-              value={entityId}
-              onChange={(e) => edit(setEntityId)(e.target.value.replace(/\D/g, ''))}
-            />
-          </label>
-          <label className="field">
-            DLT template ID (optional)
+            DLT template ID{cannon ? '' : ' (optional)'}
             <input
               className="input"
               inputMode="numeric"
@@ -196,7 +259,7 @@ function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: Se
         </div>
       </form>
 
-      {current.source === 'admin' && current.hasPassword && !current.passwordUnreadable ? (
+      {current.source === 'admin' && (current.ready ?? (current.hasPassword && !current.passwordUnreadable)) && savedAs === provider ? (
         <div className="settings-test">
           <h3>Send a test SMS</h3>
           <div className="toolbar" style={{ marginBottom: 0 }}>
@@ -220,10 +283,17 @@ function SmsForm({ initial, onStatus }: { initial: SmsSettings; onStatus: (s: Se
           </div>
         </div>
       ) : null}
-      <Delivery url={current.deliveryReportUrl} messages={messages.data} error={messages.error} onRefresh={messages.reload}>
-        Gupshup accepting an SMS doesn’t mean it arrives. To see the result here, sign in at enterprise.smsgupshup.com, open Settings → Advanced Account
-        Settings, and save this address as the <strong>Realtime Delivery URL</strong>. Keep it private.
-      </Delivery>
+      {cannon ? (
+        <Delivery messages={messages.data} error={messages.error} onRefresh={messages.reload}>
+          SMSCannon accepting an SMS doesn’t mean it arrives. Its delivery reports aren’t connected yet: check the delivery report in the
+          SMSCannon panel.
+        </Delivery>
+      ) : (
+        <Delivery url={current.deliveryReportUrl} messages={messages.data} error={messages.error} onRefresh={messages.reload}>
+          Gupshup accepting an SMS doesn’t mean it arrives. To see the result here, sign in at enterprise.smsgupshup.com, open Settings → Advanced
+          Account Settings, and save this address as the <strong>Realtime Delivery URL</strong>. Keep it private.
+        </Delivery>
+      )}
     </SettingsSection>
   );
 }
@@ -241,7 +311,7 @@ const STATUS: Record<SmsMessage['status'], SectionStatus> = {
   read: { label: 'Read', tone: 'success' },
   unknown: { label: 'Unknown', tone: 'neutral' },
   failed: { label: 'Not delivered', tone: 'warning' },
-  refused: { label: 'Refused by Gupshup', tone: 'warning' },
+  refused: { label: 'Refused', tone: 'warning' },
 };
 
 /** Whether the latest messages arrived, and (children) how to get Gupshup to tell us. */
@@ -274,10 +344,14 @@ export function Delivery({
       <h3>Delivery status</h3>
       <p className="field-help">{children}</p>
       <div className="toolbar">
-        <input className="input grow" readOnly value={url ?? ''} aria-label="Delivery report address" onFocus={(e) => e.target.select()} />
-        <button type="button" className="btn btn-secondary" onClick={copy}>
-          {copied ? 'Copied' : 'Copy'}
-        </button>
+        {url ? (
+          <>
+            <input className="input grow" readOnly value={url} aria-label="Delivery report address" onFocus={(e) => e.target.select()} />
+            <button type="button" className="btn btn-secondary" onClick={copy}>
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          </>
+        ) : null}
         <button type="button" className="btn btn-ghost" onClick={onRefresh}>
           Refresh
         </button>

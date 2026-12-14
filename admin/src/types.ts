@@ -373,10 +373,18 @@ export interface EmailSettingsInput {
 }
 
 /** The Gupshup account login codes are sent by SMS from. The password is never returned. */
+export type SmsProvider = 'smscannon' | 'gupshup';
+
 export interface SmsSettings {
   /** admin = saved in this portal; env = the server's .env; none = codes only go to the server log. */
   source: 'admin' | 'env' | 'none';
   configured: boolean;
+  /** Which company sends the SMS. Older servers don't say: Gupshup. */
+  provider?: SmsProvider;
+  /** An SMSCannon API key is saved (never returned). */
+  hasApiKey?: boolean;
+  /** Saved and readable: a test SMS can be sent. */
+  ready?: boolean;
   userid?: string;
   /** To paste into the Gupshup account, so it reports whether each SMS arrived. */
   deliveryReportUrl?: string;
@@ -409,9 +417,13 @@ export interface SmsMessage {
 }
 
 export interface SmsSettingsInput {
+  provider: SmsProvider;
+  /** Gupshup only. */
   userid: string;
-  /** Empty keeps the saved password. */
+  /** Gupshup only. Empty keeps the saved password. */
   password?: string;
+  /** SMSCannon only. Empty keeps the saved key. */
+  apiKey?: string;
   senderId: string;
   entityId: string;
   templateId: string;

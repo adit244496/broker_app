@@ -13,7 +13,7 @@ from app.email_settings import PRESETS, Provider, SavedSmtp, Security, active_co
 from app.db import utcnow
 from app import account_form, lead_form, lead_rules, sales_managers, sms_delivery, sms_settings, status_visibility, whatsapp_settings
 from app.partners import MOBILE_RE, normalize_mobile
-from app.sms import GupshupSms, SmsError
+from app.sms import SmsError
 from app.whatsapp import WhatsAppError, client_for
 from app.salesforce.base import SalesforceError
 from app.models import SALES_MANAGER, AdminUser, AppSetting, AuditLog, ProjectHod, ReviewLink
@@ -132,11 +132,11 @@ def send_test_email(body: TestEmailIn, ctx: Admin, db: Db):
     return {"sent": True, "to": to}
 
 
-# ---------- SMS (Gupshup) ----------
+# ---------- SMS (SMSCannon or Gupshup) ----------
 
 
 def _sms_view(db: Db) -> dict:
-    """Never includes the password."""
+    """Never includes the password or API key."""
     _, template, source = sms_settings.active(db)
     saved = sms_settings.load_saved(db)
     base = {"source": source, "configured": source != "none", "template": template,
@@ -146,19 +146,25 @@ def _sms_view(db: Db) -> dict:
         s = get_settings()
         # Shows the .env account (minus the password) so admins can see what's in use before overriding it.
         env = {"userid": s.gupshup_userid, "senderId": s.gupshup_sender_id, "entityId": s.gupshup_entity_id, "templateId": s.gupshup_template_id}
-        return {**base, **(env if source == "env" else {}), "hasPassword": False}
+        return {**base, **(env if source == "env" else {}), "provider": sms_settings.GUPSHUP if source == "env" else sms_settings.SMSCANNON,
+                "hasPassword": False, "hasApiKey": False, "ready": False}
     g, row = saved
     by = db.get(AdminUser, row.updated_by) if row.updated_by else None
+    readable = g.to_config() is not None
     return {
         **base,
+        "provider": g.provider,
+        "hasApiKey": bool(g.api_key_enc),
+        # Saved and readable: a test SMS can be sent.
+        "ready": readable,
         "userid": g.userid,
         "senderId": g.sender_id,
         "entityId": g.entity_id,
         "templateId": g.template_id,
         "template": g.template,
-        "hasPassword": True,
-        # The saved password can't be read, e.g. after SECRET_KEY changed: it must be entered again.
-        "passwordUnreadable": g.to_config() is None,
+        "hasPassword": bool(g.password_enc),
+        # The saved password or API key can't be read, e.g. after SECRET_KEY changed: it must be entered again.
+        "passwordUnreadable": not readable,
         "updatedAt": row.updated_at.isoformat() if row.updated_at else None,
         "updatedBy": by.name if by else None,
     }
@@ -172,9 +178,13 @@ def _digits(label: str, v: str, max_len: int = 30) -> str:
 
 
 class SmsSettingsIn(BaseModel):
-    userid: str = Field(min_length=1, max_length=30)
+    provider: Literal["gupshup", "smscannon"] = "gupshup"
+    # Gupshup only.
+    userid: str = Field(default="", max_length=30)
     # Leave empty to keep the saved one.
     password: str | None = Field(default=None, max_length=200)
+    # SMSCannon only; leave empty to keep the saved one.
+    apiKey: str | None = Field(default=None, max_length=300)
     # These three can be left empty when Gupshup keeps them with the account.
     senderId: str = Field(default="", max_length=6)
     entityId: str = Field(default="", max_length=30)
@@ -184,7 +194,16 @@ class SmsSettingsIn(BaseModel):
     @field_validator("userid")
     @classmethod
     def userid_digits(cls, v: str) -> str:
-        return _digits("Gupshup user ID", v)
+        return _digits("Gupshup user ID", v) if v.strip() else ""
+
+    @model_validator(mode="after")
+    def needed_for_provider(self):
+        if self.provider == "gupshup" and not self.userid:
+            raise ValueError("Enter the Gupshup user ID")
+        # SMSCannon's API takes the sender ID and template ID with every message: it doesn't keep them.
+        if self.provider == "smscannon" and (not self.senderId or not self.templateId):
+            raise ValueError("SMSCannon needs the sender ID and the DLT template ID")
+        return self
 
     @field_validator("entityId")
     @classmethod
@@ -221,26 +240,30 @@ def get_sms_settings(ctx: Admin, db: Db):
 @router.put("/sms")
 def save_sms_settings(body: SmsSettingsIn, ctx: Admin, db: Db):
     saved = sms_settings.load_saved(db)
-    password = (body.password or "").strip()
+    old = saved[0] if saved else None
+    # The other provider's password or key is kept, so switching back doesn't need it again.
+    password_enc = old.password_enc if old else ""
+    api_key_enc = old.api_key_enc if old else ""
+    password, api_key = (body.password or "").strip(), (body.apiKey or "").strip()
     if password:
         password_enc = encrypt_secret(password)
-    elif saved and saved[0].to_config():
-        password_enc = saved[0].password_enc
-    else:
-        raise HTTPException(422, "Enter the Gupshup password.")
-    sms_settings.save(
-        db,
-        sms_settings.SavedGupshup(
-            userid=body.userid,
-            password_enc=password_enc,
-            sender_id=body.senderId,
-            entity_id=body.entityId,
-            template_id=body.templateId,
-            template=body.template,
-        ),
-        ctx.admin.id,
+    if api_key:
+        api_key_enc = encrypt_secret(api_key)
+    candidate = sms_settings.SavedGupshup(
+        userid=body.userid if body.provider == sms_settings.GUPSHUP else (old.userid if old else ""),
+        password_enc=password_enc,
+        sender_id=body.senderId,
+        entity_id=body.entityId,
+        template_id=body.templateId,
+        template=body.template,
+        provider=body.provider,
+        api_key_enc=api_key_enc,
     )
-    detail = f"user {body.userid}, sender {body.senderId}, template {body.templateId}"
+    if candidate.to_config() is None:
+        raise HTTPException(422, "Enter the SMSCannon API key." if body.provider == sms_settings.SMSCANNON else "Enter the Gupshup password.")
+    sms_settings.save(db, candidate, ctx.admin.id)
+    who = f"user {body.userid}" if body.provider == sms_settings.GUPSHUP else "API key"
+    detail = f"{sms_settings.PROVIDER_NAMES[body.provider]}: {who}, sender {body.senderId}, template {body.templateId}"
     db.add(AuditLog(admin_id=ctx.admin.id, action="sms_update", detail=detail))
     db.commit()
     return _sms_view(db)
@@ -260,15 +283,17 @@ class TestSmsIn(BaseModel):
 
 @router.post("/sms/test")
 def send_test_sms(body: TestSmsIn, ctx: Admin, db: Db):
-    """Sends the login template with a made-up code through the saved Gupshup account. A different one each time: Gupshup
-    refuses a message that's the same as the previous one (error 223)."""
+    """Sends the login template with a made-up code through the saved account. A different one each time: Gupshup
+    refuses a message that's the same as the previous one (error 223). `reply`: SMSCannon's answer, as its format
+    isn't documented."""
     saved = sms_settings.load_saved(db)
     config = saved[0].to_config() if saved else None
     if not saved or not config:
-        raise HTTPException(400, "Save the Gupshup details and password first.")
+        raise HTTPException(400, "Save the SMS account first.")
     text = saved[0].template.replace(sms_settings.CODE, code := new_otp())
+    sender = sms_settings.sender_for(config, on_result=partial(sms_delivery.record_sent, "test"))
     try:
-        GupshupSms(config, on_result=partial(sms_delivery.record_sent, "test")).send(body.mobile, text)
+        sender.send(body.mobile, text)
     except SmsError as e:
         db.add(AuditLog(admin_id=ctx.admin.id, action="sms_test_failed", detail=str(e)[:500]))
         db.commit()
@@ -276,7 +301,7 @@ def send_test_sms(body: TestSmsIn, ctx: Admin, db: Db):
     masked = f"+91 ******{body.mobile[-4:]}"
     db.add(AuditLog(admin_id=ctx.admin.id, action="sms_test", detail=masked))
     db.commit()
-    return {"sent": True, "to": masked, "code": code}
+    return {"sent": True, "to": masked, "code": code, "provider": saved[0].provider, "reply": getattr(sender, "last_reply", None)}
 
 
 @router.get("/sms/messages")

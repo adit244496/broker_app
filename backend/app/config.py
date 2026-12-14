@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     gupshup_entity_id: str = ""
     gupshup_template_id: str = ""
     gupshup_timeout_seconds: float = 15
+    # SMSCannon's send API (the account and DLT details are entered in the portal, Settings -> SMS).
+    smscannon_url: str = "https://smscannon.com/api/api.php"
 
     admin_max_failed_logins: int = 5
     admin_lockout_minutes: int = 15

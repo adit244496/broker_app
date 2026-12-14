@@ -12,6 +12,7 @@ import type {
   StatusVisibilityInput,
   LeadRules,
   SmsSettingsInput,
+  SmsProvider,
   WhatsAppSettings,
   WhatsAppSettingsInput,
   Enquiry,
@@ -158,7 +159,8 @@ export const settingsApi = {
     return request<SmsSettings>(endpoints.smsSettings(), { method: 'PUT', body: input });
   },
   /** Sends the login template with a sample code to `mobile` through the saved Gupshup account. */
-  async testSms(mobile: string): Promise<{ sent: boolean; to: string; code: string }> {
+  /** `reply`: SMSCannon's answer, shown as is (their documentation doesn't describe it). */
+  async testSms(mobile: string): Promise<{ sent: boolean; to: string; code: string; provider?: SmsProvider; reply?: string | null }> {
     if (env.useMock) return mock.testSms(mobile);
     return request(endpoints.testSms(), { method: 'POST', body: { mobile } });
   },

@@ -1,10 +1,11 @@
 """
-Login codes by SMS through Gupshup's Enterprise SMS API (DLT-registered sender and template), as in their "Enterprise
+Login codes by SMS through SMSCannon (SmsCannonSms, below) or Gupshup's Enterprise SMS API (DLT-registered sender and template), as in their "Enterprise
 API Document" of 30 September 2020: section 5 (sending, errors), 7.5 (delivery reports: app/sms_delivery.py). Their 2FA API
 (7.4) isn't used: we make and check the codes ourselves, the same for SMS, WhatsApp and email.
 Which account is used (portal settings, else .env) is decided in app/sms_settings.py.
 """
 
+import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -67,7 +68,7 @@ class UnconfiguredSms:
     """Production without Gupshup credentials: refuse rather than log login codes."""
 
     def send(self, mobile: str, text: str) -> None:
-        raise SmsError("SMS isn't set up: enter the Gupshup details in the admin portal (Settings -> SMS), or set them in .env.")
+        raise SmsError("SMS isn't set up: enter the SMS account in the admin portal (Settings -> SMS).")
 
 
 @dataclass(frozen=True)
@@ -145,6 +146,102 @@ class GupshupSms:
         # What Gupshup support asks for when a message doesn't arrive.
         log.info("Gupshup accepted SMS to %s, message id %s", _mask(mobile), message_id)
         return message_id
+
+
+@dataclass(frozen=True)
+class SmsCannonConfig:
+    url: str
+    api_key: str
+    # The 6-letter DLT header and the DLT template ID of the approved OTP template.
+    sender_id: str
+    template_id: str
+    timeout: float
+
+
+# Keys SMSCannon's reply may carry the message id under. Its documentation doesn't show a reply, so several are tried.
+_ID_KEYS = ("msgid", "msg_id", "messageId", "message_id", "messageid", "requestId", "request_id", "ack_id", "id", "uid")
+_FAILED = {"error", "failed", "fail", "failure", "false", "0", "invalid", "rejected"}
+
+
+class SmsCannonSms:
+    """
+    SMSCannon's HTTP API (their "API Integration Documentation"): a JSON POST to api.php with the API key in the
+    Authorization header ("Key <api key>") and in the body, the text, sender ID, DLT template ID and coding (1 = plain
+    English, 2 = Unicode). Their documentation doesn't describe the reply or delivery reports: see `_check`.
+    """
+
+    def __init__(
+        self, config: SmsCannonConfig, client: httpx.Client | None = None, on_result: Callable[[str, str | None, str | None], None] | None = None,
+    ):
+        self.config = config
+        self._client = client
+        self._on_result = on_result
+        # SMSCannon's reply to the last message, for the portal's test (their format isn't documented).
+        self.last_reply: str | None = None
+
+    def send(self, mobile: str, text: str) -> None:
+        try:
+            message_id = self._send(mobile, text)
+        except SmsError as e:
+            if self._on_result:
+                self._on_result(mobile, None, str(e))
+            raise
+        if self._on_result:
+            self._on_result(mobile, message_id, None)
+
+    def _send(self, mobile: str, text: str) -> str | None:
+        c = self.config
+        body = {
+            "api_key": c.api_key,
+            "msg": text,
+            "senderid": c.sender_id,
+            "templateID": c.template_id,
+            "coding": "1" if message_type(text) == "TEXT" else "2",
+            "to": mobile,
+            "callbackData": "cb",
+        }
+        headers = {"Authorization": f"Key {c.api_key}", "Content-Type": "application/json", "Accept": "application/json"}
+        try:
+            post = self._client.post if self._client else httpx.post
+            res = post(c.url, json=body, headers=headers, timeout=c.timeout)
+        except httpx.HTTPError as e:
+            log.error("SMSCannon SMS to %s failed: %s", _mask(mobile), type(e).__name__)
+            raise SmsError("Couldn't reach SMSCannon.") from e
+        reply = res.text.strip()
+        self.last_reply = reply.replace(c.api_key, "***")[:300] if c.api_key else reply[:300]
+        return self._check(mobile, res.status_code, self.last_reply)
+
+    @staticmethod
+    def _check(mobile: str, status: int, reply: str) -> str | None:
+        """The message id, or SmsError when SMSCannon refused it: an HTTP error, or a reply saying error/failed."""
+        if status in (401, 403):
+            raise SmsError(f"SMSCannon refused the API key (HTTP {status}). Check it in the SMSCannon panel and save it again.")
+        data = None
+        try:
+            data = json.loads(reply) if reply else None
+        except ValueError:
+            pass
+        if isinstance(data, list) and data and isinstance(data[0], dict):
+            data = data[0]
+        if isinstance(data, dict):
+            flags = [data.get(k) for k in ("status", "success", "type", "result", "error") if k in data]
+            refused = any(str(v).strip().lower() in _FAILED for v in flags if not isinstance(v, (dict, list))) or (
+                isinstance(data.get("error"), (str, dict)) and bool(data.get("error"))
+            )
+            if status >= 400 or refused:
+                why = data.get("message") or data.get("msg") or data.get("error") or data.get("description") or reply
+                log.error("SMSCannon refused SMS to %s: %s", _mask(mobile), reply[:200])
+                raise SmsError(f"SMSCannon refused the message: {str(why)[:200]}")
+            inner = data.get("data") if isinstance(data.get("data"), dict) else {}
+            found = next((str(d[k]) for d in (data, inner) for k in _ID_KEYS if d.get(k) not in (None, "", [])), None)
+            log.info("SMSCannon accepted SMS to %s, message id %s", _mask(mobile), found)
+            return found[:80] if found else None
+        lowered = reply.lower()
+        if status >= 400 or any(w in lowered for w in ("error", "invalid", "fail", "denied", "unauthor", "insufficient")):
+            log.error("SMSCannon refused SMS to %s (HTTP %s): %s", _mask(mobile), status, reply[:200])
+            raise SmsError(f"SMSCannon refused the message: {reply[:200] or f'HTTP {status}'}")
+        log.info("SMSCannon accepted SMS to %s: %s", _mask(mobile), reply[:120])
+        return reply[:80] or None
 
 
 def _mask(mobile: str) -> str:

@@ -616,19 +616,24 @@ export const mock = {
   async saveSmsSettings(input: SmsSettingsInput): Promise<SmsSettings> {
     await delay(500);
     requireAdmin();
-    if (!input.password?.trim() && !smsSettings.hasPassword) throw new Error('Enter the Gupshup password.');
+    const cannon = input.provider === 'smscannon';
+    if (cannon && !input.apiKey?.trim() && !smsSettings.hasApiKey) throw new Error('Enter the SMSCannon API key.');
+    if (!cannon && !input.password?.trim() && !smsSettings.hasPassword) throw new Error('Enter the Gupshup password.');
     const template = input.template.trim().replace('{#var#}', '{code}');
     if (template.split('{code}').length !== 2) throw new Error('template: Template must contain the code placeholder exactly once: {#var#} or {code}');
     smsSettings = {
       source: 'admin',
       configured: true,
       deliveryReportUrl: DEMO_REPORT_URL,
-      userid: input.userid.trim(),
+      provider: input.provider,
+      userid: input.userid.trim() || smsSettings.userid,
       senderId: input.senderId.trim().toUpperCase(),
       entityId: input.entityId.trim(),
       templateId: input.templateId.trim(),
       template,
-      hasPassword: true,
+      hasPassword: smsSettings.hasPassword || !!input.password?.trim(),
+      hasApiKey: smsSettings.hasApiKey || !!input.apiKey?.trim(),
+      ready: true,
       updatedAt: new Date().toISOString(),
       updatedBy: session?.user.name,
     };
@@ -638,10 +643,11 @@ export const mock = {
   async testSms(mobile: string) {
     await delay(800);
     requireAdmin();
-    if (!smsSettings.hasPassword) throw new Error('Save the Gupshup details and password first.');
+    if (!smsSettings.ready) throw new Error('Save the SMS account first.');
     const to = `******${mobile.replace(/\D/g, '').slice(-4)}`;
     smsMessages = [{ id: Date.now(), to, purpose: 'test', status: 'accepted', sentAt: new Date().toISOString() }, ...smsMessages];
-    return { sent: true, to: `+91 ${to}`, code: '482913' };
+    const cannon = smsSettings.provider === 'smscannon';
+    return { sent: true, to: `+91 ${to}`, code: '482913', provider: smsSettings.provider, reply: cannon ? '{"status":"success","msgid":"DEMO123"}' : null };
   },
 
   async listWhatsappMessages(): Promise<SmsMessage[]> {
