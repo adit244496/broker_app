@@ -1,5 +1,5 @@
 import { useCallback, useState, type ReactNode } from 'react';
-import { Navigate, NavLink, useParams } from 'react-router';
+import { Link, Navigate, NavLink, useParams } from 'react-router';
 import { StatusPill, type SectionStatus } from '@/components/settings';
 import { PageHeader } from '@/components/ui';
 import { AccountFormCard } from './AccountFormCard';
@@ -33,7 +33,7 @@ const GROUPS = [
 ] as const;
 type SectionId = (typeof GROUPS)[number]['items'][number]['id'];
 
-/** One section at a time (/settings/<section>), picked from a menu that shows what is and isn't set up. */
+/** One section at a time (/settings/<section>): a tab per group, and within it a menu that shows what is and isn't set up. */
 export function SettingsPage() {
   const { section } = useParams();
   const [statuses, setStatuses] = useState<Partial<Record<SectionId, SectionStatus>>>({});
@@ -63,34 +63,39 @@ export function SettingsPage() {
 
   if (!section || !Object.hasOwn(content, section)) return <Navigate to="/settings/email" replace />;
 
+  const group = GROUPS.find((g) => g.items.some((i) => i.id === section))!;
+
   return (
     <>
       <PageHeader title="Settings" subtitle="How the app sends messages, who runs the projects, and what brokers see" />
-      <div className="settings-layout">
-        <nav className="settings-nav" aria-label="Settings sections">
-          {GROUPS.map((g) => (
-            <div key={g.title} className="settings-nav-group">
-              <h2>{g.title}</h2>
-              {g.items.map((item) => {
-                const status = statuses[item.id];
-                return (
-                  <NavLink key={item.id} to={`/settings/${item.id}`}>
-                    {item.label}
-                    {status ? <StatusPill status={status} /> : null}
-                  </NavLink>
-                );
-              })}
-            </div>
-          ))}
+      <nav className="page-tabs" aria-label="Settings">
+        {GROUPS.map((g) => (
+          <Link key={g.title} to={`/settings/${g.items[0].id}`} className={g === group ? 'active' : undefined} aria-current={g === group ? 'true' : undefined}>
+            {g.title}
+            {g.items.some((i) => statuses[i.id]?.tone === 'warning') ? <span className="settings-tab-dot" role="img" aria-label="Needs attention" title="Something here needs attention" /> : null}
+          </Link>
+        ))}
+      </nav>
+      {group.items.length > 1 ? (
+        <nav className="settings-nav" aria-label={`${group.title} settings`}>
+          {group.items.map((item) => {
+            const status = statuses[item.id];
+            return (
+              <NavLink key={item.id} to={`/settings/${item.id}`}>
+                {item.label}
+                {status ? <StatusPill status={status} /> : null}
+              </NavLink>
+            );
+          })}
         </nav>
-        {/* All sections stay mounted, so unsaved edits survive a look at another one. */}
-        <div className="settings-content">
-          {(Object.keys(content) as SectionId[]).map((id) => (
-            <div key={id} hidden={id !== section}>
-              {content[id]}
-            </div>
-          ))}
-        </div>
+      ) : null}
+      {/* All sections stay mounted, so unsaved edits survive a look at another one. */}
+      <div className="settings-content">
+        {(Object.keys(content) as SectionId[]).map((id) => (
+          <div key={id} hidden={id !== section}>
+            {content[id]}
+          </div>
+        ))}
       </div>
     </>
   );

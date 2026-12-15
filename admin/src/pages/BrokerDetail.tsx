@@ -57,7 +57,7 @@ export function BrokerDetailPage() {
 
       {b.reraPending ? (
         <div className="alert alert-warning" role="status">
-          RERA not approved yet, so this broker can’t submit leads. {!canDecide || b.status === 'Pending Approval' ? null : <Link to="/approvals">Record their RERA number</Link>}
+          RERA not approved yet, so this broker can’t submit leads. {!canDecide || b.status === 'Pending Approval' ? null : <Link to="/approvals?tab=rera">Record their RERA number</Link>}
         </div>
       ) : null}
 

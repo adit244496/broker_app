@@ -132,7 +132,7 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
       title="HODs & sales managers"
       description="Both work only on the projects you give them. Sales managers approve leads, see the dashboard and upload schemes, photos, documents and videos. HODs can do what an admin can for their projects: also broker registrations, brokerage, withdrawals and project visibility, but not these settings. Set a password so they can sign in; without one they only get emails."
     >
-      <div className="settings-form">
+      <div className="settings-form settings-wide">
         {!emailReady ? (
           <div className="alert alert-warning" role="status" style={{ margin: 0 }}>
             HODs and sales managers won’t receive approval emails until you <Link to="/settings/email">set up email</Link>.
@@ -158,12 +158,14 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
               <li key={h.id}>
                 <div className="people-row">
                   <div className="people-name">
-                    <strong>{h.name}</strong>
+                    <div className="people-title">
+                      <strong>{h.name}</strong>
+                      <span className={`pill pill-${h.hasPassword ? 'success' : 'neutral'}`}>{h.hasPassword ? 'Can sign in' : 'Email only'}</span>
+                    </div>
                     <small>
                       {h.email}
                       {h.createdAt ? ` · added ${formatDate(h.createdAt)}` : ''}
                     </small>
-                    <small>{projectNames(h).length ? `Projects: ${projectNames(h).join(', ')}` : <span className="danger-text">No projects yet: gets no leads</span>}</small>
                   </div>
                   <select
                     className="select"
@@ -175,7 +177,6 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
                     <option value="sales_manager">{ROLE_LABELS.sales_manager}</option>
                     <option value="head">{ROLE_LABELS.head}</option>
                   </select>
-                  <span className={`pill pill-${h.hasPassword ? 'success' : 'neutral'}`}>{h.hasPassword ? 'Can sign in' : 'Email only'}</span>
                   <span className="people-actions">
                     <button
                       type="button"
@@ -206,6 +207,11 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
                     </button>
                   </span>
                 </div>
+                {projects.data && projectsFor !== h.id ? (
+                  <div className="people-tags" aria-label={`Projects of ${h.name}`}>
+                    {projectNames(h).length ? projectNames(h).map((p) => <span key={p}>{p}</span>) : <small className="danger-text">No projects yet: gets no leads</small>}
+                  </div>
+                ) : null}
                 {projectsFor === h.id ? (
                   <div className="people-projects">
                     <ul className="checklist" aria-label={`Projects of ${h.name}`}>
