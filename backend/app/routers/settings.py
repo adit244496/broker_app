@@ -54,7 +54,7 @@ class EmailSettingsIn(BaseModel):
     email: EmailStr
     # Leave empty to keep the saved one. Spaces are removed (Google shows app passwords in groups of 4).
     appPassword: str | None = Field(default=None, max_length=200)
-    fromName: str = Field(default="Ambuja Neotia Partners", min_length=1, max_length=100)
+    fromName: str = Field(default="AmbujaNeotia Partner360", min_length=1, max_length=100)
     # Only for provider "other".
     host: str | None = Field(default=None, max_length=255)
     port: int | None = Field(default=None, ge=1, le=65535)
@@ -119,7 +119,7 @@ def send_test_email(body: TestEmailIn, ctx: Admin, db: Db):
     try:
         SmtpEmail(config).send(
             to,
-            "Ambuja Neotia Partners: test email",
+            "AmbujaNeotia Partner360: test email",
             "This is a test from the Partner Admin portal. Broker login codes will be sent from this account.",
             "<p>This is a test from the Partner Admin portal.</p><p>Broker login codes will be sent from this account.</p>",
         )

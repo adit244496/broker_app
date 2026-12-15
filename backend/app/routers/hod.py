@@ -25,7 +25,7 @@ router = APIRouter(tags=["Broker registration review"])  # mounted at /broker-re
 def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
     html = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow"><title>{escape(title)} · Ambuja Neotia Partners</title>
+<meta name="robots" content="noindex, nofollow"><title>{escape(title)} · AmbujaNeotia Partner360</title>
 <style>
   body {{ margin:0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; background:#F5F7FA; color:#14293B; }}
   header {{ background:#1C4F78; border-bottom:3px solid #F7941D; color:#fff; padding:16px 20px; font-weight:700; font-size:18px; }}
@@ -40,7 +40,7 @@ def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
   .muted {{ color:#5B6B7C; font-size:13px; }} .ok {{ color:#15803D; }} .bad {{ color:#B91C1C; }}
   form {{ margin-top:16px; }} .focus {{ outline:3px solid #F7941D; outline-offset:6px; border-radius:6px; }}
 </style></head>
-<body><header>Ambuja Neotia Partners</header><main><div class="card">{body}</div></main></body></html>"""
+<body><header>AmbujaNeotia Partner360</header><main><div class="card">{body}</div></main></body></html>"""
     return HTMLResponse(html, status_code=status, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 

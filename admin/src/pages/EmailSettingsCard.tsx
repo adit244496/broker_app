@@ -52,7 +52,7 @@ function EmailForm({ initial, onStatus, onReady }: Props & { initial: EmailSetti
   const [provider, setProvider] = useState<EmailProvider>(initial.provider ?? 'google');
   const [email, setEmail] = useState(initial.email ?? '');
   const [appPassword, setAppPassword] = useState('');
-  const [fromName, setFromName] = useState(initial.fromName ?? 'Ambuja Neotia Partners');
+  const [fromName, setFromName] = useState(initial.fromName ?? 'AmbujaNeotia Partner360');
   const [host, setHost] = useState(initial.provider === 'other' ? initial.host ?? '' : '');
   const [port, setPort] = useState(String(initial.provider === 'other' ? initial.port ?? 587 : 587));
   const [security, setSecurity] = useState<SmtpSecurity>(initial.provider === 'other' ? initial.security ?? 'starttls' : 'starttls');

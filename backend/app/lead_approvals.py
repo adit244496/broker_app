@@ -612,7 +612,7 @@ def _shell(body: str) -> str:
     return f"""\
 <div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#14293B">
   <div style="background:#1C4F78;border-bottom:3px solid #F7941D;padding:18px 24px;color:#fff;font-size:18px;font-weight:bold">
-    Ambuja Neotia Partners
+    AmbujaNeotia Partner360
   </div>
   <div style="padding:24px">{body}</div>
 </div>"""

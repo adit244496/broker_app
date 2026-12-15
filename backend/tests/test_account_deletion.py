@@ -42,7 +42,7 @@ def test_needs_a_login(client):
 def test_public_pages(client, monkeypatch):
     page = client.get("/privacy")
     assert page.status_code == 200 and "text/html" in page.headers["content-type"]
-    assert "Privacy policy" in page.text and "Neo CP" in page.text and "Ambuja Neotia" in page.text
+    assert "Privacy policy" in page.text and "AmbujaNeotia Partner360" in page.text and "Ambuja Neotia" in page.text
     assert "do not sell" in page.text and 'href="delete-account"' in page.text
     assert "sales manager" in page.text  # no contact set yet
 

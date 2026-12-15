@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     # Named on the public Privacy policy and Delete your account pages (app/routers/public.py), and in the app's
     # Google Play listing. PRIVACY_EMAIL is where brokers write about their data; the pages ask for it until set.
     company_name: str = "Ambuja Neotia"
-    app_name: str = "Neo CP"
+    app_name: str = "AmbujaNeotia Partner360"
     privacy_email: str = ""
     privacy_phone: str = ""
     review_link_days: int = 7
@@ -155,7 +155,7 @@ class Settings(BaseSettings):
     smtp_username: str = ""
     smtp_password: str = ""
     smtp_from_email: str = ""
-    smtp_from_name: str = "Ambuja Neotia Partners"
+    smtp_from_name: str = "AmbujaNeotia Partner360"
     smtp_timeout_seconds: float = 20
 
     expo_push_url: str = "https://exp.host/--/api/v2/push/send"
