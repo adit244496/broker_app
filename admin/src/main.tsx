@@ -23,10 +23,10 @@ function Protected() {
   return <Layout />;
 }
 
-/** Settings are for admins. Everything else sales managers see too, limited to their projects (by the backend). */
-function AdminOnly() {
-  const { user } = useAuth();
-  return user?.role === 'sales_manager' ? <Navigate to="/" replace /> : <Outlet />;
+/** Settings are for admins; brokerage and withdrawals for HODs too. The rest is everyone's, limited to their projects (by the backend). */
+function Only({ heads = false }: { heads?: boolean }) {
+  const role = useAuth().user?.role ?? 'admin';
+  return role === 'admin' || (heads && role === 'head') ? <Outlet /> : <Navigate to="/" replace />;
 }
 
 function App() {
@@ -41,10 +41,12 @@ function App() {
         <Route path="brokers/:id" element={<BrokerDetailPage />} />
         <Route path="enquiries" element={<EnquiriesPage />} />
         <Route path="projects" element={<ProjectsPage />} />
-        <Route path="brokerage" element={<BrokeragePage />} />
-        <Route element={<AdminOnly />}>
-          <Route path="settings/:section?" element={<SettingsPage />} />
+        <Route element={<Only heads />}>
+          <Route path="brokerage" element={<BrokeragePage />} />
           <Route path="withdrawals" element={<WithdrawalsPage />} />
+        </Route>
+        <Route element={<Only />}>
+          <Route path="settings/:section?" element={<SettingsPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

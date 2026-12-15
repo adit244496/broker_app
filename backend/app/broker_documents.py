@@ -19,6 +19,7 @@ from app import account_form
 from app.account_form import AccountField
 from app.db import utcnow
 from app.models import BrokerDocument, Registration
+from app.notify import Attachment
 from app.security import hash_token, new_token
 
 MAX_MB = 5
@@ -77,6 +78,16 @@ def for_review(db: Session, reg: Registration, form: list[AccountField]) -> list
         if account_form.takes_document(f) and (doc or (f.enabled and number)):
             result.append({"key": f.key, "label": f.label, "number": number, "id": doc.id if doc else None,
                            "filename": doc.filename if doc else None})
+    return result
+
+
+def attachments(db: Session, reg: Registration, form: list[AccountField]) -> list[Attachment]:
+    """The registration's documents to attach to an email, named after their field: "PAN - scan.pdf"."""
+    labels = {f.key: f.label for f in form}
+    result = []
+    for d in db.scalars(select(BrokerDocument).where(BrokerDocument.registration_id == reg.id).order_by(BrokerDocument.id)):
+        name = "".join(c for c in f"{labels.get(d.field_key, d.field_key)} - {d.filename}" if c.isprintable() and c not in '/\\"')
+        result.append(Attachment(name, d.content_type, d.data))
     return result
 
 

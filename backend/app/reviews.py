@@ -1,6 +1,7 @@
 """
 Deciding a broker registration, from the portal or an emailed Approve/Deny link, and the email that tells
-every sales manager and admin a registration is waiting. Either a sales manager or an admin decides; the first decision counts.
+every admin, HOD and sales manager a registration is waiting. An HOD or an admin decides, and the first decision
+counts; sales managers are only informed.
 """
 
 import logging
@@ -13,8 +14,8 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import utcnow
-from app.models import ADMIN, SALES_MANAGER, AdminUser, AuditLog, ReviewLink
-from app.notify import EmailError, EmailSender, PushSender
+from app.models import ADMIN, HEAD, SALES_MANAGER, AdminUser, AuditLog, ReviewLink
+from app.notify import Attachment, EmailError, EmailSender, PushSender, fitting
 from app import account_form, registrations
 from app.partners import notify_if_ready, sync_partner
 from app.rera import APPLICATION, NUMBER
@@ -31,8 +32,8 @@ class NotPending(Exception):
 
 
 def active_reviewers(db: Session) -> list[AdminUser]:
-    """Every sales manager and admin."""
-    return list(db.scalars(select(AdminUser).where(AdminUser.role.in_((ADMIN, SALES_MANAGER)), AdminUser.is_active.is_(True)).order_by(AdminUser.id)))
+    """Every HOD and admin. Sales managers don't decide registrations."""
+    return list(db.scalars(select(AdminUser).where(AdminUser.role.in_((ADMIN, HEAD)), AdminUser.is_active.is_(True)).order_by(AdminUser.id)))
 
 
 def decide(
@@ -120,14 +121,15 @@ def last_decision(db: Session, account_id: str) -> tuple[str, str | None] | None
 class ReviewEmail:
     to: str
     name: str
-    approve_url: str
-    deny_url: str
-    documents: list[tuple[str, str]] = field(default_factory=list)  # (label, link)
+    # Both empty for a sales manager, who can't decide.
+    approve_url: str = ""
+    deny_url: str = ""
+    documents: list[tuple[str, str]] = field(default_factory=list)  # (label, link; no link for a sales manager)
 
 
 def create_review_links(db: Session, partner: Record, documents: list[dict] | None = None) -> list[ReviewEmail]:
-    """One single-use link per sales manager and admin for this registration, which also opens its documents
-    (broker_documents.for_review). Caller commits."""
+    """One single-use link per HOD and admin for this registration, which also opens its documents
+    (broker_documents.for_review). Sales managers get a copy without links. Caller commits."""
     settings = get_settings()
     emails = []
     for reviewer in active_reviewers(db):
@@ -143,23 +145,27 @@ def create_review_links(db: Session, partner: Record, documents: list[dict] | No
         base = f"{settings.public_base_url}/broker-review/review?token={token}"
         docs = [(d["label"], f"{settings.public_base_url}/broker-review/document?token={token}&id={d['id']}") for d in documents or [] if d["id"]]
         emails.append(ReviewEmail(reviewer.email, reviewer.name, f"{base}&action=approve", f"{base}&action=deny", docs))
-    return emails
+    managers = db.scalars(select(AdminUser).where(AdminUser.role == SALES_MANAGER, AdminUser.is_active.is_(True)).order_by(AdminUser.id))
+    uploaded = [(d["label"], "") for d in documents or [] if d["id"]]
+    return emails + [ReviewEmail(m.email, m.name, documents=uploaded) for m in managers]
 
 
 def find_link(db: Session, token: str) -> ReviewLink | None:
     return db.scalar(select(ReviewLink).where(ReviewLink.token_hash == hash_token(token)))
 
 
-def send_review_emails(mailer: EmailSender, partner: Record, emails: list[ReviewEmail], rows: list[dict] | None = None) -> None:
+def send_review_emails(mailer: EmailSender, partner: Record, emails: list[ReviewEmail], rows: list[dict] | None = None,
+                       attachments: list[Attachment] | None = None) -> None:
     """
     Run after the response (background task): a mail problem must not fail the registration. `rows`: the
-    registration's details as account_form.display_rows gives them (the admin's account form).
+    registration's details as account_form.display_rows gives them (the admin's account form). `attachments`: its documents.
     """
     if rows is None:
         rows = account_form.display_rows(account_form.default_fields(), partner)
+    files = fitting(attachments or [])
     for e in emails:
         try:
-            mailer.send(e.to, *_review_email(partner, e, account_form.summary(rows)))
+            mailer.send(e.to, *_review_email(partner, e, account_form.summary(rows)), files)
         except EmailError as err:
             log.error("Couldn't email reviewer %s about registration %s: %s", e.to, partner.get("Id"), err)
 
@@ -168,18 +174,21 @@ def _review_email(p: Record, e: ReviewEmail, rows: list[tuple[str, str]]) -> tup
     days = get_settings().review_link_days
     name = p.get("Name") or "A new broker"
     subject = " ".join(f"New broker registration: {name}".split())
-    intro = (f"{name} has registered as a Channel Partner and is waiting for approval. A sales manager or an admin can approve: "
-             "the first decision counts, and approving creates their account in Salesforce.")
+    decides = bool(e.approve_url)
+    intro = f"{name} has registered as a Channel Partner and is waiting for approval. " + (
+        "An HOD or an admin can approve: the first decision counts, and approving creates their account in Salesforce." if decides
+        else "This is for your information: an HOD or an admin decides.")
     if p.get(APPLICATION) and not p.get(NUMBER):
         intro += " " + RERA_NOTE
-    document_text = "\n\nDocuments\n" + ("\n".join(f"{k}: {url}" for k, url in e.documents) or "None uploaded")
-    links = "".join(f'<li style="margin:4px 0"><a href="{escape(url)}">{escape(k)}</a></li>' for k, url in e.documents)
+    document_text = "\n\nDocuments\n" + ("\n".join(f"{k}: {url}" if url else k for k, url in e.documents) or "None uploaded")
+    named = (f'<a href="{escape(url)}">{escape(k)}</a>' if url else escape(k) for k, url in e.documents)
+    links = "".join(f'<li style="margin:4px 0">{x}</li>' for x in named)
     document_html = f"<p><strong>Documents</strong></p><ul>{links}</ul>" if links else "<p><strong>Documents:</strong> none uploaded</p>"
     text = (
         f"Hello {e.name},\n\n{intro}\n\n"
         + "\n".join(f"{k}: {v}" for k, v in rows if v)
         + document_text
-        + f"\n\nApprove: {e.approve_url}\nDeny: {e.deny_url}\n\nThese links work once and expire in {days} days.\n"
+        + (f"\n\nApprove: {e.approve_url}\nDeny: {e.deny_url}\n\nThese links work once and expire in {days} days.\n" if decides else "\n")
     )
     cells = "".join(
         f'<tr><td style="padding:6px 12px 6px 0;color:#5B6B7C">{escape(k)}</td><td style="padding:6px 0;font-weight:bold">{escape(str(v))}</td></tr>'
@@ -190,6 +199,12 @@ def _review_email(p: Record, e: ReviewEmail, rows: list[tuple[str, str]]) -> tup
         'display:inline-block;padding:12px 28px;border-radius:8px;color:#fff;font-weight:bold;'
         "text-decoration:none;font-size:15px;margin-right:10px"
     )
+    buttons = f"""\
+    <p style="margin:24px 0">
+      <a href="{escape(e.approve_url)}" style="{button};background:#15803D">Approve</a>
+      <a href="{escape(e.deny_url)}" style="{button};background:#B91C1C">Deny</a>
+    </p>
+    <p style="color:#5B6B7C;font-size:13px">Each button opens a page to confirm your decision. The links work once and expire in {days} days.</p>""" if decides else ""
     html = f"""\
 <div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#14293B">
   <div style="background:#1C4F78;border-bottom:3px solid #F7941D;padding:18px 24px;color:#fff;font-size:18px;font-weight:bold">
@@ -200,11 +215,7 @@ def _review_email(p: Record, e: ReviewEmail, rows: list[tuple[str, str]]) -> tup
     <p>{escape(intro)}</p>
     <table style="border-collapse:collapse;margin:16px 0">{cells}</table>
     {document_html}
-    <p style="margin:24px 0">
-      <a href="{escape(e.approve_url)}" style="{button};background:#15803D">Approve</a>
-      <a href="{escape(e.deny_url)}" style="{button};background:#B91C1C">Deny</a>
-    </p>
-    <p style="color:#5B6B7C;font-size:13px">Each button opens a page to confirm your decision. The links work once and expire in {days} days.</p>
+    {buttons}
   </div>
 </div>"""
     return subject, text, html

@@ -26,7 +26,7 @@ export function DuplicateGroup({
   onReject,
 }: {
   requests: LeadRequest[];
-  /** A sales manager: brokers without a lead in their projects can't be opened. */
+  /** An HOD or sales manager: brokers without a lead in their projects can't be opened. */
   manager: boolean;
   busy: boolean;
   onSettle: (s: Settle) => void;

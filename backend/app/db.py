@@ -47,6 +47,10 @@ def add_missing_columns() -> None:
         ("lead_review_links", "admin_id"): "INTEGER",
         ("sms_messages", "channel"): "VARCHAR(10) NOT NULL DEFAULT 'sms'",
         ("partners", "deletion_requested_at"): timestamp,
+        ("bookings", "booked_email_due"): "BOOLEAN NOT NULL DEFAULT FALSE",
+        ("withdrawals", "rejected_at"): timestamp,
+        ("withdrawals", "rejected_by"): "VARCHAR(255)",
+        ("withdrawals", "reject_reason"): "TEXT",
     }
     with engine.begin() as conn:
         tables = inspect(conn).get_table_names()

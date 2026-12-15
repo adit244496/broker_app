@@ -9,7 +9,7 @@ import type { Withdrawal } from '@/types/models';
 import { colors, spacing } from '@/theme';
 import { formatRupees } from '@/utils/format';
 
-/** Brokerage on every booking: what can be withdrawn now and what is on hold. Payments are made outside the app. */
+/** Brokerage on every booking: what can be withdrawn now, and what opens once that's paid. Payments are made outside the app. */
 export default function BrokerageScreen() {
   const router = useRouter();
   const data = useAsync(() => brokerageApi.list());
@@ -50,7 +50,7 @@ export default function BrokerageScreen() {
           <View style={styles.totals}>
             <Total label="Available" value={formatRupees(balance.available)} color="#15803D" />
             <Total label="Paid to you" value={formatRupees(balance.paid)} color={colors.text} />
-            <Total label="On hold" value={formatRupees(summary.onHold)} color={colors.accentText} />
+            <Total label="After that" value={formatRupees(summary.onHold)} color={colors.accentText} />
           </View>
         ) : undefined
       }
@@ -58,7 +58,7 @@ export default function BrokerageScreen() {
         <EmptyState
           icon="wallet-outline"
           title="No bookings yet"
-          message="When one of your leads books, its brokerage shows here: what you can withdraw now and what is on hold."
+          message="When one of your leads books, its brokerage shows here: what you can withdraw first, and what follows once that is paid."
         />
       }
       renderItem={({ item }) => (

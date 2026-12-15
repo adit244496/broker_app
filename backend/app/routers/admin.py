@@ -9,10 +9,10 @@ from sqlalchemy import func, select, update
 
 from app.config import get_settings
 from app.db import as_utc, utcnow
-from app.deps import Admin, Db, Reviewer, Salesforce
+from app.deps import Db, Head, Reviewer, Salesforce
 from app.lead_refresh import refresh_customers
 from app.metrics import broker_stats, monthly, pipeline
-from app.models import ADMIN, SALES_MANAGER, AdminUser, AuditLog, AuthSession, ProjectContent
+from app.models import ADMIN, HEAD, SALES_MANAGER, STAFF, AdminUser, AuditLog, AuthSession, ProjectContent
 from app.notify import PushSender, get_push
 from app.project_access import Access, access_by_project, set_access
 from app.project_media import MediaError, as_json as media_json, media_by_project, remove_image, save_image, set_videos
@@ -45,12 +45,12 @@ def login(body: LoginIn, db: Db):
     if admin and admin.locked_until and as_utc(admin.locked_until) > utcnow():
         raise HTTPException(423, "Too many failed attempts. Try again in a few minutes.")
 
-    # Same message for an unknown email and a wrong password. Sales managers can sign in once an admin has set them a password.
+    # Same message for an unknown email and a wrong password. Sales managers and HODs can sign in once an admin has set them a password.
     if (
         not verify_password(body.password, admin.password_hash if admin else None)
         or not admin
         or not admin.is_active
-        or admin.role not in (ADMIN, SALES_MANAGER)
+        or admin.role not in STAFF
     ):
         if admin:
             admin.failed_logins += 1
@@ -97,7 +97,7 @@ class ChangePasswordIn(BaseModel):
 
 @router.post("/auth/password", status_code=204)
 def change_password(body: ChangePasswordIn, ctx: Reviewer, db: Db):
-    """Any portal user (admin or sales manager) changes their own password; their other sessions are signed out."""
+    """Any portal user changes their own password; their other sessions are signed out."""
     user = ctx.admin
     if not verify_password(body.currentPassword, user.password_hash):
         raise HTTPException(400, "Your current password is incorrect.")
@@ -135,7 +135,7 @@ ProjectsParam = Annotated[str | None, Query(max_length=4000, pattern=r"^[A-Za-z0
 
 
 def _scope(db: Db, user: AdminUser, projects: str | None) -> set[str] | None:
-    """The projects to count: those chosen, within the user's own (a sales manager can't widen theirs). None = all."""
+    """The projects to count: those chosen, within the user's own (HODs and sales managers can't widen theirs). None = all."""
     mine = sales_managers.project_ids(db, user)
     chosen = {p for p in (projects or "").split(",") if p}
     if not chosen:
@@ -145,11 +145,11 @@ def _scope(db: Db, user: AdminUser, projects: str | None) -> set[str] | None:
 
 @router.get("/overview")
 def overview(ctx: Reviewer, db: Db, sf: Salesforce, from_: FromParam = None, projects: ProjectsParam = None):
-    """Sales managers: their projects, and the brokers with leads in them. `projects` narrows it to some projects."""
+    """HODs and sales managers: their projects, and the brokers with leads in them. `projects` narrows it to some projects."""
     mine = sales_managers.project_ids(db, ctx.admin)
     scope = _scope(db, ctx.admin, projects)
     partners = sf.list_partners()
-    waiting = len(registrations.list_open(db, status=PENDING))
+    waiting = 0 if ctx.admin.role == SALES_MANAGER else len(registrations.list_open(db, status=PENDING))
     try:
         enquiries, connected = sf.list_enquiries(created_from=from_), True
     except SalesforceNotConnected:
@@ -219,10 +219,9 @@ def list_brokers(
     mine = sales_managers.project_ids(db, ctx.admin)
     scope = _scope(db, ctx.admin, projects)
     if scope is not None:
-        # Sales managers: registrations waiting for a decision (they have no project yet), and the brokers with leads in
-        # their projects. Admins who chose projects: those projects' brokers.
-        waiting = mine is not None and status in (None, PENDING)
-        local = [_registration_view(db, r) for r in registrations.list_open(db, status=PENDING, search=search)] if waiting else []
+        # HODs: registrations being worked on (they have no project yet), and the brokers with leads in their projects.
+        # Sales managers: only those brokers. Admins who chose projects: those projects' brokers.
+        local = [_registration_view(db, r) for r in registrations.list_open(db, status=status, search=search)] if ctx.admin.role == HEAD else []
         leads = _enquiries_if_connected(sf)
         known = sales_managers.broker_ids(db, leads, scope)
         partners = [p for p in sf.list_partners(status=status, search=search) if p["Id"] in known and p["Partner_Status__c"] != PENDING]
@@ -237,7 +236,7 @@ def list_brokers(
 
 def _may_see_broker(db: Db, sf: Salesforce, user: AdminUser, reg: registrations.Registration | None, account_id: str) -> bool:
     mine = sales_managers.project_ids(db, user)
-    if mine is None or sales_managers.may_see_registration(reg):
+    if mine is None or sales_managers.may_see_registration(user, reg):
         return True
     return account_id in sales_managers.broker_ids(db, _enquiries_if_connected(sf), mine)
 
@@ -266,7 +265,7 @@ def open_document(document_id: int, ctx: Reviewer, db: Db, sf: Salesforce):
 
 
 @router.get("/rera-pending")
-def list_rera_pending(ctx: Reviewer, db: Db):
+def list_rera_pending(ctx: Head, db: Db):
     """Approved brokers who can't submit leads yet: they only gave a RERA application number."""
     return {"records": [{**_registration_view(db, r), "Id": r.sf_account_id or r.id} for r in rera.waiting_list(db)]}
 
@@ -276,7 +275,7 @@ class ReraIn(BaseModel):
 
 
 @router.post("/brokers/{account_id}/rera")
-def record_rera_number(account_id: str, body: ReraIn, ctx: Reviewer, db: Db, push: Annotated[PushSender, Depends(get_push)]):
+def record_rera_number(account_id: str, body: ReraIn, ctx: Head, db: Db, push: Annotated[PushSender, Depends(get_push)]):
     """RERA approved the broker: records the number, and they can submit leads. Salesforce has no endpoint to update an
     account, so the number has to be entered there too."""
     reg = rera.registration_for(db, account_id)
@@ -291,7 +290,7 @@ def record_rera_number(account_id: str, body: ReraIn, ctx: Reviewer, db: Db, pus
 
 
 @router.post("/brokers/{account_id}/sync")
-def retry_sync(account_id: str, ctx: Admin, db: Db, sf: Salesforce, push: Annotated[PushSender, Depends(get_push)]):
+def retry_sync(account_id: str, ctx: Head, db: Db, sf: Salesforce, push: Annotated[PushSender, Depends(get_push)]):
     """Retries creating an approved registration in Salesforce after the first attempt failed."""
     reg = registrations.get(db, account_id)
     if not reg:
@@ -315,23 +314,23 @@ def _pending_partner(db: Db, sf: Salesforce, account_id: str) -> Record:
 
 
 def _check_hod_may_decide(ctx, account_id: str) -> None:
-    if ctx.admin.role == SALES_MANAGER and not registrations.is_registration_id(account_id):
-        raise HTTPException(403, "Sales managers decide registrations from the app only.")
+    if ctx.admin.role != ADMIN and not registrations.is_registration_id(account_id):
+        raise HTTPException(403, "HODs decide registrations from the app only. An admin decides this one.")
 
 
 def _via(ctx) -> str:
-    return "sales manager portal" if ctx.admin.role == SALES_MANAGER else "admin portal"
+    return {HEAD: "HOD portal", SALES_MANAGER: "sales manager portal"}.get(ctx.admin.role, "admin portal")
 
 
 @router.post("/brokers/{account_id}/approve")
 def approve(
     account_id: str,
-    ctx: Reviewer,
+    ctx: Head,
     db: Db,
     sf: Salesforce,
     push: Annotated[PushSender, Depends(get_push)],
 ):
-    """A sales manager's or admin's approval creates the account in Salesforce."""
+    """An HOD's or admin's approval creates the account in Salesforce."""
     _check_hod_may_decide(ctx, account_id)
     _pending_partner(db, sf, account_id)
 
@@ -353,7 +352,7 @@ class RejectIn(BaseModel):
 
 
 @router.post("/brokers/{account_id}/reject")
-def reject(account_id: str, body: RejectIn, ctx: Reviewer, db: Db, sf: Salesforce, push: Annotated[PushSender, Depends(get_push)]):
+def reject(account_id: str, body: RejectIn, ctx: Head, db: Db, sf: Salesforce, push: Annotated[PushSender, Depends(get_push)]):
     _check_hod_may_decide(ctx, account_id)
     _pending_partner(db, sf, account_id)
     try:
@@ -400,7 +399,7 @@ def list_enquiries(
 
 @router.get("/projects")
 def list_projects(ctx: Reviewer, db: Db, sf: Salesforce):
-    """Projects Salesforce makes available to the app (a sales manager's own), with who can see each one and its media."""
+    """Projects Salesforce makes available to the app (an HOD's or sales manager's own), with who can see each one and its media."""
     mine = sales_managers.project_ids(db, ctx.admin)
     access = access_by_project(db)
     media = media_by_project(db)
@@ -415,9 +414,10 @@ def list_projects(ctx: Reviewer, db: Db, sf: Salesforce):
                 "Project_Type__c": p.get("Project_Type__c"),
                 "access": access.get(p["Id"], Access()).as_json(),
                 "media": {**media_json(media.get(p["Id"])), "salesforceImageUrl": p.get("Cover_Image_URL__c")},
-                # They run the project: approve its leads, as every admin can, and upload its content.
+                # The project's HODs and sales managers.
                 "salesManagers": [sales_managers.as_json(m) for m in managers.get(p["Id"], [])],
-                "brokerage": brokerage.terms_json(terms.get(p["Id"])),
+                # Not for sales managers: brokerage is the HODs' and admins'.
+                "brokerage": None if ctx.admin.role == SALES_MANAGER else brokerage.terms_json(terms.get(p["Id"])),
             }
             for p in sf.list_projects()
             if mine is None or p["Id"] in mine
@@ -433,7 +433,7 @@ def _project_or_404(sf: Salesforce, project_id: str) -> Record:
 
 
 def _my_project(db: Db, sf: Salesforce, ctx: Reviewer, project_id: str) -> Record:
-    """A project this user may change the content of: any for admins, their own for sales managers."""
+    """A project this user may change the content of: any for admins, their own for HODs and sales managers."""
     if not sales_managers.has_project(db, ctx.admin, project_id):
         raise HTTPException(404, "Project not found, or it isn't one of yours.")
     return _project_or_404(sf, project_id)
@@ -538,12 +538,17 @@ class ProjectAccessIn(BaseModel):
     brokerIds: list[Annotated[str, Field(pattern=r"^[a-zA-Z0-9]{1,18}$")]] = Field(default_factory=list, max_length=5000)
 
 
+@router.get("/broker-options")
+def list_broker_options(ctx: Head, sf: Salesforce):
+    """Every broker's name and contact, to choose who sees a project (an HOD's /brokers only has those with leads there)."""
+    keys = ("Id", "Name", "CP_Mobile__c", "CP_Email__c", "Partner_Status__c")
+    return {"records": [{k: p.get(k) for k in keys} for p in sf.list_partners()]}
+
+
 @router.put("/projects/{project_id}/access")
-def update_project_access(project_id: str, body: ProjectAccessIn, ctx: Admin, db: Db, sf: Salesforce):
+def update_project_access(project_id: str, body: ProjectAccessIn, ctx: Head, db: Db, sf: Salesforce):
     """restricted=false: every broker sees the project. restricted=true: only brokerIds (none = hidden from all)."""
-    project = sf.get_project(project_id)
-    if not project:
-        raise HTTPException(404, "Project not found, or Salesforce no longer shows it in the app.")
+    project = _my_project(db, sf, ctx, project_id)
     wanted = set(body.brokerIds) if body.restricted else set()
     if wanted:
         known = {p["Id"] for p in sf.list_partners()}
@@ -559,11 +564,17 @@ class SalesManagersIn(BaseModel):
     managerIds: list[int] = Field(default_factory=list, max_length=100)
 
 
+@router.get("/manager-options")
+def list_manager_options(ctx: Head, db: Db):
+    """Who can be put on a project: HODs and sales managers for admins, sales managers for HODs."""
+    return {"records": [sales_managers.as_json(m) for m in sales_managers.assignable(db, ctx.admin)]}
+
+
 @router.put("/projects/{project_id}/sales-managers")
-def update_sales_managers(project_id: str, body: SalesManagersIn, ctx: Admin, db: Db, sf: Salesforce):
-    """Replaces the project's sales managers (none = admins only). Leads already waiting show up in the portal for a new
-    one, without an email."""
-    project = _project_or_404(sf, project_id)
+def update_sales_managers(project_id: str, body: SalesManagersIn, ctx: Head, db: Db, sf: Salesforce):
+    """Replaces the project's HODs and sales managers (none = admins only); from an HOD, its sales managers only. Leads
+    already waiting show up in the portal for a new one, without an email."""
+    project = _my_project(db, sf, ctx, project_id)
     try:
         managers = sales_managers.set_for_project(db, project, set(body.managerIds), ctx.admin)
     except ValueError as e:
@@ -575,7 +586,7 @@ def update_sales_managers(project_id: str, body: SalesManagersIn, ctx: Admin, db
 @router.get("/lead-requests")
 def list_lead_requests(ctx: Reviewer, db: Db, sf: Salesforce, status: Annotated[str, Query(pattern="^(Pending|Approved|Rejected)?$")] = "Pending"):
     """Leads waiting for approval (duplicates flagged, with the customer's history) or decided. `status` empty = all.
-    Sales managers get those of their projects."""
+    HODs and sales managers get those of their projects."""
     requests = [r for r in lead_approvals.list_requests(db, status or None) if lead_approvals.may_review(db, ctx.admin, r)]
     waiting = {r.mobile for r in requests if r.status == lead_approvals.PENDING}
     refresh_customers(db, sf, waiting)
@@ -586,7 +597,7 @@ def list_lead_requests(ctx: Reviewer, db: Db, sf: Salesforce, status: Annotated[
             return None
         items = lead_approvals.customer_leads(db, sf, r.mobile, leads, r)
         for d in items:
-            # Waiting ones in a project this sales manager doesn't cover are shown, but not theirs to decide.
+            # Waiting ones in a project this reviewer doesn't cover are shown, but not theirs to decide.
             d["canDecide"] = d["kind"] == "request" and d["active"] and lead_approvals.may_review(db, ctx.admin, lead_approvals.get(db, d["id"]))
         return items
 

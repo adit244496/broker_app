@@ -14,7 +14,7 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from app import account_form, brokerage, withdrawals, lead_approvals, lead_form, lead_rules, privacy, project_content, rera, sales_managers, status_visibility
+from app import account_form, brokerage, withdrawals, lead_approvals, lead_form, lead_rules, privacy, project_content, rera, sales_managers, staff_emails, status_visibility
 from app.deps import Broker, Db, Salesforce
 from app.email_settings import get_email
 from app.lead_refresh import refresh_customers, refresh_partner
@@ -29,6 +29,7 @@ from app.salesforce.base import Record, SalesforceError
 from app.security import file_link_signature
 
 router = APIRouter(tags=["Broker"])
+Mailer = Annotated[EmailSender, Depends(get_email)]
 log = logging.getLogger("broker_app.broker")
 
 
@@ -57,8 +58,9 @@ def me(ctx: Broker, db: Db, sf: Salesforce):
 
 
 @router.get("/dashboard/summary")
-def dashboard(ctx: Broker, db: Db, sf: Salesforce):
+def dashboard(ctx: Broker, db: Db, sf: Salesforce, tasks: BackgroundTasks, mailer: Mailer):
     refresh_partner(db, sf, ctx.account_id)
+    staff_emails.announce_bookings(db, tasks, mailer)  # bookings whose webhook was missed
     shown = status_visibility.load(db)
     mine = status_visibility.annotate(db, sf.list_enquiries(partner_id=ctx.account_id), shown)
     stats = broker_stats(mine)
@@ -82,8 +84,9 @@ def dashboard(ctx: Broker, db: Db, sf: Salesforce):
 
 
 @router.get("/enquiries")
-def list_enquiries(ctx: Broker, db: Db, sf: Salesforce, search: str | None = None):
+def list_enquiries(ctx: Broker, db: Db, sf: Salesforce, tasks: BackgroundTasks, mailer: Mailer, search: str | None = None):
     refresh_partner(db, sf, ctx.account_id)
+    staff_emails.announce_bookings(db, tasks, mailer)
     records = status_visibility.annotate(db, sf.list_enquiries(partner_id=ctx.account_id, search=search))
     # Plus the ones waiting for a sales manager's approval, or rejected (not in Salesforce).
     records += lead_approvals.for_broker(db, ctx.account_id, search)
@@ -96,6 +99,8 @@ def get_enquiry(enquiry_id: str, ctx: Broker, db: Db, sf: Salesforce):
         return lead_approvals.as_enquiry(_own_request(db, ctx, enquiry_id))
     refresh_partner(db, sf, ctx.account_id)
     record = status_visibility.annotate(db, [_own_enquiry(sf, ctx, enquiry_id)])[0]
+    if brokerage.backfill(db, ctx.account_id):
+        db.commit()
     booking = brokerage.for_lead(db, enquiry_id)
     if booking:
         booking.pop("partnerName", None)

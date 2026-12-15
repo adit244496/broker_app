@@ -10,20 +10,22 @@ import { formatDate, formatRupees, toDateKey } from '@/utils/format';
 const FILTERS: { value: WithdrawalFilter; label: string }[] = [
   { value: 'open', label: 'To do' },
   { value: 'requested', label: 'New' },
-  { value: 'acknowledged', label: 'Acknowledged, not paid yet' },
+  { value: 'acknowledged', label: 'Approved, not paid yet' },
   { value: 'paid', label: 'Paid' },
+  { value: 'rejected', label: 'Rejected' },
   { value: 'cancelled', label: 'Cancelled by the broker' },
   { value: 'all', label: 'All requests' },
 ];
 
 const STATUS: Record<WithdrawalStatus, { label: string; fg: string; bg: string }> = {
   requested: { label: 'New', fg: '#9A5B00', bg: '#FFF4E5' },
-  acknowledged: { label: 'Acknowledged', fg: '#2F6C9C', bg: '#E6F0F8' },
+  acknowledged: { label: 'Approved', fg: '#2F6C9C', bg: '#E6F0F8' },
   paid: { label: 'Paid', fg: '#1E7B45', bg: '#E5F6EC' },
   cancelled: { label: 'Cancelled', fg: '#5B6B7C', bg: '#F5F7FA' },
+  rejected: { label: 'Rejected', fg: '#B91C1C', bg: '#FEE2E2' },
 };
 
-/** Brokers' requests to be paid brokerage: acknowledge each one, transfer the money, then mark it paid. */
+/** Brokers' requests to be paid brokerage: approve or reject each one, transfer the money, then mark it paid. */
 export function WithdrawalsPage() {
   const [params, setParams] = useSearchParams();
   const status = (params.get('status') as WithdrawalFilter) || 'open';
@@ -31,6 +33,8 @@ export function WithdrawalsPage() {
   const [busy, setBusy] = useState<number>();
   const [paying, setPaying] = useState<Withdrawal>();
   const [reference, setReference] = useState('');
+  const [rejecting, setRejecting] = useState<Withdrawal>();
+  const [reason, setReason] = useState('');
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string }>();
 
   const run = async (w: Withdrawal, action: () => Promise<Withdrawal>, done: (w: Withdrawal) => string) => {
@@ -40,6 +44,7 @@ export function WithdrawalsPage() {
       const saved = await action();
       setNotice({ kind: 'success', text: done(saved) });
       setPaying(undefined);
+      setRejecting(undefined);
       data.reload();
     } catch (e) {
       setNotice({ kind: 'error', text: (e as Error).message });
@@ -48,17 +53,32 @@ export function WithdrawalsPage() {
     }
   };
 
-  const acknowledge = (w: Withdrawal) =>
+  const approve = (w: Withdrawal) =>
     run(
       w,
       () => withdrawalApi.acknowledge(w.id),
-      () => `Acknowledged ${formatRupees(w.amount)} for ${w.partnerName ?? 'the broker'} (${w.customer ?? 'booking'}). They've been told it's being processed. Mark it paid once the transfer is done.`,
+      () => `Approved ${formatRupees(w.amount)} for ${w.partnerName ?? 'the broker'} (${w.customer ?? 'booking'}). They've been notified. Mark it paid once the transfer is done.`,
     );
+  const reject = (w: Withdrawal) =>
+    run(
+      w,
+      () => withdrawalApi.reject(w.id, reason.trim()),
+      () => `Rejected ${formatRupees(w.amount)} for ${w.partnerName ?? 'the broker'} (${w.customer ?? 'booking'}). They've been notified with your reason, and can ask again.`,
+    );
+  /** Opens the form above the table for one request: paying it, or rejecting it. */
+  const openForm = (pay?: Withdrawal, decline?: Withdrawal) => {
+    setReference('');
+    setReason('');
+    setNotice(undefined);
+    setPaying(pay);
+    setRejecting(decline);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
   const close = (w: Withdrawal) =>
     run(
       w,
       () => withdrawalApi.close(w.id, reference),
-      (s) => `Closed as paid: ${formatRupees(w.amount)} to ${w.partnerName ?? 'the broker'}${s.reference ? ` (reference ${s.reference})` : ''}. They've been notified.`,
+      (s) => `Closed as paid: ${formatRupees(w.amount)} to ${w.partnerName ?? 'the broker'}${s.reference ? ` (reference ${s.reference})` : ''}. They've been notified.${s.opened ? ` That completes the first part, so they can now ask for the remaining ${formatRupees(s.opened)}.` : ''}`,
     );
 
   const openBill = async (w: Withdrawal) => {
@@ -79,7 +99,7 @@ export function WithdrawalsPage() {
   const exportCsv = () =>
     downloadCsv(
       `withdrawals-${toDateKey(new Date())}.csv`,
-      ['Request', 'Customer', 'Project', 'Broker', 'Amount', 'Requested', 'Status', 'Acknowledged by', 'Acknowledged', 'Paid by', 'Paid', 'Reference', 'Broker note'],
+      ['Request', 'Customer', 'Project', 'Broker', 'Amount', 'Requested', 'Status', 'Approved by', 'Approved', 'Paid by', 'Paid', 'Reference', 'Rejected by', 'Rejected', 'Reason', 'Broker note'],
       rows.map((w) => [
         w.id,
         w.customer,
@@ -93,6 +113,9 @@ export function WithdrawalsPage() {
         w.paidBy,
         formatDate(w.paidAt),
         w.reference,
+        w.rejectedBy,
+        formatDate(w.rejectedAt),
+        w.rejectReason,
         w.note,
       ]),
     );
@@ -103,8 +126,8 @@ export function WithdrawalsPage() {
         title="Withdrawals"
         subtitle={
           <>
-            Brokers ask to be paid the withdrawable brokerage on a booking here, one booking per request, with a bill if they have one. Acknowledge a request so they know it’s being
-            processed, transfer the money, then mark it paid. What’s withdrawable comes from <Link to="/brokerage">Brokerage</Link>.
+            Brokers ask to be paid the brokerage on a booking here, one booking per request, with a bill if they have one. Approve or reject each request, transfer the money, then mark it
+            paid. Once a booking’s first part is paid, they can ask for the rest. What’s withdrawable comes from <Link to="/brokerage">Brokerage</Link>.
           </>
         }
         actions={
@@ -135,6 +158,28 @@ export function WithdrawalsPage() {
                 {busy === paying.id ? 'Saving…' : 'Mark as paid'}
               </button>
               <button className="btn btn-ghost" disabled={busy === paying.id} onClick={() => setPaying(undefined)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </Card>
+      ) : null}
+
+      {rejecting ? (
+        <Card title={`Reject ${formatRupees(rejecting.amount)} for ${rejecting.partnerName ?? 'the broker'}${rejecting.customer ? `, on ${rejecting.customer}’s booking` : ''}`} className="access-editor">
+          <div className="settings-form">
+            <label className="field" style={{ maxWidth: 520 }}>
+              Reason (the broker sees it)
+              <textarea className="input" rows={3} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} placeholder="e.g. The bill has no GST number" autoFocus />
+            </label>
+            <p className="field-help" style={{ margin: 0 }}>
+              The amount goes back to what they can withdraw on this booking, so they can correct it and ask again.
+            </p>
+            <div className="settings-actions">
+              <button className="btn btn-danger" disabled={busy === rejecting.id || reason.trim().length < 3} onClick={() => reject(rejecting)}>
+                {busy === rejecting.id ? 'Saving…' : 'Reject request'}
+              </button>
+              <button className="btn btn-ghost" disabled={busy === rejecting.id} onClick={() => setRejecting(undefined)}>
                 Cancel
               </button>
             </div>
@@ -228,26 +273,26 @@ export function WithdrawalsPage() {
                           </span>
                         ) : w.status === 'cancelled' ? (
                           <span className="sub">{formatDate(w.cancelledAt)}</span>
+                        ) : w.status === 'rejected' ? (
+                          <span className="sub" style={{ whiteSpace: 'normal', maxWidth: 220 }}>
+                            {formatDate(w.rejectedAt)} by {w.rejectedBy}: {w.rejectReason}
+                          </span>
                         ) : null}
                       </td>
                       <td className="num">
-                        {w.status === 'requested' ? (
-                          <button className="btn btn-primary btn-small" disabled={busy != null} onClick={() => acknowledge(w)}>
-                            {busy === w.id ? 'Saving…' : 'Acknowledge'}
-                          </button>
-                        ) : w.status === 'acknowledged' ? (
-                          <button
-                            className="btn btn-primary btn-small"
-                            disabled={busy != null || paying?.id === w.id}
-                            onClick={() => {
-                              setReference('');
-                              setNotice(undefined);
-                              setPaying(w);
-                              window.scrollTo({ top: 0, behavior: 'smooth' });
-                            }}
-                          >
-                            Mark as paid
-                          </button>
+                        {w.status === 'requested' || w.status === 'acknowledged' ? (
+                          <div className="row-actions">
+                            <button
+                              className="btn btn-primary btn-small"
+                              disabled={busy != null || paying?.id === w.id}
+                              onClick={() => (w.status === 'requested' ? approve(w) : openForm(w))}
+                            >
+                              {busy === w.id ? 'Saving…' : w.status === 'requested' ? 'Approve' : 'Mark as paid'}
+                            </button>
+                            <button className="btn btn-secondary btn-small" disabled={busy != null || rejecting?.id === w.id} onClick={() => openForm(undefined, w)}>
+                              Reject
+                            </button>
+                          </div>
                         ) : null}
                       </td>
                     </tr>

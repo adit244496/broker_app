@@ -1,4 +1,4 @@
-"""Brokerage on bookings: the project's terms, amounts locked at booking, the hold and its release, cancellation."""
+"""Brokerage on bookings: the project's terms, amounts locked at booking, its two parts, cancellation."""
 
 import pytest
 
@@ -123,31 +123,87 @@ def test_booking_and_amount_from_the_opportunities_get(client, mail, sf, monkeyp
     assert (row["bookingAmount"], row["brokerage"]) == (7_500_000, 150_000)
 
 
-def test_hold_is_released_by_an_admin_or_the_projects_sales_manager(client, mail, push):
+def pay(client, admin, wid, **body):
+    assert client.post(f"/admin/withdrawals/{wid}/acknowledge", headers=admin).status_code == 200
+    res = client.post(f"/admin/withdrawals/{wid}/close", json=body, headers=admin)
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def test_the_rest_opens_once_the_first_part_is_paid_in_full(client, mail, push):
+    admin = bearer(admin_token(client))
+    terms(client, admin, brokeragePercent=2, withdrawablePercent=80)
+    client.post("/auth/check-email", json={"email": ABC_EMAIL, "pushToken": "ExponentPushToken[abc]"})
+    broker, lead_id = booked_lead(client, mail)  # ₹2,00,000: ₹1,60,000 first, then ₹40,000
+    early = withdraw(client, broker, lead_id, 200_000)
+    assert early.status_code == 422 and "remaining ₹40,000.00 can be withdrawn once the first part is paid" in early.json()["message"]
+
+    # In two requests: the rest opens only when all of the first part is paid.
+    one, two = withdraw(client, broker, lead_id, 100_000).json()["id"], withdraw(client, broker, lead_id, 60_000).json()["id"]
+    assert pay(client, admin, one)["opened"] == 0
+    assert client.post(f"/admin/withdrawals/{two}/acknowledge", headers=admin).status_code == 200
+    assert booking_row(client, broker, lead_id)["balance"]["available"] == 0  # approved isn't paid
+    assert client.post(f"/admin/withdrawals/{two}/close", json={}, headers=admin).json()["opened"] == 40_000
+    assert push.sent[-1]["title"] == "Brokerage paid"
+    row = booking_row(client, broker, lead_id)
+    assert (row["status"], row["onHold"], row["balance"]) == (
+        brokerage.RELEASED, 0, {"withdrawable": 200_000, "requested": 0, "paid": 160_000, "available": 40_000})
+
+    last = withdraw(client, broker, lead_id, 40_000)
+    assert last.status_code == 201
+    assert pay(client, admin, last.json()["id"])["opened"] == 0
+    assert booking_row(client, broker, lead_id)["balance"]["available"] == 0
+
+
+def test_a_first_part_paid_before_this_existed_opens_the_rest_too(client, mail):
+    from app.db import SessionLocal
+    from app.models import Booking
+
     admin = bearer(admin_token(client))
     terms(client, admin, brokeragePercent=2)
-    client.post("/auth/check-email", json={"email": ABC_EMAIL, "pushToken": "ExponentPushToken[abc]"})
     broker, lead_id = booked_lead(client, mail)
-    _, rina = add_manager(client, admin, "Rina", (PROJECT,))
-    _, arun = add_manager(client, admin, "Arun", (OTHER,))
-
-    assert client.post(f"/admin/brokerage/{lead_id}/release", headers=arun).status_code == 404
-    assert client.get("/admin/brokerage", headers=arun).json()["records"] == []
-    res = client.post(f"/admin/brokerage/{lead_id}/release", headers=rina)
-    assert res.status_code == 200, res.text
-    assert (res.json()["status"], res.json()["withdrawable"], res.json()["onHold"], res.json()["holdReleasedBy"]) == (
-        brokerage.RELEASED, 200_000, 0, "Rina")
-    assert push.sent[-1]["title"] == "Brokerage released" and push.sent[-1]["data"]["leadId"] == lead_id
-    assert client.post(f"/admin/brokerage/{lead_id}/release", headers=admin).status_code == 409
-    assert mine(client, broker)["summary"]["withdrawable"] == 200_000
-    assert client.get("/admin/brokerage", params={"status": "released"}, headers=rina).json()["records"][0]["leadId"] == lead_id
+    pay(client, admin, withdraw(client, broker, lead_id, 180_000).json()["id"])
+    with SessionLocal() as db:
+        db.get(Booking, lead_id).hold_released_at = None
+        db.commit()
+    assert client.get(f"/enquiries/{lead_id}", headers=broker).json()["Brokerage"]["balance"]["available"] == 20_000
 
 
-def test_sales_managers_set_the_split_but_only_admins_set_the_percentage(client):
+def test_an_admin_or_hod_rejects_a_request_until_it_is_paid(client, mail):
     admin = bearer(admin_token(client))
-    _, rina = add_manager(client, admin, "Rina", (PROJECT,))
-    assert terms(client, rina, withdrawablePercent=85).json()["holdPercent"] == 15
-    assert terms(client, rina, brokeragePercent=5).status_code == 403
+    terms(client, admin, brokeragePercent=2)
+    broker, lead_id = booked_lead(client, mail)
+    _, rina = add_manager(client, admin, "Rina", (PROJECT,), role="head")
+    _, arun = add_manager(client, admin, "Arun", (OTHER,), role="head")
+    _, maya = add_manager(client, admin, "Maya", (PROJECT,))
+    url = "/admin/withdrawals/{}/reject"
+    wid = withdraw(client, broker, lead_id, 180_000).json()["id"]
+    assert client.post(url.format(wid), json={"reason": "No"}, headers=rina).status_code == 422
+    assert client.post(url.format(wid), json={"reason": "Wrong bill"}, headers=arun).status_code == 404
+    assert client.post(url.format(wid), json={"reason": "Wrong bill"}, headers=maya).status_code == 403
+    res = client.post(url.format(wid), json={"reason": "Wrong bill"}, headers=rina).json()
+    assert (res["status"], res["rejectReason"], res["rejectedBy"]) == ("rejected", "Wrong bill", "Rina")
+    assert client.post(f"/admin/withdrawals/{wid}/acknowledge", headers=admin).status_code == 409
+    assert client.post(f"/brokerage/withdrawals/{wid}/cancel", headers=broker).status_code == 409
+    assert [r["id"] for r in client.get("/admin/withdrawals", params={"status": "rejected"}, headers=admin).json()["records"]] == [wid]
+    # The broker asks again. An approved one can still be rejected, a paid one can't.
+    again = withdraw(client, broker, lead_id, 180_000).json()["id"]
+    client.post(f"/admin/withdrawals/{again}/acknowledge", headers=admin)
+    assert client.post(url.format(again), json={"reason": "Bank details missing"}, headers=admin).status_code == 200
+    third = withdraw(client, broker, lead_id, 180_000).json()["id"]
+    pay(client, admin, third)
+    assert client.post(url.format(third), json={"reason": "Too late"}, headers=admin).status_code == 409
+
+
+def test_hods_set_their_projects_brokerage_and_sales_managers_dont_see_it(client):
+    admin = bearer(admin_token(client))
+    _, rina = add_manager(client, admin, "Rina", (PROJECT,), role="head")
+    _, maya = add_manager(client, admin, "Maya", (PROJECT,))
+    saved = terms(client, rina, withdrawablePercent=85, brokeragePercent=5).json()
+    assert (saved["holdPercent"], saved["brokeragePercent"]) == (15, 5)
+    assert terms(client, maya, withdrawablePercent=80).status_code == 403
+    [project] = client.get("/admin/projects", headers=maya).json()["records"]
+    assert project["brokerage"] is None
     assert terms(client, rina, project=OTHER, withdrawablePercent=85).status_code == 404
     assert terms(client, admin, brokeragePercent=101).status_code == 422
     assert terms(client, admin, brokeragePercent=1.234).status_code == 422
@@ -163,7 +219,6 @@ def test_a_cancelled_booking_has_nothing_to_withdraw(client, mail):
     data = mine(client, broker)
     assert data["records"][0]["withdrawable"] == 0 and data["records"][0]["brokerage"] == 200_000
     assert data["summary"]["cancelled"] == 1 and data["summary"]["withdrawable"] == 0
-    assert client.post(f"/admin/brokerage/{lead_id}/release", headers=admin).status_code == 409
 
 
 @pytest.mark.parametrize("value,bp", [(2, 200), ("2.5", 250), (0.75, 75), (100, 10000), (0, 0)])
@@ -231,10 +286,6 @@ def test_each_booking_is_withdrawn_on_its_own(client, mail):
     assert detail["balance"]["available"] == 0 and len(detail["withdrawals"]) == 2
     assert client.get(f"/enquiries/{second}", headers=broker).json()["Brokerage"]["withdrawals"] == []
 
-    # Releasing the hold makes more withdrawable on that booking.
-    client.post(f"/admin/brokerage/{first}/release", headers=admin)
-    assert booking_row(client, broker, first)["balance"]["available"] == 20_000
-
 
 def test_admin_acknowledges_then_closes_a_withdrawal_as_paid(client, mail, push):
     admin = bearer(admin_token(client))
@@ -278,6 +329,24 @@ def test_a_broker_cancels_a_waiting_request_and_sales_managers_cannot_handle_the
     res = client.post(f"/brokerage/withdrawals/{wid}/cancel", headers=broker)
     assert res.status_code == 200 and res.json()["status"] == "cancelled" and res.json()["balance"]["available"] == 180_000
     assert client.post(f"/admin/withdrawals/{wid}/acknowledge", headers=admin).status_code == 409
+
+
+def test_hods_handle_the_withdrawals_of_their_projects_only(client, mail):
+    admin = bearer(admin_token(client))
+    terms(client, admin, brokeragePercent=2)
+    broker, lead_id = booked_lead(client, mail)
+    _, rina = add_manager(client, admin, "Rina", (PROJECT,), role="head")
+    _, arun = add_manager(client, admin, "Arun", (OTHER,), role="head")
+    wid = withdraw(client, broker, lead_id, 1000).json()["id"]
+    assert client.get("/admin/withdrawals", headers=arun).json() == {"waiting": 0, "records": []}
+    assert client.get(f"/admin/withdrawals/{wid}/bill", headers=arun).status_code == 404
+    assert client.post(f"/admin/withdrawals/{wid}/acknowledge", headers=arun).status_code == 404
+    listed = client.get("/admin/withdrawals", headers=rina).json()
+    assert listed["waiting"] == 1 and [r["id"] for r in listed["records"]] == [wid]
+    assert client.get(f"/admin/withdrawals/{wid}/bill", headers=rina).content == PDF
+    assert client.post(f"/admin/withdrawals/{wid}/acknowledge", headers=rina).status_code == 200
+    assert client.post(f"/admin/withdrawals/{wid}/close", json={}, headers=arun).status_code == 404
+    assert client.post(f"/admin/withdrawals/{wid}/close", json={}, headers=rina).json()["status"] == "paid"
 
 
 def test_withdrawals_only_on_the_brokers_own_bookings(client, mail):

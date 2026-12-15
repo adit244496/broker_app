@@ -1,22 +1,21 @@
-import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { brokerageApi, projectApi } from '@/api/services';
 import { EmptyState, ErrorState, Loading, PageHeader, StatTile } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
-import type { BrokerageFilter, BrokerageRecord, BrokerageStatus } from '@/types';
+import type { BrokerageFilter, BrokerageStatus } from '@/types';
 import { downloadCsv } from '@/utils/csv';
 import { formatDate, formatRupees, toDateKey } from '@/utils/format';
 
 const FILTERS: { value: BrokerageFilter; label: string }[] = [
   { value: 'all', label: 'All bookings' },
-  { value: 'on_hold', label: 'Hold to release' },
+  { value: 'on_hold', label: 'First part not paid yet' },
   { value: 'released', label: 'Fully withdrawable' },
   { value: 'pending', label: 'Waiting for amount or rate' },
   { value: 'cancelled', label: 'Cancelled' },
 ];
 
 const STATUS: Record<BrokerageStatus, { label: string; fg: string; bg: string }> = {
-  on_hold: { label: 'Part on hold', fg: '#9A5B00', bg: '#FFF4E5' },
+  on_hold: { label: 'First part withdrawable', fg: '#9A5B00', bg: '#FFF4E5' },
   released: { label: 'Fully withdrawable', fg: '#1E7B45', bg: '#E5F6EC' },
   awaiting_amount: { label: 'No booking amount yet', fg: '#5B6B7C', bg: '#F5F7FA' },
   awaiting_rate: { label: 'No brokerage % yet', fg: '#5B6B7C', bg: '#F5F7FA' },
@@ -32,15 +31,13 @@ function StatusPill({ status }: { status: BrokerageStatus }) {
   );
 }
 
-/** Brokerage earned on bookings. Brokers withdraw part of it at booking; the rest is held until released here. */
+/** Brokerage earned on bookings. Brokers withdraw the first part at booking, and the rest once that's paid. */
 export function BrokeragePage() {
   const [params, setParams] = useSearchParams();
   const status = (params.get('status') as BrokerageFilter) || 'all';
   const projectId = params.get('project') ?? '';
   const data = useAsync(() => brokerageApi.list({ status, projectId }), `${status}|${projectId}`);
   const projects = useAsync(() => projectApi.list());
-  const [busy, setBusy] = useState<string>();
-  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string }>();
 
   const setParam = (name: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -49,29 +46,13 @@ export function BrokeragePage() {
     setParams(next, { replace: true });
   };
 
-  const release = async (r: BrokerageRecord) => {
-    const who = r.partnerName ?? 'the broker';
-    if (!window.confirm(`Release ${formatRupees(r.onHold)} on hold for ${r.customer ?? 'this booking'}? ${who} can then withdraw the full ${formatRupees(r.brokerage)}.`)) return;
-    setBusy(r.leadId);
-    setNotice(undefined);
-    try {
-      await brokerageApi.release(r.leadId);
-      setNotice({ kind: 'success', text: `Released. ${who} can now withdraw the full ${formatRupees(r.brokerage)} and has been notified.` });
-      data.reload();
-    } catch (e) {
-      setNotice({ kind: 'error', text: (e as Error).message });
-    } finally {
-      setBusy(undefined);
-    }
-  };
-
   const rows = data.data?.records ?? [];
   const sum = data.data?.summary;
 
   const exportCsv = () =>
     downloadCsv(
       `brokerage-${toDateKey(new Date())}.csv`,
-      ['Customer', 'Project', 'Broker', 'Booked', 'Booking amount', 'Brokerage %', 'Brokerage', 'Withdrawable', 'On hold', 'Status', 'Released by', 'Released on'],
+      ['Customer', 'Project', 'Broker', 'Booked', 'Booking amount', 'Brokerage %', 'Brokerage', 'Withdrawable', 'Remaining part', 'Status'],
       rows.map((r) => [
         r.customer,
         r.projectName,
@@ -83,8 +64,6 @@ export function BrokeragePage() {
         r.withdrawable,
         r.onHold,
         STATUS[r.status].label,
-        r.holdReleasedBy,
-        formatDate(r.holdReleasedAt),
       ]),
     );
 
@@ -92,7 +71,7 @@ export function BrokeragePage() {
     <>
       <PageHeader
         title="Brokerage"
-        subtitle="Brokerage on every booking, at the project's rate when it was booked. Brokers can withdraw part of it straight away; release the rest here when it's due. Payments are made outside the app."
+        subtitle="Brokerage on every booking, at the project's rate when it was booked. Brokers can withdraw the first part straight away, and the rest once the first part has been paid (on the Withdrawals page)."
         actions={
           <button className="btn btn-secondary" onClick={exportCsv} disabled={!rows.length}>
             Export CSV{rows.length ? ` (${rows.length})` : ''}
@@ -100,17 +79,11 @@ export function BrokeragePage() {
         }
       />
 
-      {notice ? (
-        <div className={`alert alert-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>
-          {notice.text}
-        </div>
-      ) : null}
-
       {sum ? (
         <div className="stats stats-4">
           <StatTile label="Total brokerage" value={formatRupees(sum.totalBrokerage)} hint={`${sum.bookings} booking${sum.bookings === 1 ? '' : 's'}`} />
-          <StatTile label="Withdrawable" value={formatRupees(sum.withdrawable)} hint="Brokers can withdraw now" />
-          <StatTile label="On hold" value={formatRupees(sum.onHold)} hint="Until released here" accent={sum.onHold > 0} />
+          <StatTile label="Withdrawable" value={formatRupees(sum.withdrawable)} hint="Brokers can ask for this now, or already have" />
+          <StatTile label="Remaining part" value={formatRupees(sum.onHold)} hint="Opens once the first part is paid" />
           <StatTile
             label="Not worked out yet"
             value={sum.pending}
@@ -152,9 +125,8 @@ export function BrokeragePage() {
                   <th className="num">Booking</th>
                   <th className="num">Brokerage</th>
                   <th className="num">Withdrawable</th>
-                  <th className="num">On hold</th>
+                  <th className="num">Remaining part</th>
                   <th>Status</th>
-                  <th />
                 </tr>
               </thead>
               <tbody>
@@ -180,18 +152,6 @@ export function BrokeragePage() {
                     <td className="num">{r.status === 'on_hold' ? formatRupees(r.onHold) : <span className="muted">—</span>}</td>
                     <td>
                       <StatusPill status={r.status} />
-                      {r.status === 'released' && r.holdReleasedBy ? (
-                        <span className="sub">
-                          by {r.holdReleasedBy}, {formatDate(r.holdReleasedAt)}
-                        </span>
-                      ) : null}
-                    </td>
-                    <td className="num">
-                      {r.status === 'on_hold' ? (
-                        <button className="btn btn-primary btn-small" disabled={!!busy} onClick={() => release(r)}>
-                          {busy === r.leadId ? 'Releasing…' : 'Release hold'}
-                        </button>
-                      ) : null}
                     </td>
                   </tr>
                 ))}

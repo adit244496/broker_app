@@ -27,6 +27,10 @@ def verify_password(password: str, password_hash: str | None) -> bool:
         return False
 
 
+# In the links of test emails (app/sample_emails.py): the pages only say that the link works.
+TEST_TOKEN = "test-email"
+
+
 def new_token() -> tuple[str, str]:
     """Returns (token for the client, hash to store)."""
     token = secrets.token_urlsafe(32)

@@ -12,7 +12,7 @@ type Outcome = 'approved' | 'approved-not-synced' | 'rejected' | 'synced' | 'rer
 
 const NOTICES: Record<Outcome, (name: string) => string> = {
   approved: (n) => `${n} approved and created in Salesforce. They've been notified and can now log in.`,
-  'approved-not-synced': (n) => `${n} approved, but Salesforce didn't accept the account yet. An admin can see why and retry.`,
+  'approved-not-synced': (n) => `${n} approved, but Salesforce didn't accept the account yet. See why and retry below.`,
   rejected: (n) => `${n} rejected. Nothing was sent to Salesforce.`,
   synced: (n) => `${n} is now in Salesforce. They've been notified and can now log in.`,
   rera: (n) => `${n}'s RERA number is recorded, and they can submit leads. Please add the number to their account in Salesforce too.`,
@@ -20,16 +20,27 @@ const NOTICES: Record<Outcome, (name: string) => string> = {
 
 const byOldest = (a: BrokerWithStats, b: BrokerWithStats) => (a.createdDate ?? '').localeCompare(b.createdDate ?? '');
 
-/** Everything waiting for a decision. Sales managers (the leads of their projects) and admins can both decide; the first counts. */
+/** Everything waiting for a decision: leads, and for HODs and admins also registrations. The first decision counts. */
 export function ApprovalsPage() {
   const { user } = useAuth();
-  const isAdmin = user?.role !== 'sales_manager';
+  if (user?.role === 'sales_manager') {
+    return (
+      <>
+        <PageHeader title="Approvals" subtitle="New leads for your projects. You, the project’s HOD or an admin can approve; the first decision counts." />
+        <LeadRequestsCard onDecided={() => undefined} />
+      </>
+    );
+  }
+  return <AllApprovals />;
+}
+
+function AllApprovals() {
   const lists = useAsync(() =>
     Promise.all([
       brokerApi.list({ status: 'Pending Approval' }),
       brokerApi.listReraPending(),
-      // Approved, but Salesforce refused the account: for admins to retry.
-      isAdmin ? brokerApi.list({ status: 'Approved' }) : Promise.resolve([]),
+      // Approved, but Salesforce refused the account: to retry.
+      brokerApi.list({ status: 'Approved' }),
     ]),
   );
   const [notice, setNotice] = useState<{ text: string; warning: boolean }>();
@@ -42,7 +53,7 @@ export function ApprovalsPage() {
 
   return (
     <>
-      <PageHeader title="Approvals" subtitle="New leads and channel partner registrations from the app. A sales manager or an admin can approve; the first decision counts." />
+      <PageHeader title="Approvals" subtitle="New leads and channel partner registrations from the app. An HOD or an admin can approve either, and a project’s sales managers its leads; the first decision counts." />
       {notice ? (
         <div className={notice.warning ? 'alert alert-error' : 'alert alert-success'} role="status">
           {notice.text}
@@ -79,22 +90,18 @@ export function ApprovalsPage() {
             </Card>
           )}
 
-          {isAdmin ? (
-            <>
-              <h2 className="section-title">Approved · not yet in Salesforce ({approved.length})</h2>
-              <p className="section-note">
-                If Salesforce refused an approved account, it waits here with Salesforce’s message: fix the cause, then retry. The broker sees “Approval
-                pending” in the app until then.
-              </p>
-              {approved.length ? (
-                [...approved].sort(byOldest).map((b) => <SetupCard key={b.id} broker={b} onDone={() => onDone(b, 'synced')} />)
-              ) : (
-                <Card>
-                  <EmptyState title="Nothing waiting on Salesforce" />
-                </Card>
-              )}
-            </>
-          ) : null}
+          <h2 className="section-title">Approved · not yet in Salesforce ({approved.length})</h2>
+          <p className="section-note">
+            If Salesforce refused an approved account, it waits here with Salesforce’s message: fix the cause, then retry. The broker sees “Approval
+            pending” in the app until then.
+          </p>
+          {approved.length ? (
+            [...approved].sort(byOldest).map((b) => <SetupCard key={b.id} broker={b} onDone={() => onDone(b, 'synced')} />)
+          ) : (
+            <Card>
+              <EmptyState title="Nothing waiting on Salesforce" />
+            </Card>
+          )}
         </div>
       )}
     </>

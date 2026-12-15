@@ -1,5 +1,6 @@
 import { Link, useParams } from 'react-router';
 import { brokerApi, enquiryApi, projectApi } from '@/api/services';
+import { useAuth } from '@/auth';
 import { AccountDetails } from '@/components/AccountDetails';
 import { BarList } from '@/components/charts';
 import { BrokerStatusBadge, Card, EmptyState, ErrorState, Loading, PageHeader, StatTile, StatusBadge } from '@/components/ui';
@@ -12,6 +13,8 @@ const RECENT_LIMIT = 15;
 
 export function BrokerDetailPage() {
   const { id = '' } = useParams();
+  // Sales managers only look: registrations, RERA numbers and visibility are the HODs' and admins'.
+  const canDecide = useAuth().user?.role !== 'sales_manager';
   const broker = useAsync(() => brokerApi.get(id), id);
   const enquiries = useAsync(() => enquiryApi.list({ brokerId: id }), id);
   const projects = useAsync(() => projectApi.listWithAccess());
@@ -44,7 +47,7 @@ export function BrokerDetailPage() {
           </>
         }
         actions={
-          b.status === 'Pending Approval' || b.status === 'Approved' ? (
+          canDecide && (b.status === 'Pending Approval' || b.status === 'Approved') ? (
             <Link className="btn btn-primary" to="/approvals">
               Review registration
             </Link>
@@ -54,7 +57,7 @@ export function BrokerDetailPage() {
 
       {b.reraPending ? (
         <div className="alert alert-warning" role="status">
-          RERA not approved yet, so this broker can’t submit leads. {b.status === 'Pending Approval' ? null : <Link to="/approvals">Record their RERA number</Link>}
+          RERA not approved yet, so this broker can’t submit leads. {!canDecide || b.status === 'Pending Approval' ? null : <Link to="/approvals">Record their RERA number</Link>}
         </div>
       ) : null}
 
@@ -91,7 +94,7 @@ export function BrokerDetailPage() {
         </Card>
       </div>
 
-      <Card title="Projects in the app" note={<Link to="/projects">Change who sees what</Link>} className="broker-projects">
+      <Card title="Projects in the app" note={canDecide ? <Link to="/projects">Change who sees what</Link> : undefined} className="broker-projects">
         {projects.error && !projects.data ? (
           <ErrorState message={projects.error} onRetry={projects.reload} />
         ) : !projects.data ? (

@@ -36,6 +36,7 @@ import type {
   ProjectContent,
   ProjectManager,
   SalesManager,
+  ManagerRole,
   BrokerageFilter,
   BrokerageRecord,
   BrokerageSummary,
@@ -81,7 +82,7 @@ const termsOf = (id: string): BrokerageTerms => {
 type MockBooking = { leadId: string; customer: string; projectId: string; partnerId: string; bookedAt: string; amount: number | null; rate: number | null; release: number; releasedBy?: string; releasedAt?: string; cancelledAt?: string };
 const mockBookings: MockBooking[] = [
   { leadId: '00QB1', customer: 'Asha Roy', projectId: 'a0P001', partnerId: '001A1', bookedAt: new Date(Date.now() - 12 * 86400000).toISOString(), amount: 12_500_000, rate: 2, release: 90 },
-  { leadId: '00QB2', customer: 'Rohan Dutta', projectId: 'a0P002', partnerId: '001A2', bookedAt: new Date(Date.now() - 40 * 86400000).toISOString(), amount: 8_400_000, rate: 1.5, release: 90, releasedBy: 'Admin', releasedAt: new Date(Date.now() - 5 * 86400000).toISOString() },
+  { leadId: '00QB2', customer: 'Rohan Dutta', projectId: 'a0P002', partnerId: '001A2', bookedAt: new Date(Date.now() - 40 * 86400000).toISOString(), amount: 8_400_000, rate: 1.5, release: 90 },
   { leadId: '00QB3', customer: 'Meera Sen', projectId: 'a0P003', partnerId: '001A1', bookedAt: new Date(Date.now() - 3 * 86400000).toISOString(), amount: 6_000_000, rate: null, release: 90 },
   { leadId: '00QB4', customer: 'Kunal Bose', projectId: 'a0P001', partnerId: '001A3', bookedAt: new Date(Date.now() - 1 * 86400000).toISOString(), amount: null, rate: 2, release: 90 },
 ];
@@ -115,7 +116,7 @@ function bookingRecord(b: MockBooking): BrokerageRecord {
 }
 const mockWithdrawals: Withdrawal[] = [
   { id: 1, leadId: '00QB1', customer: 'Asha Roy', projectName: 'Utpalaa', partnerId: '001A1', partnerName: 'ABC Broker', amount: 150_000, note: 'Invoice AB/24-25/017', status: 'requested', billName: 'invoice-017.pdf', createdAt: new Date(Date.now() - 2 * 86400000).toISOString(), booking: { withdrawable: 225_000, requested: 150_000, paid: 50_000, available: 25_000 } },
-  { id: 2, leadId: '00QB2', customer: 'Rohan Dutta', projectName: 'Ambuja Neotia Riverside', partnerId: '001A2', partnerName: 'Skyline Realty', amount: 126_000, status: 'acknowledged', billName: null, createdAt: new Date(Date.now() - 4 * 86400000).toISOString(), acknowledgedAt: new Date(Date.now() - 3 * 86400000).toISOString(), acknowledgedBy: 'Admin', booking: { withdrawable: 126_000, requested: 126_000, paid: 0, available: 0 } },
+  { id: 2, leadId: '00QB2', customer: 'Rohan Dutta', projectName: 'Ambuja Neotia Riverside', partnerId: '001A2', partnerName: 'Skyline Realty', amount: 113_400, status: 'acknowledged', billName: null, createdAt: new Date(Date.now() - 4 * 86400000).toISOString(), acknowledgedAt: new Date(Date.now() - 3 * 86400000).toISOString(), acknowledgedBy: 'Admin', booking: { withdrawable: 113_400, requested: 113_400, paid: 0, available: 0 } },
   { id: 3, partnerId: '001A1', partnerName: 'ABC Broker', amount: 50_000, status: 'paid', billName: 'bill.jpg', createdAt: new Date(Date.now() - 20 * 86400000).toISOString(), acknowledgedAt: new Date(Date.now() - 19 * 86400000).toISOString(), acknowledgedBy: 'Admin', paidAt: new Date(Date.now() - 18 * 86400000).toISOString(), paidBy: 'Admin', reference: 'UTR4521889', leadId: '00QB1', customer: 'Asha Roy', projectName: 'Utpalaa', booking: { withdrawable: 225_000, requested: 150_000, paid: 50_000, available: 25_000 } },
 ];
 function brokerageSummary(rows: BrokerageRecord[]): BrokerageSummary {
@@ -385,7 +386,7 @@ let managers: SalesManager[] = [];
 let nextManagerId = 1;
 let projectContent: (ProjectContent & { projectId: string })[] = [];
 const managersOf = (projectId: string): ProjectManager[] =>
-  managers.filter((m) => m.projectIds.includes(projectId)).map(({ id, name, email }) => ({ id, name, email }));
+  managers.filter((m) => m.projectIds.includes(projectId)).map(({ id, name, email, role }) => ({ id, name, email, role }));
 let emailSettings: EmailSettings = { source: 'none', configured: false, hasPassword: false };
 const LEAD_STATUSES = ['New', 'Working', 'Follow up', 'Unanswered', 'Not Reachable', 'Nurturing', 'Visit confirmed', 'Qualified', 'Unqualified', 'DND', 'No action needed'];
 const OPPORTUNITY_STAGES = ['Qualification', 'Needs Analysis', 'Leased', 'Open', 'Proposal', 'Negotiation', 'Site Visit', 'Visit Confirmed', 'Visit Done', 'Revisit', 'Booked', 'Blocked', 'Booking Cancelled', 'Closed Lost', 'Closed Won'];
@@ -789,12 +790,12 @@ export const mock = {
     return managers.map((m) => ({ ...m }));
   },
 
-  async addSalesManager(name: string, email: string, password?: string): Promise<SalesManager> {
+  async addSalesManager(name: string, email: string, role: ManagerRole, password?: string): Promise<SalesManager> {
     await delay(400);
     requireAdmin();
     const address = email.trim().toLowerCase();
-    if (managers.some((m) => m.email === address)) throw new Error('This sales manager is already on the list.');
-    const manager = { id: nextManagerId++, name: name.trim(), email: address, createdAt: new Date().toISOString(), hasPassword: !!password, projectIds: [] };
+    if (managers.some((m) => m.email === address)) throw new Error('This person is already on the list.');
+    const manager = { id: nextManagerId++, name: name.trim(), email: address, role, createdAt: new Date().toISOString(), hasPassword: !!password, projectIds: [] };
     managers = [...managers, manager].sort((x, y) => x.name.localeCompare(y.name));
     return manager;
   },
@@ -804,6 +805,19 @@ export const mock = {
     requireAdmin();
     managers = managers.map((m) => (m.id === id ? { ...m, projectIds } : m));
     return managers.find((m) => m.id === id)!;
+  },
+
+  async setManagerRole(id: number, role: ManagerRole): Promise<SalesManager> {
+    await delay(300);
+    requireAdmin();
+    managers = managers.map((m) => (m.id === id ? { ...m, role } : m));
+    return managers.find((m) => m.id === id)!;
+  },
+
+  async listManagerOptions(): Promise<ProjectManager[]> {
+    await delay(200);
+    requireAdmin();
+    return managers.filter((m) => session!.user.role !== 'head' || m.role === 'sales_manager').map(({ id, name, email, role }) => ({ id, name, email, role }));
   },
 
   async setSalesManagerPassword(id: number, password: string) {
@@ -843,7 +857,7 @@ export const mock = {
         access: a ? { restricted: a.restricted, brokerIds: [...a.brokerIds] } : { restricted: false, brokerIds: [] },
         media: mediaFor(p.id),
         salesManagers: managersOf(p.id),
-        brokerage: termsOf(p.id),
+        brokerage: session!.user.role === 'sales_manager' ? undefined : termsOf(p.id),
       };
     });
   },
@@ -929,17 +943,6 @@ export const mock = {
     return { summary: brokerageSummary(records), records };
   },
 
-  async releaseBrokerage(leadId: string): Promise<BrokerageRecord> {
-    await delay(300);
-    requireAdmin();
-    const b = mockBookings.find((x) => x.leadId === leadId);
-    if (!b) throw new Error('Booking not found');
-    if (bookingRecord(b).status !== 'on_hold') throw new Error('Nothing is on hold for this booking.');
-    b.releasedAt = new Date().toISOString();
-    b.releasedBy = session?.user.name ?? 'Admin';
-    return bookingRecord(b);
-  },
-
   async listWithdrawals(status: WithdrawalFilter) {
     await delay(250);
     requireAdmin();
@@ -959,14 +962,30 @@ export const mock = {
     return { ...w };
   },
 
+  async rejectWithdrawal(id: number, reason: string): Promise<Withdrawal> {
+    await delay(300);
+    requireAdmin();
+    const w = mockWithdrawals.find((x) => x.id === id);
+    if (!w) throw new Error('Withdrawal request not found');
+    if (w.status !== 'requested' && w.status !== 'acknowledged') throw new Error(`This request is already ${w.status}.`);
+    Object.assign(w, { status: 'rejected', rejectedAt: new Date().toISOString(), rejectedBy: session?.user.name ?? 'Admin', rejectReason: reason.trim() });
+    return { ...w };
+  },
+
   async closeWithdrawal(id: number, reference?: string): Promise<Withdrawal> {
     await delay(300);
     requireAdmin();
     const w = mockWithdrawals.find((x) => x.id === id);
     if (!w) throw new Error('Withdrawal request not found');
-    if (w.status !== 'acknowledged') throw new Error(w.status === 'requested' ? 'Acknowledge the request first.' : `This request is already ${w.status}.`);
+    if (w.status !== 'acknowledged') throw new Error(w.status === 'requested' ? 'Approve the request first.' : `This request is already ${w.status}.`);
     Object.assign(w, { status: 'paid', paidAt: new Date().toISOString(), paidBy: session?.user.name ?? 'Admin', reference: reference?.trim() || null });
-    return { ...w };
+    // Paying the first part in full opens the rest.
+    const b = mockBookings.find((x) => x.leadId === w.leadId);
+    const r = b && bookingRecord(b);
+    const paid = mockWithdrawals.filter((x) => x.leadId === w.leadId && x.status === 'paid').reduce((n, x) => n + x.amount, 0);
+    const opened = r && r.status === 'on_hold' && paid >= r.withdrawable ? r.onHold : 0;
+    if (b && opened) b.releasedAt = new Date().toISOString();
+    return { ...w, opened };
   },
 
   async listProjectContent(id: string): Promise<ProjectContent[]> {

@@ -13,12 +13,13 @@ import { parsePeriod, periodFrom, periodLabel } from '@/utils/period';
 export function OverviewPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const manager = user?.role === 'sales_manager';
+  const manager = (user?.role ?? 'admin') !== 'admin';
+  const salesManager = user?.role === 'sales_manager';
   const [params, setParams] = useSearchParams();
   const period = parsePeriod(params.get('period'));
   const chosen = (params.get('projects') ?? '').split(',').filter(Boolean);
   const overview = useAsync(() => overviewApi.get(periodFrom(period), chosen), `${period}|${chosen.join(',')}`);
-  // A sales manager's list holds only their projects.
+  // An HOD's or sales manager's list holds only their projects.
   const projects = useAsync(() => projectApi.list());
   const setFilter = (name: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -67,7 +68,7 @@ export function OverviewPage() {
               icon="brokers"
               label="Active brokers"
               value={formatNumber(d.activeBrokers)}
-              hint={d.pendingApprovals ? `${d.pendingApprovals} awaiting approval` : 'No pending approvals'}
+              hint={salesManager ? 'With leads in your projects' : d.pendingApprovals ? `${d.pendingApprovals} awaiting approval` : 'No pending approvals'}
               to={`/brokers?${['status=Active', `period=${period}`, only].filter(Boolean).join('&')}`}
             />
             <StatTile icon="leads" label="Leads" value={formatNumber(d.enquiries)} hint={periodLabel(period)} to={leadsLink()} />

@@ -20,7 +20,7 @@ const GROUPS = [
       { id: 'whatsapp', label: 'WhatsApp' },
     ],
   },
-  { title: 'People', items: [{ id: 'sales-managers', label: 'Sales managers' }] },
+  { title: 'People', items: [{ id: 'sales-managers', label: 'HODs & sales managers' }] },
   {
     title: 'Broker app',
     items: [

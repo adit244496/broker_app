@@ -42,12 +42,12 @@ class FakeEmail:
         self.sent: list[dict] = []
         self.fail = False
 
-    def send(self, to, subject, text, html):
+    def send(self, to, subject, text, html, attachments=()):
         if self.fail:
             from app.notify import EmailError
 
             raise EmailError("smtp down")
-        self.sent.append({"to": to, "subject": subject, "text": text})
+        self.sent.append({"to": to, "subject": subject, "text": text, "html": html, "files": [(a.filename, a.data) for a in attachments]})
 
     def last_code(self, to):
         msg = next(m for m in reversed(self.sent) if m["to"] == to)

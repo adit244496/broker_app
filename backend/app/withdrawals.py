@@ -1,11 +1,14 @@
 """
 Withdrawals: a broker asks to be paid the brokerage on one booking (lead), up to what that booking has withdrawable,
-optionally with a bill (PDF or photo). Each booking is withdrawn separately, never pooled with others. An admin
-acknowledges the request, transfers the money outside the app, then closes it as paid (with the transfer's reference).
-A broker can cancel a request until it's acknowledged.
+optionally with a bill (PDF or photo). Each booking is withdrawn separately, never pooled with others. An admin or one of
+the project's HODs approves the request ("acknowledged") or rejects it with a reason, in the portal or from the email
+(app/staff_emails.py); once approved, they transfer the money outside the app and close it as paid (with the transfer's
+reference). A broker can cancel a request until it's approved, and ask again after a rejection.
 
-What a booking has left to withdraw = its withdrawable part (app/brokerage.py) minus its requests not cancelled
-(waiting, acknowledged or paid). If the booking is cancelled after being paid, this can go below zero: it shows as
+Paying the booking's first part in full opens the rest of its brokerage (brokerage.open_rest).
+
+What a booking has left to withdraw = its withdrawable part (app/brokerage.py) minus its requests not cancelled or
+rejected (waiting, approved or paid). If the booking is cancelled after being paid, this can go below zero: it shows as
 zero, and the admin recovers the money outside the app.
 """
 
@@ -19,9 +22,12 @@ from sqlalchemy.orm import Session
 from app import brokerage
 from app.broker_documents import MAX_MB, DocumentError, _content_type
 from app.db import as_utc, utcnow
-from app.models import AuditLog, Booking, LeadRecord, Withdrawal
+from app.models import AuditLog, Booking, LeadRecord, PartnerRecord, Withdrawal
+from app.notify import PushSender, send_withdrawal_update
 
-REQUESTED, ACKNOWLEDGED, PAID, CANCELLED = "requested", "acknowledged", "paid", "cancelled"
+# ACKNOWLEDGED is shown as "Approved".
+REQUESTED, ACKNOWLEDGED, PAID, CANCELLED, REJECTED = "requested", "acknowledged", "paid", "cancelled", "rejected"
+SHOWN = {ACKNOWLEDGED: "approved"}
 OPEN = (REQUESTED, ACKNOWLEDGED)
 
 
@@ -46,8 +52,8 @@ def to_paise(rupees) -> int:
 
 
 def _sums(db: Session, *, lead_id: str | None = None, partner_id: str | None = None) -> dict[str, dict[str, int]]:
-    """{lead_id: {"pending": paise, "paid": paise}} for requests not cancelled."""
-    q = select(Withdrawal.lead_id, Withdrawal.status, func.sum(Withdrawal.amount)).where(Withdrawal.status != CANCELLED)
+    """{lead_id: {"pending": paise, "paid": paise}} for requests not cancelled or rejected."""
+    q = select(Withdrawal.lead_id, Withdrawal.status, func.sum(Withdrawal.amount)).where(Withdrawal.status.not_in((CANCELLED, REJECTED)))
     if lead_id:
         q = q.where(Withdrawal.lead_id == lead_id)
     if partner_id:
@@ -94,8 +100,10 @@ def request(db: Session, booking: Booking, partner_name: str | None, amount, not
     db.execute(select(Booking.lead_id).where(Booking.lead_id == booking.lead_id).with_for_update())
     available = booking_balance(db, booking)["available"]
     if paise > available:
-        raise WithdrawalError(f"You can withdraw up to ₹{available / 100:,.2f} on this booking." if available
-                              else "There's nothing to withdraw on this booking right now.")
+        rest = brokerage.amounts(booking)["hold"]
+        raise WithdrawalError((f"You can withdraw up to ₹{available / 100:,.2f} on this booking." if available
+                               else "There's nothing to withdraw on this booking right now.")
+                              + (f" The remaining ₹{rest / 100:,.2f} can be withdrawn once the first part is paid." if rest else ""))
     w = Withdrawal(lead_id=booking.lead_id, partner_id=booking.partner_id, partner_name=partner_name, amount=paise,
                    note=(note or "").strip()[:1000] or None, status=REQUESTED)
     if data:
@@ -111,31 +119,69 @@ def request(db: Session, booking: Booking, partner_name: str | None, amount, not
     return w
 
 
+def _lock(db: Session, w: Withdrawal) -> None:
+    """Two people deciding at once (or the broker cancelling meanwhile) mustn't both pass: re-reads the status under a lock."""
+    db.refresh(w, attribute_names=["status"], with_for_update=True)
+
+
+def _already(w: Withdrawal) -> WithdrawalError:
+    return WithdrawalError(f"This request is already {SHOWN.get(w.status, w.status)}.")
+
+
 def cancel(db: Session, w: Withdrawal) -> None:
-    """By the broker, until an admin acknowledges it. Caller commits."""
+    """By the broker, until it's approved. Caller commits."""
+    _lock(db, w)
+    if w.status == ACKNOWLEDGED:
+        raise WithdrawalError("This request has already been approved; contact Ambuja Neotia to change it.")
     if w.status != REQUESTED:
-        raise WithdrawalError("An admin has already acknowledged this request; contact Ambuja Neotia to change it."
-                              if w.status == ACKNOWLEDGED else "This request is already closed.")
+        raise _already(w)
     w.status, w.cancelled_at = CANCELLED, utcnow()
 
 
-def acknowledge(db: Session, w: Withdrawal, *, by: str, admin_id: int) -> None:
+def acknowledge(db: Session, w: Withdrawal, *, by: str, admin_id: int, via: str = "portal") -> None:
+    """Approves it: the transfer is next. Caller commits."""
+    _lock(db, w)
     if w.status != REQUESTED:
-        raise WithdrawalError(f"This request is already {w.status}.")
+        raise _already(w)
     w.status, w.acknowledged_at, w.acknowledged_by = ACKNOWLEDGED, utcnow(), by
     db.add(AuditLog(admin_id=admin_id, action="withdrawal_acknowledged", sf_account_id=w.partner_id,
-                    detail=f"Withdrawal #{w.id}, lead {w.lead_id}: ₹{w.amount / 100:,.2f}"))
+                    detail=f"Withdrawal #{w.id}, lead {w.lead_id}: ₹{w.amount / 100:,.2f} approved via {via}"))
 
 
-def close(db: Session, w: Withdrawal, *, by: str, admin_id: int, reference: str | None) -> None:
-    """The money has been transferred."""
+def reject(db: Session, w: Withdrawal, *, by: str, admin_id: int, reason: str, via: str = "portal") -> None:
+    """Until it's paid. The amount can be asked for again. Caller commits."""
+    _lock(db, w)
+    if w.status not in OPEN:
+        raise _already(w)
+    w.status, w.rejected_at, w.rejected_by, w.reject_reason = REJECTED, utcnow(), by, reason.strip()[:500]
+    db.add(AuditLog(admin_id=admin_id, action="withdrawal_rejected", sf_account_id=w.partner_id,
+                    detail=f"Withdrawal #{w.id}, lead {w.lead_id}: ₹{w.amount / 100:,.2f} rejected via {via}: {w.reject_reason}"))
+
+
+def close(db: Session, w: Withdrawal, *, by: str, admin_id: int, reference: str | None) -> int:
+    """The money has been transferred. Returns the rest of the booking's brokerage (paise) if this opened it, else 0.
+    Caller commits."""
+    _lock(db, w)
     if w.status != ACKNOWLEDGED:
-        raise WithdrawalError("Acknowledge the request first." if w.status == REQUESTED else f"This request is already {w.status}.")
+        raise WithdrawalError("Approve the request first.") if w.status == REQUESTED else _already(w)
     w.status, w.paid_at, w.paid_by = PAID, utcnow(), by
     w.reference = (reference or "").strip()[:100] or None
+    db.flush()
+    opened = brokerage.open_rest(db, db.get(Booking, w.lead_id))
     db.add(AuditLog(admin_id=admin_id, action="withdrawal_paid", sf_account_id=w.partner_id,
                     detail=f"Withdrawal #{w.id}, lead {w.lead_id}: ₹{w.amount / 100:,.2f} paid"
-                    + (f", reference {w.reference}" if w.reference else "")))
+                    + (f", reference {w.reference}" if w.reference else "")
+                    + (f"; the remaining ₹{opened / 100:,.2f} can now be withdrawn" if opened else "")))
+    return opened
+
+
+def tell_broker(db: Session, push: PushSender, w: Withdrawal, opened: int = 0) -> bool:
+    """Pushes the request's new status to the broker's phone. `opened`: from close()."""
+    partner = db.get(PartnerRecord, w.partner_id)
+    if not partner or not partner.push_token:
+        return False
+    return send_withdrawal_update(push, partner.push_token, w.id, w.lead_id, customer_name(db.get(LeadRecord, w.lead_id)),
+                                  w.amount / 100, w.status, w.reference, w.reject_reason, opened / 100)
 
 
 # ---------- Views ----------
@@ -145,11 +191,15 @@ def _iso(d) -> str | None:
     return as_utc(d).isoformat() if d else None
 
 
+def customer_name(lead: LeadRecord | None) -> str | None:
+    return " ".join(x for x in ((lead.first_name, lead.last_name) if lead else ()) if x) or None
+
+
 def as_json(w: Withdrawal, lead: LeadRecord | None = None, *, admin: bool = False) -> dict:
     out = {
         "id": w.id,
         "leadId": w.lead_id,
-        "customer": " ".join(x for x in ((lead.first_name, lead.last_name) if lead else ()) if x) or None,
+        "customer": customer_name(lead),
         "projectName": lead.project_name if lead else None,
         "amount": w.amount / 100,
         "note": w.note,
@@ -160,9 +210,12 @@ def as_json(w: Withdrawal, lead: LeadRecord | None = None, *, admin: bool = Fals
         "paidAt": _iso(w.paid_at),
         "reference": w.reference,
         "cancelledAt": _iso(w.cancelled_at),
+        "rejectedAt": _iso(w.rejected_at),
+        "rejectReason": w.reject_reason,
     }
     if admin:
-        out |= {"partnerId": w.partner_id, "partnerName": w.partner_name, "acknowledgedBy": w.acknowledged_by, "paidBy": w.paid_by}
+        out |= {"partnerId": w.partner_id, "partnerName": w.partner_name, "acknowledgedBy": w.acknowledged_by, "paidBy": w.paid_by,
+                "rejectedBy": w.rejected_by}
     return out
 
 
@@ -177,9 +230,16 @@ def for_partner(db: Session, partner_id: str, lead_id: str | None = None) -> lis
     return _with_leads(db, q.order_by(Withdrawal.created_at.desc(), Withdrawal.id.desc()))
 
 
-def listing(db: Session, status: str = "open") -> list[tuple[Withdrawal, LeadRecord | None]]:
-    """Newest first; 'open' = waiting or acknowledged, oldest first so the queue is worked in order."""
-    q = select(Withdrawal)
+def _in_projects(q, projects: set[str] | None):
+    """Only withdrawals on these projects' bookings; None = all."""
+    if projects is None:
+        return q
+    return q.where(Withdrawal.lead_id.in_(select(Booking.lead_id).where(Booking.project_id.in_(projects))))
+
+
+def listing(db: Session, status: str = "open", projects: set[str] | None = None) -> list[tuple[Withdrawal, LeadRecord | None]]:
+    """Newest first; 'open' = waiting or approved but not paid, oldest first so the queue is worked in order."""
+    q = _in_projects(select(Withdrawal), projects)
     if status == "open":
         return _with_leads(db, q.where(Withdrawal.status.in_(OPEN)).order_by(Withdrawal.created_at, Withdrawal.id))
     if status != "all":
@@ -187,8 +247,8 @@ def listing(db: Session, status: str = "open") -> list[tuple[Withdrawal, LeadRec
     return _with_leads(db, q.order_by(Withdrawal.created_at.desc(), Withdrawal.id.desc()))
 
 
-def count_waiting(db: Session) -> int:
-    return db.scalar(select(func.count()).select_from(Withdrawal).where(Withdrawal.status == REQUESTED)) or 0
+def count_waiting(db: Session, projects: set[str] | None = None) -> int:
+    return db.scalar(_in_projects(select(func.count()).select_from(Withdrawal).where(Withdrawal.status == REQUESTED), projects)) or 0
 
 
 def bill_response(w: Withdrawal) -> Response:

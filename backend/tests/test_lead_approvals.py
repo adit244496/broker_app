@@ -442,7 +442,7 @@ def test_hods_only_get_the_leads_of_their_projects(client, mail):
     assert [h["name"] for h in res.json()["salesManagers"]] == ["Arun", "Rina"]
     client.put("/admin/projects/a0P001/sales-managers", json={"managerIds": [hods["maya"]]}, headers=admin)
     assert client.put(f"/admin/projects/{PROJECT}/sales-managers", json={"managerIds": [9999]}, headers=admin).status_code == 400
-    assert client.put(f"/admin/projects/{PROJECT}/sales-managers", json={"managerIds": []}, headers=portal["rina"]).status_code == 401
+    assert client.put(f"/admin/projects/{PROJECT}/sales-managers", json={"managerIds": []}, headers=portal["rina"]).status_code == 403
 
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
     req_id = submit(client, broker).json()["id"]

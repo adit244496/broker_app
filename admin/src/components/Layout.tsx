@@ -21,6 +21,9 @@ function readCollapsed() {
   }
 }
 
+const ROLE_LABELS = { admin: 'Administrator', head: 'HOD', sales_manager: 'Sales manager' } as const;
+const PORTAL_LABELS = { admin: 'Partner admin', head: 'HOD portal', sales_manager: 'Sales manager portal' } as const;
+
 function Item({ to, icon, label, end, badge }: { to: string; icon: IconName; label: string; end?: boolean; badge?: number }) {
   return (
     // The title names the page while only icons show.
@@ -38,13 +41,14 @@ function Item({ to, icon, label, end, badge }: { to: string; icon: IconName; lab
 
 export function Layout() {
   const { user, signOut } = useAuth();
-  const manager = user?.role === 'sales_manager';
+  const role = user?.role ?? 'admin';
+  const salesManager = role === 'sales_manager';
   const { pathname } = useLocation();
-  // Refetched on navigation so the badge drops after approvals.
-  const pending = useAsync(() => brokerApi.list({ status: 'Pending Approval' }), pathname);
+  // Refetched on navigation so the badge drops after approvals. Sales managers don't decide registrations.
+  const pending = useAsync(() => (salesManager ? Promise.resolve([]) : brokerApi.list({ status: 'Pending Approval' })), pathname);
   const pendingCount = pending.data?.length ?? 0;
-  // Withdrawal requests not acknowledged yet (admins only handle them).
-  const waiting = useAsync(() => (manager ? Promise.resolve(undefined) : withdrawalApi.list('requested')), pathname);
+  // Withdrawal requests not decided yet (admins and HODs handle them).
+  const waiting = useAsync(() => (salesManager ? Promise.resolve(undefined) : withdrawalApi.list('requested')), pathname);
   const waitingCount = waiting.data?.waiting ?? 0;
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const toggle = () => {
@@ -64,7 +68,7 @@ export function Layout() {
         <div className="sidebar-brand">
           <img className="logo-full" src="/logo.png" alt="Ambuja Neotia" />
           <img className="logo-mark" src="/favicon.png" alt="Ambuja Neotia" />
-          <span>{manager ? 'Sales manager portal' : 'Partner admin'}</span>
+          <span>{PORTAL_LABELS[role]}</span>
         </div>
         <button
           type="button"
@@ -83,10 +87,14 @@ export function Layout() {
           <Item to="/enquiries" icon="leads" label="Leads" />
           <Item to="/brokers" icon="brokers" label="Brokers" />
           <Item to="/projects" icon="projects" label="Projects" />
-          <Item to="/brokerage" icon="rupee" label="Brokerage" />
-          {manager ? null : <Item to="/withdrawals" icon="wallet" label="Withdrawals" badge={waitingCount} />}
+          {salesManager ? null : (
+            <>
+              <Item to="/brokerage" icon="rupee" label="Brokerage" />
+              <Item to="/withdrawals" icon="wallet" label="Withdrawals" badge={waitingCount} />
+            </>
+          )}
           <div className="nav-group">Account</div>
-          {manager ? null : <Item to="/settings" icon="settings" label="Settings" />}
+          {role === 'admin' ? <Item to="/settings" icon="settings" label="Settings" /> : null}
           <Item to="/account" icon="key" label="Change password" />
         </nav>
         <div className="sidebar-user">
@@ -95,7 +103,7 @@ export function Layout() {
           </div>
           <div className="who">
             <div className="name">{user?.name}</div>
-            <div className="role">{manager ? 'Sales manager' : 'Administrator'}</div>
+            <div className="role">{ROLE_LABELS[role]}</div>
           </div>
           <button type="button" onClick={signOut} title="Log out" aria-label="Log out">
             <Icon name="logout" />

@@ -1,4 +1,4 @@
-"""Sales managers in the portal: limited to their projects, and uploading those projects' content."""
+"""Sales managers and HODs in the portal: limited to their projects, what each may do, and uploading content."""
 
 from app.db import SessionLocal
 from app.models import AdminUser, ProjectHod, ProjectSalesManager
@@ -12,8 +12,8 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 20
 MP4 = b"\x00\x00\x00\x18ftypmp42" + b"0" * 20
 
 
-def add_manager(client, admin, name="Rina", projects=(MINE,)):
-    body = {"name": name, "email": f"{name.lower()}@ambujaneotia.com", "password": "a-long-password"}
+def add_manager(client, admin, name="Rina", projects=(MINE,), role="sales_manager"):
+    body = {"name": name, "email": f"{name.lower()}@ambujaneotia.com", "password": "a-long-password", "role": role}
     manager = client.post("/admin/settings/sales-managers", json=body, headers=admin).json()
     res = client.put(f"/admin/settings/sales-managers/{manager['id']}/projects", json={"projectIds": list(projects)}, headers=admin)
     assert res.status_code == 200, res.text
@@ -85,8 +85,8 @@ def test_settings_visibility_and_assignments_stay_with_admins(client):
     manager_id, rina = add_manager(client, admin)
     assert client.get("/admin/settings/sales-managers", headers=rina).status_code == 401
     assert client.put(f"/admin/settings/sales-managers/{manager_id}/projects", json={"projectIds": [MINE, OTHER]}, headers=rina).status_code == 401
-    assert client.put(f"/admin/projects/{MINE}/sales-managers", json={"managerIds": []}, headers=rina).status_code == 401
-    assert client.put(f"/admin/projects/{MINE}/access", json={"restricted": False}, headers=rina).status_code == 401
+    assert client.put(f"/admin/projects/{MINE}/sales-managers", json={"managerIds": []}, headers=rina).status_code == 403
+    assert client.put(f"/admin/projects/{MINE}/access", json={"restricted": False}, headers=rina).status_code == 403
 
 
 def test_they_upload_content_brokers_see_in_the_app(client, mail):
@@ -157,9 +157,53 @@ def test_upload_rules(client, mail):
     assert big.status_code == 400 and "limit is 10 MB" in big.json()["message"]
 
 
-def test_a_manager_only_opens_documents_of_brokers_they_work_with(client, sf):
+def test_hods_run_their_projects_like_an_admin(client):
     admin = bearer(admin_token(client))
-    _, rina = add_manager(client, admin)
+    rina_id, rina = add_manager(client, admin, "Rina", role="head")
+    arun, _ = add_manager(client, admin, "Arun", ())
+    dev, _ = add_manager(client, admin, "Dev", (), role="head")
+    # Visibility, choosing from every broker.
+    options = client.get("/admin/broker-options", headers=rina).json()["records"]
+    assert "001A1" in {b["Id"] for b in options} and "PAN__c" not in options[0]
+    body = {"restricted": True, "brokerIds": ["001A1"]}
+    assert client.put(f"/admin/projects/{MINE}/access", json=body, headers=rina).json()["access"]["brokerIds"] == ["001A1"]
+    assert client.put(f"/admin/projects/{OTHER}/access", json=body, headers=rina).status_code == 404
+    # Sales managers: theirs to choose. HODs, themselves included, stay as the admin set them.
+    assert [m["name"] for m in client.get("/admin/manager-options", headers=rina).json()["records"]] == ["Arun"]
+    assert {m["role"] for m in client.get("/admin/manager-options", headers=admin).json()["records"]} == {"head", "sales_manager"}
+    saved = client.put(f"/admin/projects/{MINE}/sales-managers", json={"managerIds": [arun]}, headers=rina).json()["salesManagers"]
+    assert [(m["id"], m["role"]) for m in saved] == [(arun, "sales_manager"), (rina_id, "head")]
+    assert client.put(f"/admin/projects/{MINE}/sales-managers", json={"managerIds": [dev]}, headers=rina).status_code == 400
+    assert client.put(f"/admin/projects/{OTHER}/sales-managers", json={"managerIds": [arun]}, headers=rina).status_code == 404
+    # The settings, and who has which role, stay with the admins.
+    assert client.get("/admin/settings/sales-managers", headers=rina).status_code == 401
+    assert client.put(f"/admin/settings/sales-managers/{arun}/role", json={"role": "head"}, headers=rina).status_code == 401
+
+
+def test_sales_managers_dont_see_or_decide_registrations(client):
+    admin = bearer(admin_token(client))
+    maya_id, maya = add_manager(client, admin, "Maya")
+    fields = {"account_name": "New Realty", "mobile": "9811155588", "email": "new@r.in", "pan": "ABCDE1234F", "rera_no": "WB/1"}
+    reg_id = client.post("/auth/register", json={"fields": fields}).json()["id"]
+    assert client.get("/admin/brokers", params={"status": "Pending Approval"}, headers=maya).json()["records"] == []
+    assert reg_id not in {b["Id"] for b in client.get("/admin/brokers", headers=maya).json()["records"]}
+    assert client.get(f"/admin/brokers/{reg_id}", headers=maya).status_code == 404
+    assert client.get("/admin/overview", headers=maya).json()["pendingApprovals"] == 0
+    assert client.get("/admin/rera-pending", headers=maya).status_code == 403
+    for action, body in (("approve", None), ("reject", {"reason": "No thanks"}), ("rera", {"reraNo": "WB/2"}), ("sync", None)):
+        assert client.post(f"/admin/brokers/{reg_id}/{action}", json=body, headers=maya).status_code == 403, action
+
+    # Made an HOD: signed out, and after signing in again it's theirs to decide. Their projects stay.
+    changed = client.put(f"/admin/settings/sales-managers/{maya_id}/role", json={"role": "head"}, headers=admin).json()
+    assert (changed["role"], changed["projectIds"]) == ("head", [MINE])
+    assert client.get("/admin/auth/me", headers=maya).status_code == 401
+    maya = bearer(client.post("/admin/auth/login", json={"email": "maya@ambujaneotia.com", "password": "a-long-password"}).json()["token"])
+    assert client.post(f"/admin/brokers/{reg_id}/approve", headers=maya).status_code == 200
+
+
+def test_an_hod_only_opens_documents_of_brokers_they_work_with(client, sf):
+    admin = bearer(admin_token(client))
+    _, rina = add_manager(client, admin, role="head")
     token = client.post("/auth/register/documents", data={"field": "pan"}, files={"file": ("pan.pdf", PDF)}).json()["token"]
     fields = {"account_name": "Doc Realty", "mobile": "9811155599", "email": "doc@r.in", "pan": "ABCDE1234F", "rera_no": "WB/1"}
     reg_id = client.post("/auth/register", json={"fields": fields, "documents": {"pan": token}}).json()["id"]

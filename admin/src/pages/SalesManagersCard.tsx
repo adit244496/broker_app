@@ -4,16 +4,19 @@ import { projectApi, settingsApi } from '@/api/services';
 import { Notice, SettingsSection, type NoticeMessage, type SectionStatus } from '@/components/settings';
 import { ErrorState, Loading } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
-import type { SalesManager } from '@/types';
+import type { ManagerRole, SalesManager } from '@/types';
 import { formatDate } from '@/utils/format';
 
-/** Who runs the projects: emailed registrations and their projects' leads; with a password they use the portal too. */
+const ROLE_LABELS: Record<ManagerRole, string> = { sales_manager: 'Sales manager', head: 'HOD' };
+
+/** Who runs the projects, and as what. With a password they use the portal too. */
 export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolean; onStatus: (s: SectionStatus) => void }) {
   const managers = useAsync(() => settingsApi.listSalesManagers());
   const [list, setList] = useState<SalesManager[]>();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [role, setRole] = useState<ManagerRole>('sales_manager');
   // Whose password is being set, and the new password.
   const [pwFor, setPwFor] = useState<number>();
   const [newPw, setNewPw] = useState('');
@@ -36,16 +39,17 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
     setBusy('add');
     setNotice(undefined);
     try {
-      const manager = await settingsApi.addSalesManager(name.trim(), email.trim(), password || undefined);
+      const manager = await settingsApi.addSalesManager(name.trim(), email.trim(), role, password || undefined);
       setList([...rows.filter((h) => h.id !== manager.id), manager].sort((a, b) => a.name.localeCompare(b.name)));
       setName('');
       setEmail('');
       setPassword('');
+      setRole('sales_manager');
       setNotice({
         kind: 'success',
         text: manager.hasPassword
-          ? `${manager.name} added. Now choose their projects below. They can sign in to the portal with ${manager.email}.`
-          : `${manager.name} added. Now choose their projects below.`,
+          ? `${manager.name} added as ${ROLE_LABELS[manager.role]}. Now choose their projects below. They can sign in to the portal with ${manager.email}.`
+          : `${manager.name} added as ${ROLE_LABELS[manager.role]}. Now choose their projects below.`,
       });
     } catch (err) {
       setNotice({ kind: 'error', text: (err as Error).message });
@@ -66,6 +70,25 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
         kind: 'success',
         text: `${manager.name} can now sign in with ${manager.email} and this password. Share it with them securely; they can change it under “Change password”.`,
       });
+    } catch (err) {
+      setNotice({ kind: 'error', text: (err as Error).message });
+    } finally {
+      setBusy(undefined);
+    }
+  };
+
+  const changeRole = async (m: SalesManager, next: ManagerRole) => {
+    const what =
+      next === 'head'
+        ? `Make ${m.name} an HOD? They can then approve broker registrations, and handle brokerage and withdrawals for their projects.`
+        : `Make ${m.name} a sales manager? They can then only approve leads, see the dashboard and upload content for their projects.`;
+    if (!window.confirm(`${what} They will have to sign in again.`)) return;
+    setBusy(`role-${m.id}`);
+    setNotice(undefined);
+    try {
+      const saved = await settingsApi.setManagerRole(m.id, next);
+      setList(rows.map((x) => (x.id === m.id ? saved : x)));
+      setNotice({ kind: 'success', text: `${m.name} is now ${next === 'head' ? 'an HOD' : 'a sales manager'}.` });
     } catch (err) {
       setNotice({ kind: 'error', text: (err as Error).message });
     } finally {
@@ -106,19 +129,19 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
 
   return (
     <SettingsSection
-      title="Sales managers"
-      description="Each runs one or more projects: approves those projects’ leads, sees their dashboard, leads and brokers, and uploads schemes, photos, documents and videos. They also approve new broker registrations. Set a password so they can sign in; without one they only get emails."
+      title="HODs & sales managers"
+      description="Both work only on the projects you give them. Sales managers approve leads, see the dashboard and upload schemes, photos, documents and videos. HODs can do what an admin can for their projects: also broker registrations, brokerage, withdrawals and project visibility, but not these settings. Set a password so they can sign in; without one they only get emails."
     >
       <div className="settings-form">
         {!emailReady ? (
           <div className="alert alert-warning" role="status" style={{ margin: 0 }}>
-            Sales managers won’t receive approval emails until you <Link to="/settings/email">set up email</Link>.
+            HODs and sales managers won’t receive approval emails until you <Link to="/settings/email">set up email</Link>.
           </div>
         ) : null}
         <Notice notice={notice} />
         {projects.error && !projects.data ? (
           <div className="alert alert-error" role="alert" style={{ margin: 0 }}>
-            Couldn’t load the projects, so sales managers’ projects can’t be changed right now ({projects.error}).{' '}
+            Couldn’t load the projects, so people’s projects can’t be changed right now ({projects.error}).{' '}
             <button type="button" className="link-button" style={{ display: 'inline', fontSize: 'inherit' }} onClick={projects.reload}>
               Try again
             </button>
@@ -142,6 +165,16 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
                     </small>
                     <small>{projectNames(h).length ? `Projects: ${projectNames(h).join(', ')}` : <span className="danger-text">No projects yet: gets no leads</span>}</small>
                   </div>
+                  <select
+                    className="select"
+                    aria-label={`Role of ${h.name}`}
+                    value={h.role}
+                    disabled={!!busy}
+                    onChange={(e) => void changeRole(h, e.target.value as ManagerRole)}
+                  >
+                    <option value="sales_manager">{ROLE_LABELS.sales_manager}</option>
+                    <option value="head">{ROLE_LABELS.head}</option>
+                  </select>
                   <span className={`pill pill-${h.hasPassword ? 'success' : 'neutral'}`}>{h.hasPassword ? 'Can sign in' : 'Email only'}</span>
                   <span className="people-actions">
                     <button
@@ -235,12 +268,12 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
             ))}
           </ul>
         ) : (
-          <p className="settings-empty">No sales managers yet. Admins can still approve registrations and leads on the Approvals page.</p>
+          <p className="settings-empty">Nobody added yet. Admins can still approve registrations and leads on the Approvals page.</p>
         )}
       </div>
 
       <form className="settings-form settings-extra" onSubmit={add} noValidate>
-        <h3>Add a sales manager</h3>
+        <h3>Add an HOD or sales manager</h3>
         <div className="settings-row">
           <label className="field">
             Name
@@ -249,6 +282,13 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
           <label className="field">
             Email
             <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@ambujaneotia.com" />
+          </label>
+          <label className="field">
+            Role
+            <select className="select" value={role} onChange={(e) => setRole(e.target.value as ManagerRole)}>
+              <option value="sales_manager">{ROLE_LABELS.sales_manager}</option>
+              <option value="head">{ROLE_LABELS.head}</option>
+            </select>
           </label>
           <label className="field">
             Portal password (optional)
@@ -268,7 +308,7 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
             type="submit"
             disabled={!!busy || name.trim().length < 2 || !email.includes('@') || (password.length > 0 && password.length < 8)}
           >
-            {busy === 'add' ? 'Adding…' : 'Add sales manager'}
+            {busy === 'add' ? 'Adding…' : `Add ${role === 'head' ? 'HOD' : 'sales manager'}`}
           </button>
         </div>
       </form>

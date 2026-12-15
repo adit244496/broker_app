@@ -329,7 +329,7 @@ export interface Brokerage {
   bookedAt: string;
   bookingAmount: number | null;
   brokeragePercent: number | null;
-  /** The part withdrawable once booked; the rest is held until Ambuja Neotia releases it. */
+  /** The part withdrawable once booked; the rest opens once that has been paid. */
   withdrawablePercent: number | null;
   status: BrokerageStatus;
   /** Null until the booking has an amount and the project a brokerage %. */
@@ -352,9 +352,10 @@ export interface WithdrawalBalance {
   available: number;
 }
 
-export type WithdrawalStatus = 'requested' | 'acknowledged' | 'paid' | 'cancelled';
+/** acknowledged = approved, not paid yet. */
+export type WithdrawalStatus = 'requested' | 'acknowledged' | 'paid' | 'cancelled' | 'rejected';
 
-/** A request to be paid the brokerage on one booking. Ambuja Neotia acknowledges it, then pays it. */
+/** A request to be paid the brokerage on one booking. Ambuja Neotia approves it, then pays it, or rejects it with a reason. */
 export interface Withdrawal {
   id: number;
   leadId: string;
@@ -370,6 +371,8 @@ export interface Withdrawal {
   /** The transfer's UTR or reference. */
   reference?: string | null;
   cancelledAt?: string | null;
+  rejectedAt?: string | null;
+  rejectReason?: string | null;
 }
 
 export interface BrokerageSummary {

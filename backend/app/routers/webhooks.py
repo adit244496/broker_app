@@ -2,15 +2,16 @@
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
 from datetime import UTC, date, datetime
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app.deps import Db, Salesforce
-from app import brokerage, lead_store, status_visibility
+from app import brokerage, lead_store, staff_emails, status_visibility
+from app.email_settings import get_email
 from app.models import PartnerRecord
-from app.notify import PushSender, get_push, send_lead_status
+from app.notify import EmailSender, PushSender, get_push, send_lead_status
 from app.partners import notify_if_ready, sync_partner
 from app.security import valid_webhook_signature
 
@@ -109,13 +110,15 @@ async def partner_updated(
 async def lead_updated(
     request: Request,
     db: Db,
+    tasks: BackgroundTasks,
+    mailer: Annotated[EmailSender, Depends(get_email)],
     push: Annotated[PushSender, Depends(get_push)],
     x_signature: Annotated[str | None, Header()] = None,
 ):
     """
     Salesforce calls this when a lead's status or site visit date changes: {"leadId", "status", "siteVisitDate"?,
     "changedAt"?, "changedBy"?}, signed like every webhook. We update our copy of the lead (which "my leads", lead history and the dashboards read) and
-    tell the broker who submitted it. A lead that wasn't created through the app is acknowledged and ignored,
+    tell the broker who submitted it; a new booking is also emailed to the project's staff. A lead that wasn't created through the app is acknowledged and ignored,
     and a repeated call with the same status changes nothing.
     """
     body = await request.body()
@@ -145,6 +148,7 @@ async def lead_updated(
             pushed = send_lead_status(push, partner.push_token, lead.id, customer, lead.project_name, lead.status,
                                       _visit_label(lead.site_visit_date), lead.opportunity_stage)
     db.commit()
+    staff_emails.announce_bookings(db, tasks, mailer)
     return {
         "received": True,
         "known": True,

@@ -46,7 +46,7 @@ export function LoginPage() {
                 <Icon name="overview" /> Live figures from Salesforce
               </li>
               <li>
-                <Icon name="shield" /> Admins and sales managers, each with their own view
+                <Icon name="shield" /> Admins, HODs and sales managers, each with their own view
               </li>
             </ul>
           </div>

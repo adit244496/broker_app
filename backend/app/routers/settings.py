@@ -11,12 +11,12 @@ from app.config import get_settings
 from app.deps import Admin, Db, Reviewer, Salesforce
 from app.email_settings import PRESETS, Provider, SavedSmtp, Security, active_config, load_saved, save
 from app.db import utcnow
-from app import account_form, lead_form, lead_rules, sales_managers, sms_delivery, sms_settings, status_visibility, whatsapp_settings
+from app import account_form, lead_form, lead_rules, sales_managers, sample_emails, sms_delivery, sms_settings, status_visibility, whatsapp_settings
 from app.partners import MOBILE_RE, normalize_mobile
 from app.sms import SmsError
 from app.whatsapp import WhatsAppError, client_for
 from app.salesforce.base import SalesforceError
-from app.models import SALES_MANAGER, AdminUser, AppSetting, AuditLog, ProjectHod, ReviewLink
+from app.models import PROJECT_ROLES, AdminUser, AppSetting, AuditLog, ProjectHod, ReviewLink
 from app.notify import EmailError, SmtpEmail
 from app.routers.admin import PORTAL_MIN_PASSWORD, revoke_portal_sessions
 from app.security import encrypt_secret, hash_password, new_otp
@@ -106,28 +106,24 @@ def save_email_settings(body: EmailSettingsIn, ctx: Admin, db: Db):
 
 class TestEmailIn(BaseModel):
     to: EmailStr | None = None
+    kind: sample_emails.Kind = "simple"  # or a sample of one of the notifications
 
 
 @router.post("/email/test")
 def send_test_email(body: TestEmailIn, ctx: Admin, db: Db):
-    """Sends a test email with the saved account, to the admin unless another address is given."""
-    saved = load_saved(db)
-    config = saved[0].to_config() if saved else None
+    """Sends a test email, or a sample of a notification, with the account in use; to the admin unless another address is given."""
+    config, _ = active_config(db)
     if not config:
         raise HTTPException(400, "Save the email and app password first.")
     to = str(body.to or ctx.admin.email)
+    email = sample_emails.build(body.kind, to, ctx.admin)
     try:
-        SmtpEmail(config).send(
-            to,
-            "AmbujaNeotia Partner360: test email",
-            "This is a test from the Partner Admin portal. Broker login codes will be sent from this account.",
-            "<p>This is a test from the Partner Admin portal.</p><p>Broker login codes will be sent from this account.</p>",
-        )
+        SmtpEmail(config).send(to, email.subject, email.text, email.html, email.attachments)
     except EmailError as e:
         db.add(AuditLog(admin_id=ctx.admin.id, action="smtp_test_failed", detail=str(e)[:500]))
         db.commit()
         raise HTTPException(400, f"Test email failed. {e}") from None
-    db.add(AuditLog(admin_id=ctx.admin.id, action="smtp_test", detail=to))
+    db.add(AuditLog(admin_id=ctx.admin.id, action="smtp_test", detail=f"{to} ({body.kind})"))
     db.commit()
     return {"sent": True, "to": to}
 
@@ -446,7 +442,7 @@ def list_whatsapp_messages(ctx: Admin, db: Db):
     return {"records": sms_delivery.latest(db, channel=sms_delivery.WHATSAPP)}
 
 
-# ---------- Sales managers ----------
+# ---------- People: HODs and sales managers ----------
 
 
 def _hod_view(db: Db, u: AdminUser) -> dict:
@@ -454,6 +450,7 @@ def _hod_view(db: Db, u: AdminUser) -> dict:
         "id": u.id,
         "name": u.name,
         "email": u.email,
+        "role": sales_managers.ROLE_NAMES[u.role],
         "createdAt": u.created_at.isoformat() if u.created_at else None,
         # Set = they can also sign in to the portal, limited to their projects.
         "hasPassword": bool(u.password_hash),
@@ -466,10 +463,21 @@ def list_hods(ctx: Admin, db: Db):
     return {"records": [_hod_view(db, u) for u in sales_managers.active(db)]}
 
 
+def _person(db: Db, person_id: int) -> AdminUser:
+    user = db.get(AdminUser, person_id)
+    if not user or user.role not in PROJECT_ROLES or not user.is_active:
+        raise HTTPException(404, "This person is no longer on the list. Reload the page.")
+    return user
+
+
+RoleName = Literal["sales_manager", "head"]
+
+
 class HodIn(BaseModel):
     name: str = Field(min_length=2, max_length=200)
     email: EmailStr
-    # Optional: lets the sales manager sign in to the portal too. They can change it after signing in.
+    role: RoleName = "sales_manager"
+    # Optional: lets the person sign in to the portal too. They can change it after signing in.
     password: str | None = Field(default=None, min_length=PORTAL_MIN_PASSWORD, max_length=200)
 
 
@@ -479,33 +487,32 @@ class HodPasswordIn(BaseModel):
 
 @router.post("/sales-managers", status_code=201)
 def add_hod(body: HodIn, ctx: Admin, db: Db):
-    """Sales managers get an Approve/Deny email for every new broker registration; with a password they can also sign in."""
+    """Adds an HOD or a sales manager. With a password they can also sign in."""
     email = str(body.email).lower()
     user = db.scalar(select(AdminUser).where(func.lower(AdminUser.email) == email))
-    if user and user.role != SALES_MANAGER:
-        raise HTTPException(409, "This email belongs to a portal admin. Use a different address for the sales manager.")
+    if user and user.role not in PROJECT_ROLES:
+        raise HTTPException(409, "This email belongs to a portal admin. Use a different address.")
     if user and user.is_active:
-        raise HTTPException(409, "This sales manager is already on the list.")
+        raise HTTPException(409, "This person is already on the list.")
     if user:  # re-adding someone who was removed
         user.is_active = True
         user.name = body.name.strip()
+        user.role = sales_managers.ROLES[body.role]
     else:
-        user = AdminUser(email=email, name=body.name.strip(), role=SALES_MANAGER, password_hash="")
+        user = AdminUser(email=email, name=body.name.strip(), role=sales_managers.ROLES[body.role], password_hash="")
         db.add(user)
     if body.password:
         user.password_hash = hash_password(body.password)
     db.flush()
-    db.add(AuditLog(admin_id=ctx.admin.id, action="hod_add", detail=email))
+    db.add(AuditLog(admin_id=ctx.admin.id, action="hod_add", detail=f"{email} ({body.role})"))
     db.commit()
     return _hod_view(db, user)
 
 
 @router.put("/sales-managers/{hod_id}/password", status_code=204)
 def set_hod_password(hod_id: int, body: HodPasswordIn, ctx: Admin, db: Db):
-    """Sets or resets a sales manager's portal password. They're signed out everywhere and can change it after signing in."""
-    user = db.get(AdminUser, hod_id)
-    if not user or user.role != SALES_MANAGER or not user.is_active:
-        raise HTTPException(404, "Sales manager not found")
+    """Sets or resets a person's portal password. They're signed out everywhere and can change it after signing in."""
+    user = _person(db, hod_id)
     user.password_hash = hash_password(body.password)
     user.failed_logins = 0
     user.locked_until = None
@@ -514,16 +521,31 @@ def set_hod_password(hod_id: int, body: HodPasswordIn, ctx: Admin, db: Db):
     db.commit()
 
 
+class RoleIn(BaseModel):
+    role: RoleName
+
+
+@router.put("/sales-managers/{hod_id}/role")
+def set_person_role(hod_id: int, body: RoleIn, ctx: Admin, db: Db):
+    """Makes a sales manager an HOD, or the reverse. Their projects stay; they're signed out so the portal shows the new role."""
+    user = _person(db, hod_id)
+    role = sales_managers.ROLES[body.role]
+    if user.role != role:
+        user.role = role
+        revoke_portal_sessions(db, user.id)
+        db.add(AuditLog(admin_id=ctx.admin.id, action="role_change", detail=f"{user.email}: {body.role}"))
+        db.commit()
+    return _hod_view(db, user)
+
+
 class ManagerProjectsIn(BaseModel):
     projectIds: list[str] = Field(default_factory=list, max_length=500)
 
 
 @router.put("/sales-managers/{hod_id}/projects")
 def set_manager_projects(hod_id: int, body: ManagerProjectsIn, ctx: Admin, db: Db, sf: Salesforce):
-    """Replaces the projects this sales manager runs."""
-    user = db.get(AdminUser, hod_id)
-    if not user or user.role != SALES_MANAGER or not user.is_active:
-        raise HTTPException(404, "Sales manager not found")
+    """Replaces the projects this person runs."""
+    user = _person(db, hod_id)
     wanted = set(body.projectIds)
     projects = [p for p in sf.list_projects() if p["Id"] in wanted]
     if len(projects) != len(wanted):
@@ -535,9 +557,7 @@ def set_manager_projects(hod_id: int, body: ManagerProjectsIn, ctx: Admin, db: D
 
 @router.delete("/sales-managers/{hod_id}", status_code=204)
 def remove_hod(hod_id: int, ctx: Admin, db: Db):
-    user = db.get(AdminUser, hod_id)
-    if not user or user.role != SALES_MANAGER or not user.is_active:
-        raise HTTPException(404, "Sales manager not found")
+    user = _person(db, hod_id)
     user.is_active = False
     revoke_portal_sessions(db, user.id)
     # Their unused Approve/Deny links stop working straight away.

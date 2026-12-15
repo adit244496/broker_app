@@ -136,11 +136,15 @@ export interface ProjectMedia {
 
 export type MediaKind = 'icon' | 'cover';
 
-/** A sales manager assigned to a project: approves its leads and keeps its content up to date. */
+/** "head" = HOD. Both work on their own projects only: sales managers decide leads and upload content, HODs run them as an admin would. */
+export type ManagerRole = 'head' | 'sales_manager';
+
+/** An HOD or sales manager assigned to a project. */
 export interface ProjectManager {
   id: number;
   name: string;
   email: string;
+  role: ManagerRole;
 }
 
 export type ContentKind = 'scheme' | 'photo' | 'document' | 'video';
@@ -167,22 +171,24 @@ export interface ProjectWithAccess extends ProjectRef {
   projectType?: string;
   access: ProjectAccess;
   media: ProjectMedia;
-  /** Who run it: approve its leads (as admins can) and upload its content. */
+  /** Its HODs and sales managers. */
   salesManagers: ProjectManager[];
-  brokerage: BrokerageTerms;
+  /** Missing for sales managers, who don't see brokerage. */
+  brokerage?: BrokerageTerms;
 }
 
-/** A project's brokerage: % of the booking amount, and how much of it brokers can withdraw at once (the rest is held). */
+/** A project's brokerage: % of the booking amount, and how much of it brokers can withdraw at once (the rest once that's paid). */
 export interface BrokerageTerms {
-  /** Not set yet: bookings wait for it. Only admins set it. */
+  /** Not set yet: bookings wait for it. */
   brokeragePercent: number | null;
-  /** Admins and the project's sales managers set it. Default 90. */
+  /** Default 90. */
   withdrawablePercent: number;
   holdPercent: number;
   updatedBy?: string | null;
   updatedAt?: string | null;
 }
 
+/** on_hold: the first part hasn't been paid in full, so the rest isn't withdrawable yet. released: all of it is. */
 export type BrokerageStatus = 'awaiting_amount' | 'awaiting_rate' | 'on_hold' | 'released' | 'cancelled';
 
 /** A booking and the broker's brokerage on it. Amounts in rupees, locked at the terms in force when it was booked. */
@@ -202,6 +208,7 @@ export interface BrokerageRecord {
   /** Null until the booking has an amount and a rate. */
   brokerage: number | null;
   withdrawable: number;
+  /** The part that opens once the first part is paid. */
   onHold: number;
   holdReleasedAt?: string | null;
   holdReleasedBy?: string | null;
@@ -220,7 +227,8 @@ export interface BrokerageSummary {
 
 export type BrokerageFilter = 'all' | 'on_hold' | 'released' | 'pending' | 'cancelled';
 
-export type WithdrawalStatus = 'requested' | 'acknowledged' | 'paid' | 'cancelled';
+/** acknowledged = approved, not paid yet. */
+export type WithdrawalStatus = 'requested' | 'acknowledged' | 'paid' | 'cancelled' | 'rejected';
 export type WithdrawalFilter = 'open' | WithdrawalStatus | 'all';
 
 /** One booking's withdrawals, in rupees: its withdrawable part, requested (not paid yet), paid, and what's left. */
@@ -231,7 +239,7 @@ export interface WithdrawalBalance {
   available: number;
 }
 
-/** A broker's request to be paid the brokerage on one booking. Admins acknowledge it, transfer the money, then close it as paid. */
+/** A broker's request to be paid the brokerage on one booking. Admins and HODs approve or reject it, transfer the money, then close it as paid. */
 export interface Withdrawal {
   id: number;
   /** The booking (lead) it's for: each booking is withdrawn on its own. */
@@ -254,6 +262,12 @@ export interface Withdrawal {
   /** The transfer's UTR or reference. */
   reference?: string | null;
   cancelledAt?: string | null;
+  rejectedAt?: string | null;
+  rejectedBy?: string | null;
+  /** Shown to the broker. */
+  rejectReason?: string | null;
+  /** On closing: the rest of the booking's brokerage, if this payment made it withdrawable. */
+  opened?: number;
   /** The booking's figures now, to check the request against. */
   booking?: WithdrawalBalance;
 }
@@ -344,6 +358,9 @@ export type EmailProvider = 'google' | 'microsoft' | 'other';
 export type SmtpSecurity = 'starttls' | 'ssl' | 'none';
 
 /** The SMTP account login codes are sent from. The app password is never returned. */
+/** What "Send a test email" sends: a short message, or a sample of a notification. */
+export type TestEmailKind = 'simple' | 'registration' | 'lead' | 'booked' | 'claim';
+
 export interface EmailSettings {
   /** admin = saved in this portal; env = the server's .env; none = codes only go to the server log. */
   source: 'admin' | 'env' | 'none';
@@ -574,11 +591,12 @@ export interface LeadForm {
   customized: boolean;
 }
 
-/** Runs one or more projects. Emailed registrations and their projects' leads; with a password, also uses the portal. */
+/** An HOD or sales manager, on one or more projects. With a password, also uses the portal. */
 export interface SalesManager {
   id: number;
   name: string;
   email: string;
+  role: ManagerRole;
   createdAt?: string;
   /** Can also sign in to the portal, limited to their projects. */
   hasPassword?: boolean;
@@ -589,8 +607,8 @@ export interface AdminUser {
   id: string;
   name: string;
   email: string;
-  /** Sales managers only see their projects, and no settings. Older sessions: admin. */
-  role?: 'admin' | 'sales_manager';
+  /** HODs and sales managers only see their projects, and no settings. Older sessions: admin. */
+  role?: 'admin' | ManagerRole;
 }
 
 export interface AdminSession {

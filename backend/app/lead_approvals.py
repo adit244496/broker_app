@@ -28,7 +28,7 @@ from app import lead_form, lead_store, privacy, sales_managers
 from app.config import get_settings
 from app.db import as_utc, utcnow
 from app.metrics import OPPORTUNITY_VISIT_DONE, is_booked, visit_stage
-from app.models import ADMIN, AdminUser, AuditLog, LeadRecord, LeadRequest, LeadReviewLink, PartnerRecord
+from app.models import AdminUser, AuditLog, LeadRecord, LeadRequest, LeadReviewLink, PartnerRecord
 from app.notify import EmailError, EmailSender, PushSender
 from app.salesforce.base import DuplicateLead, Record, SalesforceError, SalesforceGateway
 from app.security import hash_token, new_token
@@ -73,7 +73,7 @@ def is_request_id(record_id: str) -> bool:
 
 
 def may_review(db: Session, user: AdminUser, req: LeadRequest) -> bool:
-    """Admins review every lead, sales managers those of their projects."""
+    """Admins review every lead, HODs and sales managers those of their projects."""
     return sales_managers.has_project(db, user, req.project_id)
 
 
@@ -474,11 +474,9 @@ class ReviewEmail:
 
 
 def create_links(db: Session, req: LeadRequest) -> list[ReviewEmail]:
-    """One single-use link per active admin and per sales manager of the project. Caller commits."""
+    """One single-use link per active admin and per HOD and sales manager of the project. Caller commits."""
     settings = get_settings()
-    admins = db.scalars(select(AdminUser).where(AdminUser.role == ADMIN, AdminUser.is_active.is_(True)).order_by(AdminUser.id)).all()
-    managers = sales_managers.by_project(db).get(req.project_id, [])
-    reviewers: dict[str, tuple[str, int | None]] = {a.email.lower(): (a.name, a.id) for a in [*admins, *managers]}
+    reviewers: dict[str, tuple[str, int | None]] = {a.email.lower(): (a.name, a.id) for a in sales_managers.project_staff(db, req.project_id)}
     emails = []
     for address, (name, admin_id) in reviewers.items():
         token, token_hash = new_token()

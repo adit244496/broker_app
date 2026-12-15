@@ -4,7 +4,7 @@ import { useAuth } from '@/auth';
 import { Notice, SettingsSection, type NoticeMessage, type SectionStatus } from '@/components/settings';
 import { ErrorState, Loading } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
-import type { EmailProvider, EmailSettings, SmtpSecurity } from '@/types';
+import type { EmailProvider, EmailSettings, SmtpSecurity, TestEmailKind } from '@/types';
 import { formatDate } from '@/utils/format';
 
 const TITLE = 'Email';
@@ -22,6 +22,14 @@ const PROVIDERS: { value: EmailProvider; label: string; help: string }[] = [
     help: 'Create an app password in the account’s security settings. For Microsoft 365, your IT admin must allow SMTP AUTH for this mailbox.',
   },
   { value: 'other', label: 'Other mail server', help: 'Enter the SMTP server details from your email provider.' },
+];
+
+const TEST_KINDS: { value: TestEmailKind; label: string; help: string }[] = [
+  { value: 'simple', label: 'Simple test', help: 'A short message, to check that this account can send.' },
+  { value: 'registration', label: 'New broker registration', help: 'A sample with a document attached and Approve / Deny buttons.' },
+  { value: 'lead', label: 'New lead', help: 'A sample with Approve / Reject buttons.' },
+  { value: 'booked', label: 'Lead booked', help: 'A sample for information only, without buttons.' },
+  { value: 'claim', label: 'Brokerage claim', help: 'A sample with a bill attached and Approve / Reject buttons.' },
 ];
 
 function statusOf(s: EmailSettings): SectionStatus {
@@ -57,6 +65,8 @@ function EmailForm({ initial, onStatus, onReady }: Props & { initial: EmailSetti
   const [port, setPort] = useState(String(initial.provider === 'other' ? initial.port ?? 587 : 587));
   const [security, setSecurity] = useState<SmtpSecurity>(initial.provider === 'other' ? initial.security ?? 'starttls' : 'starttls');
   const [testTo, setTestTo] = useState('');
+  const [testKind, setTestKind] = useState<TestEmailKind>('simple');
+  const [testNotice, setTestNotice] = useState<NoticeMessage>();
   const [busy, setBusy] = useState<'save' | 'test'>();
   const [notice, setNotice] = useState<NoticeMessage>();
 
@@ -100,12 +110,12 @@ function EmailForm({ initial, onStatus, onReady }: Props & { initial: EmailSetti
 
   const sendTest = async () => {
     setBusy('test');
-    setNotice(undefined);
+    setTestNotice(undefined);
     try {
-      const res = await settingsApi.testEmail(testTo.trim() || undefined);
-      setNotice({ kind: 'success', text: `Test email sent to ${res.to}. Check its inbox (and spam folder).` });
+      const res = await settingsApi.testEmail(testKind, testTo.trim() || undefined);
+      setTestNotice({ kind: 'success', text: `Test email sent to ${res.to}. Check its inbox (and spam folder).` });
     } catch (err) {
-      setNotice({ kind: 'error', text: (err as Error).message });
+      setTestNotice({ kind: 'error', text: (err as Error).message });
     } finally {
       setBusy(undefined);
     }
@@ -196,24 +206,40 @@ function EmailForm({ initial, onStatus, onReady }: Props & { initial: EmailSetti
         </div>
       </form>
 
-      {current.source === 'admin' && current.hasPassword && !current.passwordUnreadable ? (
-        <div className="settings-test">
-          <h3>Send a test email</h3>
-          <div className="toolbar" style={{ marginBottom: 0 }}>
-            <input
-              className="input grow"
-              type="email"
-              placeholder={user?.email ?? 'Recipient'}
-              aria-label="Test recipient"
-              value={testTo}
-              onChange={(e) => setTestTo(e.target.value)}
-            />
-            <button className="btn btn-secondary" type="button" onClick={sendTest} disabled={!!busy}>
-              {busy === 'test' ? 'Sending…' : 'Send test email'}
-            </button>
-          </div>
-        </div>
-      ) : null}
+      <div className="settings-test">
+        <h3>Send a test email</h3>
+        {current.configured ? (
+          <>
+            <Notice notice={testNotice} />
+            <div className="toolbar" style={{ marginBottom: 0 }}>
+              <select className="select" aria-label="Which email" value={testKind} onChange={(e) => setTestKind(e.target.value as TestEmailKind)}>
+                {TEST_KINDS.map((k) => (
+                  <option key={k.value} value={k.value}>
+                    {k.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                className="input grow"
+                type="email"
+                placeholder={user?.email ?? 'Recipient'}
+                aria-label="Test recipient"
+                value={testTo}
+                onChange={(e) => setTestTo(e.target.value)}
+              />
+              <button className="btn btn-secondary" type="button" onClick={sendTest} disabled={!!busy}>
+                {busy === 'test' ? 'Sending…' : 'Send test email'}
+              </button>
+            </div>
+            <p className="field-help">
+              {TEST_KINDS.find((k) => k.value === testKind)!.help}
+              {testKind === 'simple' ? '' : ' The details are made up, it’s marked [TEST], and it only goes to this address.'} Uses the saved account, not unsaved changes above.
+            </p>
+          </>
+        ) : (
+          <p className="field-help">Save an email account above first.</p>
+        )}
+      </div>
     </SettingsSection>
   );
 }

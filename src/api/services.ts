@@ -156,7 +156,7 @@ export const brokerageApi = {
     }
     return request<Withdrawal>(endpoints.withdraw(leadId), { method: 'POST', body: form });
   },
-  /** Only until Ambuja Neotia acknowledges it. */
+  /** Only until Ambuja Neotia approves it. */
   async cancelWithdrawal(id: number): Promise<Withdrawal> {
     if (env.useMock) return mock.cancelWithdrawal(id);
     return request<Withdrawal>(endpoints.cancelWithdrawal(id), { method: 'POST' });

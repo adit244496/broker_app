@@ -25,7 +25,7 @@ def upload(client, field, data=PDF, filename="doc.pdf"):
 
 
 def hod(client, admin):
-    client.post("/admin/settings/sales-managers", json={"name": "Rina Sen", "email": "rina@ambujaneotia.com", "password": "rina-password"}, headers=admin)
+    client.post("/admin/settings/sales-managers", json={"name": "Rina Sen", "email": "rina@ambujaneotia.com", "password": "rina-password", "role": "head"}, headers=admin)
     return bearer(client.post("/admin/auth/login", json={"email": "rina@ambujaneotia.com", "password": "rina-password"}).json()["token"])
 
 

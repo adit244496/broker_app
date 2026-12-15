@@ -13,7 +13,7 @@ const name = (r: LeadRequest) => `${r.firstName ?? ''} ${r.lastName}`.trim();
 
 /**
  * Every lead brokers submitted that nobody has approved or rejected yet (admins and the project's
- * sales managers, here or from their email). Approving creates it in Salesforce. A customer
+ * HODs and sales managers, here or from their email). Approving creates it in Salesforce. A customer
  * submitted more than once is one entry, to pick which lead stays. Hidden when nothing is waiting.
  */
 export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
@@ -118,7 +118,7 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
     <Card
       className="lead-requests"
       title={`Leads waiting for approval${rows.length ? ` (${rows.length})` : ''}`}
-      note="New leads only go to Salesforce once an admin or a sales manager of the project approves them."
+      note="New leads only go to Salesforce once an admin, or an HOD or sales manager of the project, approves them."
     >
       {notice ? (
         <div className={`alert alert-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>
@@ -129,7 +129,7 @@ export function LeadRequestsCard({ onDecided }: { onDecided: () => void }) {
         const inGroup = group.find((r) => r.id === rejecting);
         return (
           <div key={key(group[0]!)}>
-            <DuplicateGroup requests={group} manager={user?.role === 'sales_manager'} busy={!!busy} onSettle={(s) => settle(group, s)} onReject={startReject} />
+            <DuplicateGroup requests={group} manager={(user?.role ?? 'admin') !== 'admin'} busy={!!busy} onSettle={(s) => settle(group, s)} onReject={startReject} />
             {inGroup ? rejectForm(inGroup) : null}
           </div>
         );

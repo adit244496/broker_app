@@ -6,7 +6,7 @@ import { formatDate, formatRupees } from '@/utils/format';
 import { Button, Card, Pill } from './ui';
 
 const STATUS: Record<BrokerageStatus, { label: string; fg: string; bg: string }> = {
-  on_hold: { label: 'Part on hold', fg: colors.accentText, bg: colors.accentSoft },
+  on_hold: { label: 'First part ready', fg: colors.accentText, bg: colors.accentSoft },
   released: { label: 'Fully withdrawable', fg: '#15803D', bg: '#DCFCE7' },
   awaiting_amount: { label: 'Being worked out', fg: colors.textMuted, bg: colors.bg },
   awaiting_rate: { label: 'Being worked out', fg: colors.textMuted, bg: colors.bg },
@@ -18,7 +18,7 @@ export function BrokerageStatusPill({ status }: { status: BrokerageStatus }) {
   return <Pill text={s.label} color={s.fg} bg={s.bg} />;
 }
 
-/** What the broker reads under the amounts: why some is held, or why nothing shows yet. */
+/** What the broker reads under the amounts: when the rest opens, or why nothing shows yet. */
 function explain(b: Brokerage) {
   switch (b.status) {
     case 'awaiting_amount':
@@ -26,9 +26,13 @@ function explain(b: Brokerage) {
     case 'awaiting_rate':
       return 'Your brokerage shows here once Ambuja Neotia sets the brokerage for this project.';
     case 'on_hold':
-      return `You can withdraw ${b.withdrawablePercent}% now. The rest is on hold until Ambuja Neotia releases it.`;
+      return `You can withdraw ${b.withdrawablePercent}% first. Once that has been paid to you, you can request the remaining ${formatRupees(b.onHold)}.`;
     case 'released':
-      return b.holdReleasedAt ? `Hold released on ${formatDate(b.holdReleasedAt)}. You can withdraw it all.` : 'You can withdraw it all.';
+      return b.balance && !b.balance.available
+        ? b.balance.requested
+          ? 'You have requested all of it.'
+          : 'All of it has been paid to you.'
+        : 'You can withdraw all that’s left.';
     case 'cancelled':
       return 'This booking was cancelled, so no more brokerage can be withdrawn on it.';
   }
@@ -45,12 +49,13 @@ function Row({ label, value, strong, tint }: { label: string; value: string; str
 
 const REQUEST: Record<WithdrawalStatus, { label: string; fg: string; bg: string }> = {
   requested: { label: 'Requested', fg: colors.accentText, bg: colors.accentSoft },
-  acknowledged: { label: 'Being processed', fg: '#2F6C9C', bg: '#E6F0F8' },
+  acknowledged: { label: 'Approved', fg: '#2F6C9C', bg: '#E6F0F8' },
   paid: { label: 'Paid', fg: '#15803D', bg: '#DCFCE7' },
   cancelled: { label: 'Cancelled', fg: colors.textMuted, bg: colors.bg },
+  rejected: { label: 'Rejected', fg: '#B91C1C', bg: '#FEE2E2' },
 };
 
-/** A booking's withdrawal requests, newest first. A request can be cancelled until it's acknowledged. */
+/** A booking's withdrawal requests, newest first. A request can be cancelled until it's approved. */
 function Requests({ items, onCancel }: { items: Withdrawal[]; onCancel?: (w: Withdrawal) => void }) {
   return (
     <View style={styles.requests}>
@@ -61,10 +66,12 @@ function Requests({ items, onCancel }: { items: Withdrawal[]; onCancel?: (w: Wit
           w.status === 'paid'
             ? `Paid ${formatDate(w.paidAt ?? undefined)}${w.reference ? ` · Ref ${w.reference}` : ''}`
             : w.status === 'acknowledged'
-              ? `Acknowledged ${formatDate(w.acknowledgedAt ?? undefined)}`
+              ? `Approved ${formatDate(w.acknowledgedAt ?? undefined)}, payment on its way`
               : w.status === 'cancelled'
                 ? `Cancelled ${formatDate(w.cancelledAt ?? undefined)}`
-                : `Requested ${formatDate(w.createdAt)}`;
+                : w.status === 'rejected'
+                  ? `Rejected ${formatDate(w.rejectedAt ?? undefined)}`
+                  : `Requested ${formatDate(w.createdAt)}`;
         return (
           <View key={w.id} style={styles.request}>
             <View style={{ flex: 1 }}>
@@ -73,6 +80,7 @@ function Requests({ items, onCancel }: { items: Withdrawal[]; onCancel?: (w: Wit
                 {when}
                 {w.billName ? ' · bill attached' : ''}
               </Text>
+              {w.status === 'rejected' && w.rejectReason ? <Text style={styles.reason}>Reason: {w.rejectReason}</Text> : null}
             </View>
             <View style={{ alignItems: 'flex-end', gap: 4 }}>
               <Pill text={st.label} color={st.fg} bg={st.bg} />
@@ -124,7 +132,7 @@ export function BrokerageDetail({
         <>
           <Row label={`Brokerage (${b.brokeragePercent}%)`} value={formatRupees(b.brokerage)} strong />
           <Row label="Withdrawable" value={formatRupees(b.withdrawable)} tint={b.withdrawable ? '#15803D' : undefined} />
-          {b.status === 'on_hold' ? <Row label="On hold" value={formatRupees(b.onHold)} tint={colors.accentText} /> : null}
+          {b.status === 'on_hold' ? <Row label="Remaining part, after that" value={formatRupees(b.onHold)} tint={colors.accentText} /> : null}
           {bal && (bal.paid || bal.requested) ? (
             <>
               {bal.paid ? <Row label="Paid to you" value={formatRupees(bal.paid)} /> : null}
@@ -150,7 +158,7 @@ export function BrokerageSummaryCard({ summary, balance, onPress }: { summary: B
       onPress={onPress}
       style={({ pressed }) => [styles.summary, pressed && { opacity: 0.85 }]}
       accessibilityRole="button"
-      accessibilityLabel={`Brokerage: ${formatRupees(balance?.available ?? summary.withdrawable)} available to withdraw, ${formatRupees(summary.onHold)} on hold`}
+      accessibilityLabel={`Brokerage: ${formatRupees(balance?.available ?? summary.withdrawable)} available to withdraw, ${formatRupees(summary.onHold)} once the first part is paid`}
     >
       <View style={styles.summaryHead}>
         <View style={styles.walletIcon}>
@@ -178,7 +186,7 @@ export function BrokerageSummaryCard({ summary, balance, onPress }: { summary: B
           <Text style={styles.summarySmall}>{formatRupees(balance?.requested ?? 0)}</Text>
         </View>
         <View style={{ flex: 1 }}>
-          <Text style={styles.summaryLabel}>On hold</Text>
+          <Text style={styles.summaryLabel}>After first payment</Text>
           <Text style={styles.summarySmall}>{formatRupees(summary.onHold)}</Text>
         </View>
       </View>
@@ -221,5 +229,6 @@ const styles = StyleSheet.create({
   requestsTitle: { fontSize: 13, fontWeight: '700', color: colors.text },
   request: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   requestAmount: { fontSize: 14.5, fontWeight: '700', color: colors.text },
+  reason: { fontSize: 12.5, lineHeight: 18, color: colors.danger, marginTop: 2 },
   cancel: { fontSize: 12.5, fontWeight: '600', color: colors.danger },
 });

@@ -26,7 +26,7 @@ export const projectWithAccessFromApi = (r: SfRecord): ProjectWithAccess => ({
   access: { restricted: r.access?.restricted === true, brokerIds: r.access?.brokerIds ?? [] },
   media: projectMediaFromApi(r.media),
   salesManagers: r.salesManagers ?? [],
-  brokerage: r.brokerage ?? { brokeragePercent: null, withdrawablePercent: 90, holdPercent: 10 },
+  brokerage: r.brokerage ?? undefined,
 });
 
 export const brokerFromSf = (r: SfRecord): Broker => ({

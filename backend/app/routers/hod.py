@@ -1,5 +1,5 @@
 """
-The pages behind the Approve/Deny buttons in the registration email sales managers and admins get. Opening a link only shows
+The pages behind the Approve/Deny buttons in the registration email HODs and admins get. Opening a link only shows
 the registration; the decision needs a click on the page, so mail scanners that open links don't
 approve anyone.
 """
@@ -13,11 +13,12 @@ from fastapi.responses import HTMLResponse, Response
 from app import account_form, broker_documents, registrations
 from app.db import as_utc, utcnow
 from app.deps import Db, Salesforce
-from app.models import ADMIN, SALES_MANAGER, AdminUser, ReviewLink
+from app.models import ADMIN, HEAD, AdminUser, ReviewLink
 from app.notify import PushSender, get_push
 from app.rera import application_waiting
 from app.reviews import RERA_NOTE, NotPending, decide, find_link, get_record, last_decision
 from app.salesforce.base import PENDING
+from app.security import TEST_TOKEN
 
 router = APIRouter(tags=["Broker registration review"])  # mounted at /broker-review
 
@@ -44,10 +45,20 @@ def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
     return HTMLResponse(html, status_code=status, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
+def _test_page(token: str) -> HTMLResponse | None:
+    """What the buttons of a test email open."""
+    if token != TEST_TOKEN:
+        return None
+    return _page("Test email", '<h1 class="ok">The link works</h1><p>This button is from a test email. In a real one, the details and your decision '
+                 "would be here.</p>")
+
+
 def _usable(db: Db, token: str) -> tuple[ReviewLink, AdminUser] | HTMLResponse:
+    if test := _test_page(token):
+        return test
     link = find_link(db, token)
-    hod = db.get(AdminUser, link.hod_id) if link else None  # the reviewer: a sales manager or an admin
-    if not link or not hod or hod.role not in (SALES_MANAGER, ADMIN) or not hod.is_active:
+    hod = db.get(AdminUser, link.hod_id) if link else None  # the reviewer: an HOD or an admin
+    if not link or not hod or hod.role not in (HEAD, ADMIN) or not hod.is_active:
         return _page("Link not valid", "<h1>This link isn't valid</h1><p>Please use the buttons in the latest email.</p>", 404)
     if link.used_at is None and as_utc(link.expires_at) <= utcnow():
         return _page(
@@ -96,7 +107,7 @@ def review_page(db: Db, sf: Salesforce, token: Annotated[str, Query(max_length=1
     rera_note = f'<p class="bad"><strong>{escape(RERA_NOTE)}</strong></p>' if application_waiting(reg) else ""
     body = f"""
 <h1>Broker registration</h1>
-<p>Hello {escape(hod.name)}, please review this Channel Partner registration. A sales manager or an admin can approve it; approving creates the broker's account in Salesforce.</p>
+<p>Hello {escape(hod.name)}, please review this Channel Partner registration. An HOD or an admin can approve it; approving creates the broker's account in Salesforce.</p>
 {rera_note}
 <table>{cells}</table>
 {doc_table}
@@ -146,7 +157,7 @@ def submit_review(
     reason = reason.strip()
     if not approve and len(reason) < 3:
         return _page("Reason needed", '<h1>Please give a reason</h1><p>Go back and enter why the registration is denied.</p>', 422)
-    via = "admin email" if hod.role == ADMIN else "sales manager email"
+    via = "admin email" if hod.role == ADMIN else "HOD email"
     try:
         partner = decide(db, sf, push, link.sf_account_id, approve, actor=hod, reason=reason or None, via=via)
     except NotPending:

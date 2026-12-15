@@ -410,6 +410,7 @@ td .sub { display: block; color: var(--text-muted); font-size: 12px; font-weight
 .people-name { flex: 1 1 200px; min-width: 0; }
 .people-name strong, .people-name small { display: block; overflow-wrap: anywhere; }
 .people-name small { margin-top: 2px; color: var(--text-muted); font-size: 12.5px; }
+.people-row .select { width: auto; padding-block: 6px; }
 .people-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .people-password { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .people-password .input { flex: 1 1 200px; width: auto; }
@@ -760,3 +761,5 @@ td.lead-no { padding-top: 14px; font-family: ui-monospace, SFMono-Regular, Conso
 .picker-none { padding: 8px; color: var(--text-muted); font-size: 13px; }
 .picker-foot { display: flex; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border-soft); }
 @media (max-width: 640px) { .picker-pop { right: auto; left: 0; } }
+.settings-test .alert { margin: 0 0 12px; }
+.settings-test .field-help { margin-top: 8px; }

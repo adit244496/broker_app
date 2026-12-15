@@ -18,7 +18,7 @@ function parseRupees(text: string) {
   return n > 0 ? n : undefined;
 }
 
-/** Ask to be paid brokerage on one booking, up to what it has left. Ambuja Neotia acknowledges it, then pays it. */
+/** Ask to be paid brokerage on one booking, up to what it has left. Ambuja Neotia approves or rejects it, then pays it. */
 export default function WithdrawScreen() {
   const { leadId } = useLocalSearchParams<{ leadId: string }>();
   const router = useRouter();
@@ -44,7 +44,7 @@ export default function WithdrawScreen() {
     setError(undefined);
     try {
       await brokerageApi.withdraw(leadId, String(value), note, bill);
-      Alert.alert('Request sent', `Your request for ${formatRupees(value)} on ${customer}'s booking has been sent. You'll be notified when it's processed and paid.`);
+      Alert.alert('Request sent', `Your request for ${formatRupees(value)} on ${customer}'s booking has been sent. You'll be notified when it's approved and paid.`);
       router.back();
     } catch (e) {
       setError((e as Error).message);
@@ -67,7 +67,10 @@ export default function WithdrawScreen() {
         </Card>
 
         {!b || left <= 0 ? (
-          <Text style={styles.meta}>There’s nothing to withdraw on this booking right now.</Text>
+          <Text style={styles.meta}>
+            There’s nothing to withdraw on this booking right now.
+            {b?.status === 'on_hold' ? ` The remaining ${formatRupees(b.onHold)} opens once the first part has been paid to you.` : ''}
+          </Text>
         ) : (
           <>
             <FormField
@@ -96,7 +99,8 @@ export default function WithdrawScreen() {
             {error ? <Text style={styles.error}>{error}</Text> : null}
             <Button title="Send request" icon="send" loading={busy} disabled={value == null || tooMuch} onPress={submit} />
             <Text style={[styles.meta, { marginTop: spacing.md }]}>
-              Ambuja Neotia acknowledges your request, transfers the money, then marks it paid. You can cancel it until it’s acknowledged.
+              Ambuja Neotia approves your request, transfers the money, then marks it paid. You can cancel it until it’s approved.
+              {b.status === 'on_hold' ? ` Once the first part (${formatRupees(b.withdrawable)}) has been paid, you can request the remaining ${formatRupees(b.onHold)}.` : ''}
             </Text>
           </>
         )}

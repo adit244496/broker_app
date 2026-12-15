@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import as_utc, get_db, utcnow
-from app.models import ADMIN, SALES_MANAGER, AdminUser, AuthSession, PartnerRecord
+from app.models import ADMIN, SALES_MANAGER, STAFF, AdminUser, AuthSession, PartnerRecord
 from app.salesforce import get_salesforce
 from app.salesforce.base import ACTIVE, SalesforceGateway
 from app.security import hash_token
@@ -55,16 +55,25 @@ def current_admin(db: Db, authorization: Annotated[str | None, Header()] = None)
 
 
 def current_reviewer(db: Db, authorization: Annotated[str | None, Header()] = None) -> AdminContext:
-    """A portal session of an admin or a sales manager (a sales manager's is limited to their projects: app/sales_managers.py)."""
+    """A portal session of any staff. HODs and sales managers are limited to their projects: app/sales_managers.py."""
     s = _session_for(db, authorization, "admin")
     user = db.get(AdminUser, s.admin_id)
-    if not user or not user.is_active or user.role not in (ADMIN, SALES_MANAGER):
+    if not user or not user.is_active or user.role not in STAFF:
         raise HTTPException(401, "Your session has expired. Please log in again.")
     return AdminContext(session=s, admin=user)
 
 
+def current_head(ctx: Annotated[AdminContext, Depends(current_reviewer)]) -> AdminContext:
+    """An admin or an HOD. 403 for sales managers, who only decide leads and upload project content."""
+    if ctx.admin.role == SALES_MANAGER:
+        raise HTTPException(403, "Only an HOD or an admin can do this.")
+    return ctx
+
+
 Broker = Annotated[BrokerContext, Depends(current_broker)]
-# Admin-only endpoints. Sales manager sessions are refused (401), like broker tokens.
+# Admin-only endpoints. HOD and sales manager sessions are refused (401), like broker tokens.
 Admin = Annotated[AdminContext, Depends(current_admin)]
-# Endpoints sales managers may use too. Each limits them to their projects.
+# Endpoints for admins and HODs. Each limits HODs to their projects.
+Head = Annotated[AdminContext, Depends(current_head)]
+# Endpoints sales managers may use too. Each limits HODs and sales managers to their projects.
 Reviewer = Annotated[AdminContext, Depends(current_reviewer)]

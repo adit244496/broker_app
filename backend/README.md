@@ -64,7 +64,7 @@ Errors are always `{ "message": "..." }`. Bearer tokens come from the login endp
 | broker | `GET /projects`, `GET /projects/{id}` | |
 | broker | `GET /brokerage` | `{ summary, records, balance, withdrawals }`: brokerage on the caller's bookings, each with its own `balance` (see "Brokerage"); `balance` = totals for the dashboard. `GET /enquiries/{id}` carries the lead's as `Brokerage`, with its `balance` and `withdrawals` |
 | broker | `POST /brokerage/{leadId}/withdrawals` | multipart `amount` (rupees, 2 decimals), `note?`, `file?` (bill: PDF/JPG/PNG ≤ 5 MB), `filename?`. One booking per request, up to its `balance.available` (422 otherwise) |
-| broker | `POST /brokerage/withdrawals/{id}/cancel` | until an admin acknowledges it (409 after) |
+| broker | `POST /brokerage/withdrawals/{id}/cancel` | until it's approved (409 after) |
 | public | `POST /admin/auth/login` | `{ email, password }` → `{ token, user }`; 5 failures lock for 15 min |
 | admin | `POST /admin/auth/logout` | |
 | admin | `GET /admin/overview?from=`, `GET /admin/brokers?status=&search=&from=`, `GET /admin/brokers/{id}` | metrics are computed here from Salesforce data |
@@ -75,12 +75,11 @@ Errors are always `{ "message": "..." }`. Bearer tokens come from the login endp
 | admin | `PUT /admin/projects/{id}/media/icon` or `/cover` (multipart `file`), `DELETE` the same | PNG/JPG/WebP checked by content; icon ≤ 1 MB, cover ≤ 5 MB. Served at `/media/<random>.png`. Audited |
 | admin | `PUT /admin/projects/{id}/videos` | `{ videos: [{ title, url }] }`, https links, up to 10; YouTube links get a thumbnail |
 | admin | `PUT /admin/projects/{id}/access` | `{ restricted, brokerIds }`. `restricted: false` = every broker (the default); `true` = only `brokerIds` (none = hidden from all). Audited |
-| admin, sales manager | `GET /admin/brokerage?status=all\|on_hold\|released\|pending\|cancelled&projectId=` | bookings with their brokerage; sales managers get their projects only |
-| admin, sales manager | `POST /admin/brokerage/{leadId}/release` | releases the held part (409 if nothing is held or the booking was cancelled); pushes "Brokerage released" to the broker. Audited |
-| admin, sales manager | `PUT /admin/projects/{id}/brokerage` | `{ brokeragePercent?, withdrawablePercent? }` (0–100, 2 decimals). Only admins send `brokeragePercent` (403 for sales managers). Audited |
-| admin | `GET /admin/withdrawals?status=open\|requested\|acknowledged\|paid\|cancelled\|all` | `{ waiting, records }`; `open` (default) = requested or acknowledged, oldest first; each with the booking's `booking` balance |
-| admin | `POST /admin/withdrawals/{id}/acknowledge`, `POST /admin/withdrawals/{id}/close` `{ reference? }` | acknowledge, then close as paid once transferred (409 out of order). Each pushes to the broker. Audited |
-| admin | `GET /admin/withdrawals/{id}/bill` | the attached bill |
+| admin, HOD | `GET /admin/brokerage?status=all\|on_hold\|released\|pending\|cancelled&projectId=` | bookings with their brokerage; HODs get their projects only |
+| admin, HOD | `PUT /admin/projects/{id}/brokerage` | `{ brokeragePercent?, withdrawablePercent? }` (0–100, 2 decimals). Audited |
+| admin, HOD | `GET /admin/withdrawals?status=open\|requested\|acknowledged\|paid\|rejected\|cancelled\|all` | `{ waiting, records }`; `open` (default) = requested, or approved (`acknowledged`) but not paid, oldest first; each with the booking's `booking` balance |
+| admin, HOD | `POST /admin/withdrawals/{id}/acknowledge`, `.../reject` `{ reason }`, `.../close` `{ reference? }` | approve, or reject until it's paid; close as paid once transferred (409 out of order). Closing returns `opened`: the rest of the booking's brokerage, if this payment made it withdrawable. Each pushes to the broker. Audited |
+| admin, HOD | `GET /admin/withdrawals/{id}/bill` | the attached bill |
 | Salesforce | `POST /webhooks/salesforce/partner-updated` | see below |
 | Salesforce | `POST /webhooks/salesforce/lead-updated` | a lead's status changed; see below |
 
@@ -218,7 +217,7 @@ leads whose Opportunity stage is Booked or Closed Won (Booking Cancelled doesn't
 **3. Leads.** Nothing a broker submits goes to Salesforce until it's approved (`app/lead_approvals.py`):
 
 1. `POST /enquiries` keeps the lead in our `lead_requests` table ("LRQ…" Id, shown to the broker as "Awaiting approval")
-   and emails every active admin and the project's sales managers (portal: Projects → Sales managers) all its details
+   and emails every active admin and the project's HODs and sales managers (portal: Projects → People) all its details
    with Approve/Reject links (`/lead-review`). Admins can also decide on the portal's Leads page. The first decision
    counts. Without working SMTP no emails go out, and only the portal works.
 2. **Duplicates** (same mobile number, any project or broker) are always accepted from the broker. The email, the review
@@ -239,10 +238,10 @@ leads whose Opportunity stage is Booked or Closed Won (Booking Cancelled doesn't
 
 ## Brokerage
 
-A broker earns brokerage on each booking: the project's **brokerage %** of the booking amount. Once booked, they can
-withdraw the project's **withdrawable %** of it (default 90%); the rest is **on hold** until an admin or one of the
-project's sales managers releases it (portal → Brokerage). Brokers request withdrawals in the app; the transfer itself is
-made outside it.
+A broker earns brokerage on each booking: the project's **brokerage %** of the booking amount. It's paid in two parts. Once
+booked, they can withdraw the first (the project's **withdrawable %**, default 90%); once that has been paid in full, the
+rest opens by itself (`brokerage.open_rest`; API status `on_hold` until then, `released` after). Brokers request withdrawals
+in the app and an admin or HOD approves or rejects each one; the transfer itself is made outside it.
 
 - **Terms per project** (portal → Projects → Brokerage): admins set the brokerage %; admins and the project's sales
   managers set the withdrawable %. Stored in `project_brokerage` (basis points).
@@ -253,14 +252,15 @@ made outside it.
 - **Booked** = Opportunity stage Booked or Closed Won. **Booking Cancelled** stage: nothing more is withdrawable (shown
   as cancelled); any amount already paid is recovered outside the app. Leads booked before this existed get their
   booking the next time the broker's leads refresh.
-- **Withdrawals** (portal → Withdrawals, admins only): a broker asks to be paid the brokerage on **one booking** at a
-  time (never pooled across bookings), up to what that booking has left: its withdrawable amount minus its requests
-  not cancelled. A bill (PDF or photo) is optional. An admin **acknowledges** the request, transfers the money outside
-  the app, then **closes** it as paid with the transfer reference; the broker is notified each time and can cancel
-  only before it's acknowledged. Stored in `withdrawals` (paise; the bill in the database, like registration
-  documents). The dashboard shows totals across bookings.
+- **Withdrawals** (portal → Withdrawals, admins and the project's HODs): a broker asks to be paid the brokerage on **one
+  booking** at a time (never pooled across bookings), up to what that booking has left: its withdrawable amount minus its
+  requests not cancelled or rejected. A bill (PDF or photo) is optional. An admin or HOD **approves** the request
+  (`acknowledged` in the API and database) or **rejects** it with a reason the broker sees (they can ask again), there or
+  from the email's buttons (`/withdrawal-review`). Once the money is transferred outside the app they **close** it as paid
+  with the transfer reference. The broker is notified each time and can cancel only before it's approved. Stored in
+  `withdrawals` (paise; the bill in the database, like registration documents). The dashboard shows totals across bookings.
 - Amounts are worked out in paise: brokerage = amount × % rounded to the paisa; withdrawable = brokerage × withdrawable
-  % rounded; on hold = the rest.
+  % rounded; the second part = the rest.
 
 ## Lead form
 
@@ -327,7 +327,7 @@ in Salesforce's endpoint (ask the Salesforce team for its JSON key) before it's 
 ## Registration and approval
 
 A registration from the app is stored in our database (`registrations` table, Id `REG…`) as Pending Approval.
-Nothing goes to Salesforce until a sales manager or admin approves it. Approval POSTs the Channel Partner account to
+Nothing goes to Salesforce until an HOD or admin approves it. Approval POSTs the Channel Partner account to
 `SALESFORCE_BROKER_ACCOUNTS_ENDPOINT` (`/services/apexrest/v1/broker-accounts`) with the account form's fields under
 their endpoint keys (accountName, cpMobile (10 digits), cpEmail, reraNo, countryCode, phone, pan, gstin, cpAddress by
 default; billing and shipping addresses aren't accepted by Salesforce, so they aren't collected), recordTypeId = the
@@ -346,7 +346,7 @@ created in Salesforce as Pending Approval before this change are still approved 
 
 A broker gives their **RERA number**, or the **RERA application number** while RERA hasn't approved them yet (`app/rera.py`;
 switch the field off in the account form to insist on the number). With only an application number they can be approved
-and log in, but `GET /lead-form` and `POST /enquiries` answer 403 until a sales manager or admin records the RERA number on the
+and log in, but `GET /lead-form` and `POST /enquiries` answer 403 until an HOD or admin records the RERA number on the
 portal's Approvals page (`GET /admin/rera-pending`, `POST /admin/brokers/{id}/rera`). Salesforce has no endpoint to update an
 account, so the number must be entered there by hand.
 
@@ -356,28 +356,53 @@ the returned token in the registration. Files are kept in the database (`broker_
 folder; only reviewers open them, in the portal (`GET /admin/documents/{id}`) or from their approval email while the
 registration is undecided (`GET /broker-review/document`). Files never submitted are deleted after a day.
 
-## Sales managers
+## HODs and sales managers
 
-Sales managers (formerly called HODs; role `hod` in the database) run one or more projects, and a project can have several
-(`app/sales_managers.py`). Admins add them in **Settings → Sales managers** (name, email, projects, and optionally a portal
-password), or pick them per project in **Projects → Sales managers**. The former email-only contacts of a project are
-converted to sales managers when the server starts or `init-db` runs.
+Both run one or more projects, and a project can have several of each (`app/sales_managers.py`). Admins add them in
+**Settings → HODs & sales managers** (name, email, role, projects, and optionally a portal password), and can switch
+someone's role there (`PUT /admin/settings/sales-managers/{id}/role` `{ role: "sales_manager" | "head" }`; they're signed
+out and keep their projects). The former email-only contacts of a project are converted to sales managers when the server
+starts or `init-db` runs.
 
-- **Emails:** every new broker registration, and the new leads of their projects, with Approve and Deny buttons.
-- **Portal** (with a password): Overview, Brokers, Approvals, Leads and Projects, like an admin, but only with the leads of
-  their projects and the brokers who have leads there. Registrations, and brokers waiting for a RERA number, aren't tied to a
-  project: every sales manager sees those. Settings, who can see a project and who runs it stay with the admins.
+| For their projects | Sales manager | HOD | Admin (all projects) |
+|---|---|---|---|
+| Dashboard, leads, brokers with leads there | yes | yes | yes |
+| Approve or reject leads | yes | yes | yes |
+| Upload project content, look and links | yes | yes | yes |
+| Broker registrations and RERA numbers (not tied to a project: every HOD gets all) | no (emailed) | yes | yes |
+| Brokerage: see it, set the terms | no | yes | yes |
+| Withdrawals: approve, reject, close as paid | no (emailed) | yes | yes |
+| Who sees the project | no | yes | yes |
+| Who runs the project | no | its sales managers | yes |
+| Settings, people and roles | no | no | yes |
+
+The backend enforces this: `Reviewer`, `Head` and `Admin` in `app/deps.py`. In the database (`admin_users.role`) an HOD is
+`head` and a sales manager is **`hod`**, the value from when sales managers were called HODs. Everyone who had that role
+before the two were split is a sales manager until an admin makes them an HOD.
+
+- **Emails** (`app/reviews.py`, `app/lead_approvals.py`, `app/staff_emails.py`). "Everyone" = the admins and the project's
+  HODs and sales managers. Those who can't decide get the same email without the buttons.
+
+  | When | Sent to | Attached | Buttons for |
+  |---|---|---|---|
+  | A broker registers | admins, every HOD, every sales manager (no project yet) | the documents uploaded | admins, HODs |
+  | A lead is submitted | everyone | nothing: the lead form has no file field | everyone |
+  | A lead is booked (Booked or Closed Won), once per booking | everyone; the brokerage only to admins and HODs | nothing | nobody |
+  | A broker claims brokerage | everyone | the bill | admins, HODs |
+
+  Attachments stop at 15 MB per email, and a mail server that refuses them gets the email without them; the files can
+  always be opened from the links and the portal.
 - **Project content** (`app/project_content.py`, `/admin/projects/{id}/content`): schemes (text and/or a file, optional last
   day), photos, documents (PDF, Office, images) and videos (MP4/MOV up to 50 MB, or a YouTube link). Brokers see them in the
   app's project page. Files go to `MEDIA_DIR` under unguessable public names, as brokers share them with customers. nginx
   needs `client_max_body_size 60m`.
 
-Admins set or reset a sales manager's password (`PUT /admin/settings/sales-managers/{id}/password`), and any portal user
+Admins set or reset their password (`PUT /admin/settings/sales-managers/{id}/password`), and any portal user
 changes their own (`POST /admin/auth/password`, current password required, 8+ characters); both sign the user out elsewhere.
 
-When a broker registers, every sales manager and every active admin is emailed the details with **Approve** and **Deny**
-buttons. Either can decide, there or in the portal, and the first decision counts: approving creates the account in
-Salesforce, and after a rejection nothing reaches Salesforce. New leads work the same way, for the project's sales managers. A button opens
+When a broker registers, every HOD and every active admin is emailed the details with **Approve** and **Deny**
+buttons (sales managers get a copy without them). Either can decide, there or in the portal, and the first decision counts: approving creates the account in
+Salesforce, and after a rejection nothing reaches Salesforce. New leads work the same way, for the project's HODs and sales managers. A button opens
 `GET /broker-review/review` (shows the registration only; mail scanners that open links decide nothing); the reviewer confirms
 on that page (`POST /broker-review/review`, a reason is required to deny). Every decision is audited and retires the open links
 for that registration. Links are single-use, stored only as hashes, and expire after `REVIEW_LINK_DAYS` (7). Links use
@@ -388,7 +413,7 @@ for that registration. Links are single-use, stored only as hashes, and expire a
 - `ENVIRONMENT=production` refuses to start without a strong `SECRET_KEY`, `SALESFORCE_MODE=live` and a
   webhook secret. `/docs` is off in production.
 - **Email:** an admin sets the sending account in the portal (**Settings → Email**: email + app password, with
-  Gmail / Microsoft 365 presets and a test button). The app password is stored encrypted with a key derived
+  Gmail / Microsoft 365 presets and a test button, which can also send samples of the notification emails: `app/sample_emails.py`). The app password is stored encrypted with a key derived
   from `SECRET_KEY` (changing that key means entering it again). Without a saved account the `SMTP_*` values in
   `.env` are used; in production with neither, login codes are refused rather than logged. Use a mailbox on the
   company domain and make sure SPF/DKIM cover it, or codes land in spam.

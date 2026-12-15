@@ -24,7 +24,7 @@ export const sessionStore = {
       const raw = sessionStorage.getItem(SESSION_KEY);
       if (!raw) return undefined;
       const session = JSON.parse(raw) as AdminSession;
-      // Signed in before sales managers got their new name.
+      // Signed in before sales managers got their new name ('hod' is still their database role; HODs are 'head').
       if ((session.user.role as string) === 'hod') session.user.role = 'sales_manager';
       currentToken = session.token;
       return session;

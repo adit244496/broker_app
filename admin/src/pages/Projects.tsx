@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { brokerApi, projectApi } from '@/api/services';
+import { projectApi } from '@/api/services';
 import { useAuth } from '@/auth';
 import { BrokerStatusBadge, Card, EmptyState, ErrorState, Loading, PageHeader } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
@@ -37,10 +37,11 @@ const PICKABLE = new Set(['Active', 'Approved']);
 
 export function ProjectsPage() {
   const { user } = useAuth();
-  // Sales managers get their own projects, and only change the content.
-  const isAdmin = user?.role !== 'sales_manager';
+  const isAdmin = (user?.role ?? 'admin') === 'admin';
+  // HODs and sales managers get their own projects; sales managers only change the content.
+  const canRun = user?.role !== 'sales_manager';
   const projects = useAsync(() => projectApi.listWithAccess());
-  const brokers = useAsync(() => (isAdmin ? brokerApi.list() : Promise.resolve([])));
+  const brokers = useAsync(() => (canRun ? projectApi.brokerOptions() : Promise.resolve([])));
   const [saved, setSaved] = useState<Record<string, ProjectAccess>>({});
   const [savedMedia, setSavedMedia] = useState<Record<string, ProjectMedia>>({});
   const [savedManagers, setSavedManagers] = useState<Record<string, ProjectManager[]>>({});
@@ -74,7 +75,9 @@ export function ProjectsPage() {
         subtitle={
           isAdmin
             ? 'Who sees each project, who runs it, its brokerage, and what brokers find in the app: schemes, photos, documents and videos. Projects come from Salesforce; only the ones it makes available to the app are listed.'
-            : 'Your projects. Upload schemes, photos, documents and videos, and brokers see them in the app straight away. You can also set how much brokerage brokers withdraw once a booking is confirmed.'
+            : canRun
+              ? 'Your projects: who sees each one, its sales managers, its brokerage, and what brokers find in the app: schemes, photos, documents and videos.'
+              : 'Your projects. Upload schemes, photos, documents and videos, and brokers see them in the app straight away.'
         }
       />
 
@@ -117,18 +120,18 @@ export function ProjectsPage() {
         />
       ) : null}
 
-      {brokerageProject ? (
+      {brokerageProject?.brokerage ? (
         <ProjectBrokerageEditor
           key={brokerageProject.id}
           project={brokerageProject}
-          isAdmin={isAdmin}
+          terms={brokerageProject.brokerage}
           onCancel={() => setEditing(undefined)}
           onSaved={(terms) => {
             setSavedBrokerage((b) => ({ ...b, [brokerageProject.id]: terms }));
             setEditing(undefined);
             setNotice({
               kind: 'success',
-              text: `${brokerageProject.name}: brokerage ${brokerageLabel(terms)}, ${terms.withdrawablePercent}% withdrawable once booked and ${terms.holdPercent}% on hold, for bookings from now on.`,
+              text: `${brokerageProject.name}: brokerage ${brokerageLabel(terms)}, ${terms.withdrawablePercent}% withdrawable once booked and ${terms.holdPercent}% once that's paid, for bookings from now on.`,
             });
           }}
         />
@@ -167,8 +170,8 @@ export function ProjectsPage() {
                   <th>Project</th>
                   <th>Look &amp; media</th>
                   <th>Visible to</th>
-                  <th>Sales managers</th>
-                  <th>Brokerage</th>
+                  <th>Run by</th>
+                  {canRun ? <th>Brokerage</th> : null}
                   <th />
                 </tr>
               </thead>
@@ -191,23 +194,25 @@ export function ProjectsPage() {
                       <AccessBadge access={p.access} />
                     </td>
                     <td>
-                      {p.salesManagers.length ? p.salesManagers.map((m) => m.name).join(', ') : <span className="danger-text">None</span>}
+                      {p.salesManagers.length ? p.salesManagers.map((m) => (m.role === 'head' ? `${m.name} (HOD)` : m.name)).join(', ') : <span className="danger-text">None</span>}
                     </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="link-button"
-                        style={{ fontSize: 14 }}
-                        disabled={editing === `brokerage:${p.id}`}
-                        onClick={() => open('brokerage', p.id)}
-                        title="Change the brokerage"
-                      >
-                        {p.brokerage.brokeragePercent == null ? <span className="danger-text">Not set</span> : `${p.brokerage.brokeragePercent}%`}
-                      </button>
-                      <span className="sub">
-                        {p.brokerage.withdrawablePercent}% now · {p.brokerage.holdPercent}% held
-                      </span>
-                    </td>
+                    {p.brokerage ? (
+                      <td>
+                        <button
+                          type="button"
+                          className="link-button"
+                          style={{ fontSize: 14 }}
+                          disabled={editing === `brokerage:${p.id}`}
+                          onClick={() => open('brokerage', p.id)}
+                          title="Change the brokerage"
+                        >
+                          {p.brokerage.brokeragePercent == null ? <span className="danger-text">Not set</span> : `${p.brokerage.brokeragePercent}%`}
+                        </button>
+                        <span className="sub">
+                          {p.brokerage.withdrawablePercent}% first · {p.brokerage.holdPercent}% after
+                        </span>
+                      </td>
+                    ) : null}
                     <td className="num">
                       <div className="row-actions project-actions">
                         <button className="btn btn-primary btn-small" disabled={editing === `content:${p.id}`} onClick={() => open('content', p.id)}>
@@ -216,13 +221,13 @@ export function ProjectsPage() {
                         <button className="btn btn-secondary btn-small" disabled={editing === `media:${p.id}`} onClick={() => open('media', p.id)}>
                           Look &amp; links
                         </button>
-                        {isAdmin ? (
+                        {canRun ? (
                           <>
                             <button className="btn btn-secondary btn-small" disabled={editing === `access:${p.id}`} onClick={() => open('access', p.id)}>
                               Visibility
                             </button>
                             <button className="btn btn-secondary btn-small" disabled={editing === `managers:${p.id}`} onClick={() => open('managers', p.id)}>
-                              Sales managers
+                              People
                             </button>
                           </>
                         ) : null}
@@ -236,7 +241,7 @@ export function ProjectsPage() {
         ) : (
           <EmptyState
             title={isAdmin ? 'No projects in the app yet' : 'No projects assigned to you yet'}
-            message={!isAdmin ? 'Ask an admin to add you to your projects under Settings → Sales managers.' : "Salesforce isn't making any project available to the broker app. Ask the Salesforce team to mark the projects brokers should see."}
+            message={!isAdmin ? 'Ask an admin to add you to your projects under Settings → HODs & sales managers.' : "Salesforce isn't making any project available to the broker app. Ask the Salesforce team to mark the projects brokers should see."}
           />
         )}
       </Card>

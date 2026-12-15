@@ -273,10 +273,12 @@ def register(
         raise HTTPException(422, str(e)) from None
     db.flush()
     partner = registrations.as_partner(reg)
-    # Every sales manager and admin gets Approve/Deny links, emailed after the response so the broker isn't kept waiting.
+    # Admins and HODs get Approve/Deny links, sales managers a copy to read, all with the documents attached. Emailed
+    # after the response so the broker isn't kept waiting.
     review_emails = create_review_links(db, partner, broker_documents.for_review(db, reg, form))
+    files = broker_documents.attachments(db, reg, form)
     db.commit()
-    tasks.add_task(send_review_emails, mailer, partner, review_emails, account_form.display_rows(form, partner))
+    tasks.add_task(send_review_emails, mailer, partner, review_emails, account_form.display_rows(form, partner), files)
     return {"id": reg.id, "status": reg.status}
 
 

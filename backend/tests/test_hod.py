@@ -1,4 +1,4 @@
-"""Sales managers and admins are both emailed new registrations; either one approves or denies them."""
+"""HODs and admins are both emailed new registrations; either one approves or denies them. Sales managers only get a copy."""
 
 import re
 from datetime import timedelta
@@ -16,14 +16,14 @@ BROKER = {
 }
 
 
-def add_hod(client, admin, name="Rina Sen", email="rina.sen@ambujaneotia.com"):
-    res = client.post("/admin/settings/sales-managers", json={"name": name, "email": email}, headers=admin)
+def add_hod(client, admin, name="Rina Sen", email="rina.sen@ambujaneotia.com", role="head"):
+    res = client.post("/admin/settings/sales-managers", json={"name": name, "email": email, "role": role}, headers=admin)
     assert res.status_code == 201, res.text
     return res.json()
 
 
 def review_emails(mail):
-    """The sales managers' emails; admins get the same one (admin_emails)."""
+    """The HODs' emails; admins get the same one (admin_emails)."""
     return [m for m in mail.sent if m["subject"].startswith("New broker registration") and m["to"] != ADMIN_EMAIL]
 
 
@@ -63,6 +63,22 @@ def test_every_hod_is_emailed_with_approve_and_deny_links(client, mail):
         assert token_of(sent[0]) not in {link.token_hash for link in db.query(ReviewLink)}
 
 
+def test_sales_managers_cannot_decide_registrations(client, mail):
+    admin = bearer(admin_token(client))
+    hod = add_hod(client, admin)
+    register(client, mail)
+    token = token_of(review_emails(mail)[0])
+    # An HOD made sales manager: the links already emailed to them stop working.
+    res = client.put(f"/admin/settings/sales-managers/{hod['id']}/role", json={"role": "sales_manager"}, headers=admin)
+    assert res.json()["role"] == "sales_manager"
+    assert client.post("/hod/review", data={"token": token, "decision": "approve"}).status_code == 404
+    mail.sent.clear()
+    other = {**BROKER, "CP_Mobile__c": "9811122244", "CP_Email__c": "other@testrealty.in"}
+    assert client.post("/auth/register", json=other).status_code == 201
+    [copy] = review_emails(mail)
+    assert copy["to"] == hod["email"] and "token=" not in copy["text"] and len(admin_emails(mail)) == 1
+
+
 def test_opening_the_link_does_not_decide(client, mail):
     admin = bearer(admin_token(client))
     add_hod(client, admin)
@@ -87,7 +103,7 @@ def test_an_hods_approval_creates_the_account(client, mail, sf):
     for m in (arun, admin_emails(mail)[0]):
         assert "approved by Rina Sen" in client.get(f"/hod/review?token={token_of(m, 'deny')}&action=deny").text
     with SessionLocal() as db:
-        assert [e.detail for e in db.query(AuditLog).filter_by(action="approve", sf_account_id=account_id)] == ["via sales manager email"]
+        assert [e.detail for e in db.query(AuditLog).filter_by(action="approve", sf_account_id=account_id)] == ["via HOD email"]
 
 
 def test_an_admin_can_approve_without_waiting_for_the_hod(client, mail, sf):
@@ -187,7 +203,7 @@ def test_admin_sets_a_password_and_the_hod_signs_in_to_approvals_only(client, ma
     assert client.get("/admin/settings/sales-managers", headers=admin).json()["records"][0]["hasPassword"] is True
 
     res = hod_login(client)
-    assert res.status_code == 200 and res.json()["user"]["Role"] == "hod"
+    assert res.status_code == 200 and res.json()["user"]["Role"] == "head"
     hod_h = bearer(res.json()["token"])
     # Admin-only areas are refused.
     for path in ("/admin/settings/sales-managers", "/admin/settings/email", "/admin/settings/lead-form"):
@@ -218,7 +234,7 @@ def test_hod_changes_their_own_password(client):
     assert wrong.status_code == 400 and "current password" in wrong.json()["message"]
     ok = client.post("/admin/auth/password", json={"currentPassword": HOD_PASSWORD, "newPassword": "rina-new-password-1"}, headers=first)
     assert ok.status_code == 204
-    assert client.get("/admin/auth/me", headers=first).json()["Role"] == "hod"  # this session stays
+    assert client.get("/admin/auth/me", headers=first).json()["Role"] == "head"  # this session stays
     assert client.get("/admin/auth/me", headers=second).status_code == 401  # other sessions are signed out
     assert hod_login(client).status_code == 401 and hod_login(client, "rina-new-password-1").status_code == 200
 
@@ -233,7 +249,7 @@ def test_hod_changes_their_own_password(client):
 
 def test_hod_can_be_added_with_a_password(client):
     admin = bearer(admin_token(client))
-    res = client.post("/admin/settings/sales-managers", json={"name": "Rina Sen", "email": "rina.sen@ambujaneotia.com", "password": HOD_PASSWORD}, headers=admin)
+    res = client.post("/admin/settings/sales-managers", json={"name": "Rina Sen", "email": "rina.sen@ambujaneotia.com", "password": HOD_PASSWORD, "role": "head"}, headers=admin)
     assert res.status_code == 201 and res.json()["hasPassword"] is True
     assert hod_login(client).status_code == 200
 

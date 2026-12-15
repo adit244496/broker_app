@@ -9,14 +9,17 @@ from app.db import Base, utcnow
 
 
 ADMIN = "admin"
-SALES_MANAGER = "hod"
+HEAD = "head"  # HOD: an admin limited to their projects
+SALES_MANAGER = "hod"  # its value in the database from when sales managers were called HODs; not today's HOD (HEAD)
+PROJECT_ROLES = (HEAD, SALES_MANAGER)  # limited to the projects an admin gives them
+STAFF = (ADMIN, *PROJECT_ROLES)
 
 
 class AdminUser(Base):
     """
-    Staff. "admin" runs the portal. "hod" is a sales manager (app/sales_managers.py): approves broker registrations and
-    the leads of their projects from the email links, or in the portal, limited to their projects, once an admin has
-    set a password for them (empty password_hash = email links only).
+    Staff. "admin" runs the portal. HODs (HEAD) and sales managers (SALES_MANAGER) work on their projects only, see
+    app/sales_managers.py: from the email links, or in the portal once an admin has set a password for them (empty
+    password_hash = email links only).
     """
 
     __tablename__ = "admin_users"
@@ -130,7 +133,7 @@ class AppSetting(Base):
 
 class ReviewLink(Base):
     """
-    An Approve/Deny link emailed to one reviewer (sales manager or admin) for one registration. Only the token's hash is
+    An Approve/Deny link emailed to one reviewer (HOD or admin) for one registration. Only the token's hash is
     stored; it works once and expires. The first decision retires every open link for the registration.
     """
 
@@ -139,7 +142,7 @@ class ReviewLink(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     sf_account_id: Mapped[str] = mapped_column(String(18), index=True)
-    hod_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id"))  # the reviewer: a sales manager or an admin
+    hod_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id"))  # the reviewer: an HOD or an admin
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -195,7 +198,7 @@ class ProjectMedia(Base):
 
 class Registration(Base):
     """
-    A broker's self-registration, held here until a sales manager or admin decides. Salesforce only gets the
+    A broker's self-registration, held here until an HOD or admin decides. Salesforce only gets the
     Channel Partner account once it's approved (created as Approved, Type Partner, Is Broker Yes);
     rejected registrations never reach Salesforce.
     """
@@ -316,7 +319,7 @@ class ProjectBrokerage(Base):
 
     sf_project_id: Mapped[str] = mapped_column(String(18), primary_key=True)
     brokerage_bp: Mapped[int | None] = mapped_column(Integer)  # of the booking amount; set by admins only
-    release_bp: Mapped[int] = mapped_column(Integer, default=9000)  # admins and the project's sales managers
+    release_bp: Mapped[int] = mapped_column(Integer, default=9000)  # admins and the project's HODs
     updated_by: Mapped[str | None] = mapped_column(String(255))
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -339,15 +342,18 @@ class Booking(Base):
     booking_amount: Mapped[int | None] = mapped_column(BigInteger)
     brokerage_bp: Mapped[int | None] = mapped_column(Integer)
     release_bp: Mapped[int | None] = mapped_column(Integer)
+    # When the rest (beyond the first part) could be withdrawn: the first part was paid, or, formerly, someone released it.
     hold_released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     hold_released_by: Mapped[str | None] = mapped_column(String(255))
     # Salesforce moved the Opportunity to Booking Cancelled: nothing more is withdrawable.
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # A new booking the admins and the project's HODs and sales managers haven't been emailed about yet.
+    booked_email_due: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class Withdrawal(Base):
-    """A broker's request to be paid the brokerage on one booking (app/withdrawals.py): an admin acknowledges it, then
-    closes it once paid."""
+    """A broker's request to be paid the brokerage on one booking (app/withdrawals.py): an admin or HOD approves
+    ("acknowledged") or rejects it, then closes it once paid."""
 
     __tablename__ = "withdrawals"
 
@@ -357,7 +363,7 @@ class Withdrawal(Base):
     partner_name: Mapped[str | None] = mapped_column(String(255))
     amount: Mapped[int] = mapped_column(BigInteger)  # paise
     note: Mapped[str | None] = mapped_column(Text)  # the broker's
-    status: Mapped[str] = mapped_column(String(20), default="requested", index=True)  # requested, acknowledged, paid, cancelled
+    status: Mapped[str] = mapped_column(String(20), default="requested", index=True)  # requested, acknowledged, paid, cancelled, rejected
     # The bill the broker attached (PDF, JPG or PNG), kept in the database like registration documents.
     filename: Mapped[str | None] = mapped_column(String(200))
     content_type: Mapped[str | None] = mapped_column(String(40))
@@ -370,6 +376,23 @@ class Withdrawal(Base):
     paid_by: Mapped[str | None] = mapped_column(String(255))
     reference: Mapped[str | None] = mapped_column(String(100))  # the transfer's UTR / reference, from the admin
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    rejected_by: Mapped[str | None] = mapped_column(String(255))
+    reject_reason: Mapped[str | None] = mapped_column(Text)  # shown to the broker
+
+
+class WithdrawalReviewLink(Base):
+    """An Approve/Reject link emailed to one admin or HOD for one withdrawal request. Only the token's hash is stored. It
+    expires, and decides nothing once the request is no longer waiting."""
+
+    __tablename__ = "withdrawal_review_links"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    withdrawal_id: Mapped[int] = mapped_column(ForeignKey("withdrawals.id"), index=True)
+    admin_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class ProjectSalesManager(Base):
@@ -385,7 +408,7 @@ class ProjectSalesManager(Base):
 
 
 class ProjectHod(Base):
-    """A sales manager assigned to a project (app/sales_managers.py)."""
+    """An HOD or sales manager assigned to a project (app/sales_managers.py)."""
 
     __tablename__ = "project_hods"
 

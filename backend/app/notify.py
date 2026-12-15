@@ -1,8 +1,9 @@
-"""Outbound messages: login code emails (SMTP) and the Expo "account ready" push."""
+"""Outbound messages: emails (SMTP), with attachments, and Expo pushes."""
 
 import logging
 import smtplib
 import ssl
+from collections.abc import Sequence
 from email.message import EmailMessage
 from dataclasses import dataclass
 from email.utils import formataddr, make_msgid
@@ -18,7 +19,6 @@ log = logging.getLogger("broker_app.notify")
 
 PARTNER_ADDED = "partner_added"
 LEAD_STATUS = "lead_status"
-BROKERAGE_RELEASED = "brokerage_released"
 WITHDRAWAL_UPDATE = "withdrawal_update"
 
 
@@ -26,21 +26,43 @@ class EmailError(Exception):
     """The mail server refused or couldn't be reached."""
 
 
+@dataclass(frozen=True)
+class Attachment:
+    filename: str
+    content_type: str  # "application/pdf"
+    data: bytes
+
+
+# Per email. Base64 adds a third, and common mail servers refuse messages over 25 MB.
+MAX_ATTACHMENTS_BYTES = 15 * 1024 * 1024
+
+
+def fitting(attachments: list[Attachment]) -> list[Attachment]:
+    """Those that fit in one email together, in order. The rest can be opened from the portal."""
+    result, size = [], 0
+    for a in attachments:
+        if size + len(a.data) <= MAX_ATTACHMENTS_BYTES:
+            result.append(a)
+            size += len(a.data)
+    return result
+
+
 class EmailSender(Protocol):
-    def send(self, to: str, subject: str, text: str, html: str) -> None: ...
+    def send(self, to: str, subject: str, text: str, html: str, attachments: Sequence[Attachment] = ()) -> None: ...
 
 
 class ConsoleEmail:
     """Development only: writes the email to the server log instead of sending it."""
 
-    def send(self, to: str, subject: str, text: str, html: str) -> None:
-        log.warning("Email to %s | %s | %s", to, subject, text)
+    def send(self, to: str, subject: str, text: str, html: str, attachments: Sequence[Attachment] = ()) -> None:
+        files = f" | attached: {', '.join(a.filename for a in attachments)}" if attachments else ""
+        log.warning("Email to %s | %s | %s%s", to, subject, text, files)
 
 
 class UnconfiguredEmail:
     """Production with no SMTP account set: refuse rather than log login codes."""
 
-    def send(self, to: str, subject: str, text: str, html: str) -> None:
+    def send(self, to: str, subject: str, text: str, html: str, attachments: Sequence[Attachment] = ()) -> None:
         raise EmailError("Email isn't set up. An admin must add the SMTP account in Settings.")
 
 
@@ -59,7 +81,7 @@ class SmtpEmail:
     def __init__(self, config: SmtpConfig):
         self.config = config
 
-    def send(self, to: str, subject: str, text: str, html: str) -> None:
+    def send(self, to: str, subject: str, text: str, html: str, attachments: Sequence[Attachment] = ()) -> None:
         c = self.config
         timeout = get_settings().smtp_timeout_seconds
         msg = EmailMessage()
@@ -69,6 +91,9 @@ class SmtpEmail:
         msg["Message-ID"] = make_msgid(domain=c.from_email.split("@")[-1])
         msg.set_content(text)
         msg.add_alternative(html, subtype="html")
+        for a in attachments:
+            maintype, _, subtype = a.content_type.partition("/")
+            msg.add_attachment(a.data, maintype=maintype, subtype=subtype, filename=a.filename)
         try:
             if c.security == "ssl":
                 server = smtplib.SMTP_SSL(c.host, c.port, timeout=timeout, context=ssl.create_default_context())
@@ -83,8 +108,16 @@ class SmtpEmail:
                     server.login(c.username, c.password)
                 server.send_message(msg)
         except (smtplib.SMTPException, OSError) as e:
+            if attachments and isinstance(e, smtplib.SMTPResponseException) and e.smtp_code in _ATTACHMENTS_REFUSED:
+                # The email itself matters more: its links and the portal still open the files.
+                log.warning("%s refused an email's attachments (%s); sending it without them", c.host, e.smtp_code)
+                return self.send(to, subject, text, html)
             log.error("SMTP send to %s via %s failed: %s", to, c.host, e)
             raise EmailError(_smtp_error_text(e)) from e
+
+
+# Message too large, or its content refused.
+_ATTACHMENTS_REFUSED = (523, 534, 552, 554)
 
 
 def _smtp_error_text(e: Exception) -> str:
@@ -164,21 +197,19 @@ def send_lead_status(
                      {"type": LEAD_STATUS, "leadId": lead_id, "status": status, "opportunityStage": stage, "siteVisitDate": site_visit})
 
 
-def send_brokerage_released(push: PushSender, token: str, lead_id: str, customer: str, project: str | None, rupees: float) -> bool:
-    """Tells the broker the brokerage that was on hold for a booking can now be withdrawn."""
-    where = f" ({project})" if project else ""
-    return push.send(token, "Brokerage released", f"₹{rupees:,.2f} held back on {customer}'s booking{where} can now be withdrawn.",
-                     {"type": BROKERAGE_RELEASED, "leadId": lead_id})
-
-
 def send_withdrawal_update(push: PushSender, token: str, withdrawal_id: int, lead_id: str, customer: str | None, rupees: float,
-                           status: str, reference: str | None = None) -> bool:
-    """Tells the broker an admin acknowledged their withdrawal request on a booking, or paid it."""
+                           status: str, reference: str | None = None, reason: str | None = None, opened: float = 0) -> bool:
+    """Tells the broker their withdrawal request on a booking was approved, rejected (`reason`) or paid. `opened`: the
+    rest of the booking's brokerage, if this payment made it withdrawable."""
     on = f" on {customer}'s booking" if customer else ""
     if status == "paid":
         title, body = "Brokerage paid", f"₹{rupees:,.2f}{on} has been transferred to you" + (f" (reference {reference})." if reference else ".")
+        if opened:
+            body += f" You can now request the remaining ₹{opened:,.2f}."
+    elif status == "rejected":
+        title, body = "Withdrawal request rejected", f"Your request for ₹{rupees:,.2f}{on} was rejected: {reason}"
     else:
-        title, body = "Withdrawal request received", f"Ambuja Neotia is processing your request for ₹{rupees:,.2f}{on}."
+        title, body = "Withdrawal request approved", f"Your request for ₹{rupees:,.2f}{on} is approved. You'll be told once it's paid."
     return push.send(token, title, body, {"type": WITHDRAWAL_UPDATE, "withdrawalId": withdrawal_id, "leadId": lead_id, "status": status})
 
 

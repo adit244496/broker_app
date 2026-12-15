@@ -1,9 +1,9 @@
 """
 Brokerage on bookings. When Salesforce reports a broker's Opportunity as booked (webhook or the opportunities GET), we
 record the booking with the unit's total price (`bookingAmount`). The broker earns the project's brokerage % of it.
-Part of that (the project's withdrawable %, 90 by default) can be withdrawn at once; the rest is on hold until an admin
-or one of the project's sales managers releases it. Brokers ask to be paid what's withdrawable (app/withdrawals.py);
-the transfer itself happens outside the app.
+It's paid in two parts: the first (the project's withdrawable %, 90 by default) can be withdrawn at once, the rest as soon
+as the first has been paid in full. Brokers ask to be paid (app/withdrawals.py) and an admin or HOD approves or rejects
+each request; the transfer itself happens outside the app.
 
 Rates are copied onto each booking when it's recorded (or, for a project without a brokerage % yet, when an admin first
 sets one), so a later change only affects new bookings. If Salesforce moves the Opportunity to Booking Cancelled,
@@ -13,21 +13,21 @@ nothing more is withdrawable; anything already paid has to be recovered outside 
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import as_utc, utcnow
 from app.metrics import OPPORTUNITY_BOOKED
-from app.models import AuditLog, Booking, LeadRecord, ProjectBrokerage
+from app.models import AuditLog, Booking, LeadRecord, ProjectBrokerage, Withdrawal
 
-DEFAULT_RELEASE_BP = 9000  # 90% withdrawable once booked, 10% on hold
+DEFAULT_RELEASE_BP = 9000  # 90% withdrawable once booked, 10% after that's paid
 CANCELLED_STAGE = "booking cancelled"
 _BOOKED = {s.lower() for s in OPPORTUNITY_BOOKED}
 
 # What a booking shows.
 AWAITING_AMOUNT = "awaiting_amount"  # booked, but Salesforce hasn't sent the amount
 AWAITING_RATE = "awaiting_rate"  # the project has no brokerage % yet
-ON_HOLD = "on_hold"  # part of it waits for an admin or sales manager
+ON_HOLD = "on_hold"  # the rest waits until the first part is paid
 RELEASED = "released"  # all of it can be withdrawn
 CANCELLED = "cancelled"
 
@@ -113,11 +113,12 @@ def booking_amount(value) -> int | None:
     return int(d.to_integral_value(ROUND_HALF_UP))
 
 
-def observe(db: Session, lead: LeadRecord, amount=None, when: datetime | None = None) -> Booking | None:
+def observe(db: Session, lead: LeadRecord, amount=None, when: datetime | None = None, announce: bool = True) -> Booking | None:
     """
     After a lead's Opportunity stage is updated: records the booking the first time the stage is a booked one, takes
     the amount if it wasn't known yet, and marks the booking cancelled (or no longer cancelled) as the stage moves.
-    Returns the booking, if there is one. Caller commits.
+    `announce`: a new booking is to be emailed to the staff (staff_emails.announce_bookings). Returns the booking, if
+    there is one. Caller commits.
     """
     stage = (lead.opportunity_stage or "").strip().lower()
     amount = booking_amount(amount)
@@ -131,6 +132,7 @@ def observe(db: Session, lead: LeadRecord, amount=None, when: datetime | None = 
             lead_id=lead.id, opportunity_id=lead.opportunity_id, partner_id=lead.partner_id, project_id=lead.project_id,
             booked_at=when or utcnow(), booking_amount=amount,
             brokerage_bp=t.brokerage_bp if rated else None, release_bp=t.release_bp if rated else None,
+            booked_email_due=announce,
         )
         db.add(b)
         return b
@@ -144,23 +146,21 @@ def observe(db: Session, lead: LeadRecord, amount=None, when: datetime | None = 
     return b
 
 
-def release_hold(db: Session, b: Booking, *, by: str, admin_id: int) -> None:
-    """Raises ValueError when there's nothing to release. Caller commits."""
+def open_rest(db: Session, b: Booking) -> int:
+    """Once the first part has been paid in full, the rest can be withdrawn too. Returns how much that adds (paise; 0 =
+    nothing changed). Caller commits."""
     a = amounts(b)
-    if b.cancelled_at:
-        raise ValueError("This booking was cancelled.")
-    if a["status"] in (AWAITING_AMOUNT, AWAITING_RATE):
-        raise ValueError("The brokerage isn't known yet: " + (
-            "Salesforce hasn't sent the booking amount." if a["status"] == AWAITING_AMOUNT else "set the project's brokerage % first."))
-    if b.hold_released_at or not a["hold"]:
-        raise ValueError("Nothing is on hold for this booking.")
-    b.hold_released_at, b.hold_released_by = utcnow(), by
-    db.add(AuditLog(admin_id=admin_id, action="brokerage_release", sf_account_id=b.partner_id,
-                    detail=f"Lead {b.lead_id}: released ₹{a['hold'] / 100:,.2f} on hold"))
+    if a["status"] != ON_HOLD:
+        return 0
+    paid = db.scalar(select(func.sum(Withdrawal.amount)).where(Withdrawal.lead_id == b.lead_id, Withdrawal.status == "paid")) or 0
+    if paid < a["withdrawable"]:
+        return 0
+    b.hold_released_at = utcnow()
+    return a["hold"]
 
 
 def amounts(b: Booking) -> dict:
-    """In paise: brokerage, withdrawable now, on hold; and what the booking shows."""
+    """In paise: brokerage, withdrawable so far, the rest ("hold"); and what the booking shows."""
     if b.booking_amount is None or b.brokerage_bp is None:
         status = AWAITING_AMOUNT if b.booking_amount is None else AWAITING_RATE
         return {"status": CANCELLED if b.cancelled_at else status, "brokerage": None, "withdrawable": 0, "hold": 0}
@@ -169,7 +169,7 @@ def amounts(b: Booking) -> dict:
     hold = brokerage - first
     if b.cancelled_at:
         return {"status": CANCELLED, "brokerage": brokerage, "withdrawable": 0, "hold": 0}
-    if b.hold_released_at or not hold:
+    if b.hold_released_at or not hold or not first:  # with no first part, there's nothing to wait for
         return {"status": RELEASED, "brokerage": brokerage, "withdrawable": brokerage, "hold": 0}
     return {"status": ON_HOLD, "brokerage": brokerage, "withdrawable": first, "hold": hold}
 
@@ -232,12 +232,17 @@ def summary(rows: list[dict]) -> dict:
 
 def backfill(db: Session, partner_id: str | None = None) -> int:
     """Bookings for leads already at a booked stage before brokerage existed (or whose webhook was missed). Their
-    amount comes with the next refresh of the broker's leads. Returns how many were added. Caller commits."""
+    amount comes with the next refresh of the broker's leads. Also opens the rest of bookings whose first part was paid
+    before that happened by itself. Returns how many were changed. Caller commits."""
     q = select(LeadRecord).outerjoin(Booking, Booking.lead_id == LeadRecord.id).where(Booking.lead_id.is_(None))
     if partner_id:
         q = q.where(LeadRecord.partner_id == partner_id)
     added = 0
     for lead in db.scalars(q):
-        if (lead.opportunity_stage or "").strip().lower() in _BOOKED and observe(db, lead, when=lead.last_changed_at):
+        if (lead.opportunity_stage or "").strip().lower() in _BOOKED and observe(db, lead, when=lead.last_changed_at, announce=False):
             added += 1
-    return added
+    paid = select(Withdrawal.lead_id).where(Withdrawal.status == "paid")
+    held = select(Booking).where(Booking.hold_released_at.is_(None), Booking.lead_id.in_(paid))
+    if partner_id:
+        held = held.where(Booking.partner_id == partner_id)
+    return added + sum(1 for b in db.scalars(held).all() if open_rest(db, b))

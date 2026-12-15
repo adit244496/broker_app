@@ -2,10 +2,12 @@
 
 import type {
   AdminSession,
+  AdminUser,
   BrokerStatus,
   BrokerWithStats,
   EmailSettings,
   EmailSettingsInput,
+  TestEmailKind,
   SmsMessage,
   SmsSettings,
   StatusVisibility,
@@ -34,6 +36,7 @@ import type {
   ProjectContent,
   ProjectManager,
   SalesManager,
+  ManagerRole,
   BrokerageFilter,
   BrokerageRecord,
   BrokerageSummary,
@@ -48,6 +51,9 @@ import { mock } from './mock';
 
 type ListResponse = { records: Record<string, any>[] };
 
+/** The backend's role values; sales managers keep the database value they had when they were called HODs. */
+const PORTAL_ROLES: Record<string, AdminUser['role']> = { admin: 'admin', head: 'head', hod: 'sales_manager' };
+
 export const authApi = {
   async login(email: string, password: string): Promise<AdminSession> {
     if (env.useMock) return mock.login(email, password);
@@ -58,13 +64,13 @@ export const authApi = {
     });
     return {
       token: res.token,
-      user: { id: res.user.Id, name: res.user.Name, email: res.user.Email, role: res.user.Role === 'hod' ? 'sales_manager' : 'admin' },
+      user: { id: res.user.Id, name: res.user.Name, email: res.user.Email, role: PORTAL_ROLES[res.user.Role] ?? 'admin' },
     };
   },
   restore(session: AdminSession) {
     if (env.useMock) mock.restore(session);
   },
-  /** Your own password (admins and sales managers); other sessions are signed out. */
+  /** Your own password (every role); other sessions are signed out. */
   async changePassword(currentPassword: string, newPassword: string): Promise<void> {
     if (env.useMock) return mock.changePassword(currentPassword, newPassword);
     await request(endpoints.changePassword(), { method: 'POST', body: { currentPassword, newPassword } });
@@ -227,14 +233,19 @@ export const settingsApi = {
     return (await request<{ records: SalesManager[] }>(endpoints.salesManagers())).records;
   },
   /** `password` (optional) lets them sign in to the portal too. */
-  async addSalesManager(name: string, email: string, password?: string): Promise<SalesManager> {
-    if (env.useMock) return mock.addSalesManager(name, email, password);
-    return request<SalesManager>(endpoints.salesManagers(), { method: 'POST', body: { name, email, password: password || undefined } });
+  async addSalesManager(name: string, email: string, role: ManagerRole, password?: string): Promise<SalesManager> {
+    if (env.useMock) return mock.addSalesManager(name, email, role, password);
+    return request<SalesManager>(endpoints.salesManagers(), { method: 'POST', body: { name, email, role, password: password || undefined } });
   },
   /** Replaces the projects they run. */
   async setManagerProjects(id: number, projectIds: string[]): Promise<SalesManager> {
     if (env.useMock) return mock.setManagerProjects(id, projectIds);
     return request<SalesManager>(endpoints.salesManagerProjects(id), { method: 'PUT', body: { projectIds } });
+  },
+  /** They're signed out, and see the new role when they sign in again. */
+  async setManagerRole(id: number, role: ManagerRole): Promise<SalesManager> {
+    if (env.useMock) return mock.setManagerRole(id, role);
+    return request<SalesManager>(endpoints.salesManagerRole(id), { method: 'PUT', body: { role } });
   },
   async setSalesManagerPassword(id: number, password: string): Promise<void> {
     if (env.useMock) return mock.setSalesManagerPassword(id, password);
@@ -244,10 +255,10 @@ export const settingsApi = {
     if (env.useMock) return mock.removeSalesManager(id);
     await request(endpoints.salesManager(id), { method: 'DELETE' });
   },
-  /** Sends a test email with the saved account; to the signed-in admin unless `to` is given. */
-  async testEmail(to?: string): Promise<{ sent: boolean; to: string }> {
+  /** Sends a test email, or a sample of a notification, with the account in use; to the signed-in admin unless `to` is given. */
+  async testEmail(kind: TestEmailKind, to?: string): Promise<{ sent: boolean; to: string }> {
     if (env.useMock) return mock.testEmail(to);
-    return request(endpoints.testEmail(), { method: 'POST', body: { to } });
+    return request(endpoints.testEmail(), { method: 'POST', body: { kind, to } });
   },
 };
 
@@ -280,12 +291,23 @@ export const projectApi = {
     const res = await request<{ media: Record<string, any> }>(endpoints.projectVideos(id), { method: 'PUT', body: { videos } });
     return map.projectMediaFromApi(res.media);
   },
-  /** Replaces the sales managers who run the project. */
+  /** Every broker, to choose who sees a project. Names and contacts only, no figures. */
+  async brokerOptions(): Promise<BrokerWithStats[]> {
+    if (env.useMock) return mock.listBrokers({});
+    const res = await request<ListResponse>(endpoints.brokerOptions());
+    return res.records.map(map.brokerWithStatsFromSf);
+  },
+  /** Who the signed-in user may put on a project: an admin anyone, an HOD sales managers. */
+  async managerOptions(): Promise<ProjectManager[]> {
+    if (env.useMock) return mock.listManagerOptions();
+    return (await request<{ records: ProjectManager[] }>(endpoints.managerOptions())).records;
+  },
+  /** Replaces the project's HODs and sales managers (an HOD changes only the sales managers). */
   async setManagers(id: string, managerIds: number[]): Promise<ProjectManager[]> {
     if (env.useMock) return mock.setProjectManagers(id, managerIds);
     return (await request<{ salesManagers: ProjectManager[] }>(endpoints.projectSalesManagers(id), { method: 'PUT', body: { managerIds } })).salesManagers;
   },
-  /** Sales managers send only `withdrawablePercent`; the brokerage % is the admins'. Applies to bookings from now on. */
+  /** Applies to bookings from now on. */
   async setBrokerage(id: string, terms: { brokeragePercent?: number; withdrawablePercent?: number }): Promise<BrokerageTerms> {
     if (env.useMock) return mock.setProjectBrokerage(id, terms);
     return request<BrokerageTerms>(endpoints.projectBrokerage(id), { method: 'PUT', body: terms });
@@ -353,24 +375,24 @@ export const brokerageApi = {
     if (env.useMock) return mock.listBrokerage(q);
     return request(endpoints.brokerage(), { query: { status: q.status === 'all' ? undefined : q.status, projectId: q.projectId || undefined } });
   },
-  /** Lets the broker withdraw the held part too. The broker gets a notification. */
-  async release(leadId: string): Promise<BrokerageRecord> {
-    if (env.useMock) return mock.releaseBrokerage(leadId);
-    return request<BrokerageRecord>(endpoints.releaseBrokerage(leadId), { method: 'POST' });
-  },
 };
 
-/** Brokers' requests to be paid brokerage. Admins only. */
+/** Brokers' requests to be paid brokerage. Admins, and HODs for their projects. */
 export const withdrawalApi = {
-  /** `waiting`: requests not acknowledged yet (for the menu badge). */
+  /** `waiting`: requests not decided yet (for the menu badge). */
   async list(status: WithdrawalFilter = 'open'): Promise<{ waiting: number; records: Withdrawal[] }> {
     if (env.useMock) return mock.listWithdrawals(status);
     return request(endpoints.withdrawals(), { query: { status } });
   },
-  /** Seen, and the transfer is on its way. The broker is notified and can no longer cancel it. */
+  /** Approves it: the transfer is next. The broker is notified and can no longer cancel it. */
   async acknowledge(id: number): Promise<Withdrawal> {
     if (env.useMock) return mock.acknowledgeWithdrawal(id);
     return request<Withdrawal>(endpoints.acknowledgeWithdrawal(id), { method: 'POST' });
+  },
+  /** Until it's paid. The broker is notified with the reason, and can ask again. */
+  async reject(id: number, reason: string): Promise<Withdrawal> {
+    if (env.useMock) return mock.rejectWithdrawal(id, reason);
+    return request<Withdrawal>(endpoints.rejectWithdrawal(id), { method: 'POST', body: { reason } });
   },
   /** The money has been transferred. `reference`: the UTR or transfer reference, shown to the broker. */
   async close(id: number, reference?: string): Promise<Withdrawal> {

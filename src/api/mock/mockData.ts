@@ -217,7 +217,7 @@ const myEnquiries = () => {
   const { id } = currentBroker();
   return enquiries.filter((e) => e.brokerId === id);
 };
-/** Demo brokerage on a booked lead: 2% of a booking amount, 90% withdrawable, every other booking's hold released. */
+/** Demo brokerage on a booked lead: 2% of a booking amount, 90% withdrawable, every other booking's first part already paid. */
 function brokerageFor(e: Enquiry, i: number): Brokerage | undefined {
   if (e.opportunityStage !== 'Booked' && e.opportunityStage !== 'Closed Won') return undefined;
   const amount = [12_500_000, 8_400_000, 15_000_000][i % 3]!;
@@ -237,17 +237,17 @@ function brokerageFor(e: Enquiry, i: number): Brokerage | undefined {
     withdrawable: released ? total : total * 0.9,
     onHold: released ? 0 : total * 0.1,
     holdReleasedAt: released ? e.lastModifiedDate : null,
-    balance: balanceOf(e.id, released ? total : total * 0.9),
+    balance: balanceOf(e.id, released ? total : total * 0.9, released ? total * 0.9 : 0),
   };
 }
 
 /** Demo withdrawal requests made this session. */
 const mockWithdrawals: Withdrawal[] = [];
 let withdrawalSeq = 1;
-function balanceOf(leadId: string, withdrawable: number): WithdrawalBalance {
-  const mine = mockWithdrawals.filter((w) => w.leadId === leadId && w.status !== 'cancelled');
+function balanceOf(leadId: string, withdrawable: number, paidBefore: number): WithdrawalBalance {
+  const mine = mockWithdrawals.filter((w) => w.leadId === leadId && w.status !== 'cancelled' && w.status !== 'rejected');
   const requested = mine.filter((w) => w.status !== 'paid').reduce((n, w) => n + w.amount, 0);
-  const paid = mine.filter((w) => w.status === 'paid').reduce((n, w) => n + w.amount, 0);
+  const paid = mine.filter((w) => w.status === 'paid').reduce((n, w) => n + w.amount, paidBefore);
   return { withdrawable, requested, paid, available: Math.max(0, withdrawable - requested - paid) };
 }
 const myBrokerage = () =>
@@ -495,7 +495,7 @@ export const mock = {
     await delay(300);
     const w = mockWithdrawals.find((x) => x.id === id);
     if (!w) throw new ApiError('Withdrawal request not found', 404);
-    if (w.status !== 'requested') throw new ApiError('Ambuja Neotia has already acknowledged this request.', 409);
+    if (w.status !== 'requested') throw new ApiError('This request has already been approved; contact Ambuja Neotia to change it.', 409);
     Object.assign(w, { status: 'cancelled', cancelledAt: new Date().toISOString() });
     return w;
   },

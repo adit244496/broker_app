@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { brokerApi, projectApi } from '@/api/services';
+import { useAuth } from '@/auth';
 import { projectsLabel } from './Enquiries';
 import { BrokerStatusBadge, Card, EmptyState, ErrorState, Loading, PageHeader, PeriodSelect } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
@@ -28,6 +29,7 @@ const SORTS: Record<SortKey, (b: BrokerWithStats) => number | string> = {
 
 export function BrokersPage() {
   const navigate = useNavigate();
+  const role = useAuth().user?.role ?? 'admin';
   const [params, setParams] = useSearchParams();
   const period = parsePeriod(params.get('period'));
   const status = (params.get('status') ?? '') as BrokerStatus | '';
@@ -97,7 +99,7 @@ export function BrokersPage() {
     <>
       <PageHeader
         title="Brokers"
-        subtitle={`All channel partners · performance for ${periodLabel(period).toLowerCase()}`}
+        subtitle={`${role === 'admin' ? 'All channel partners' : 'Channel partners with leads in your projects'} · performance for ${periodLabel(period).toLowerCase()}`}
         actions={
           <button className="btn btn-secondary" onClick={exportCsv} disabled={!rows.length}>
             Export CSV
@@ -129,7 +131,7 @@ export function BrokersPage() {
         </div>
         <select className="select" aria-label="Status" value={status} onChange={(e) => setParam('status', e.target.value)}>
           <option value="">All statuses</option>
-          {STATUSES.map((s) => (
+          {STATUSES.filter((s) => role !== 'sales_manager' || s !== 'Pending Approval').map((s) => (
             <option key={s} value={s}>
               {s}
             </option>

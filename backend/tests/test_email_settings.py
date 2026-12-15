@@ -16,10 +16,10 @@ def sent(monkeypatch):
     """Captures what SmtpEmail would send, and with which account."""
     calls = []
 
-    def fake_send(self, to, subject, text, html):
+    def fake_send(self, to, subject, text, html, attachments=()):
         if self.config.password == "wrong-password":
             raise EmailError("The mail server rejected the email or app password (535): Username and Password not accepted")
-        calls.append({"to": to, "subject": subject, "config": self.config})
+        calls.append({"to": to, "subject": subject, "config": self.config, "text": text, "html": html, "files": attachments})
 
     monkeypatch.setattr(SmtpEmail, "send", fake_send)
     return calls
@@ -82,6 +82,41 @@ def test_test_email_reports_a_rejected_app_password(client, sent):
     client.put("/admin/settings/email", json={**GMAIL, "appPassword": "wrong-password"}, headers=admin)
     res = client.post("/admin/settings/email/test", json={}, headers=admin)
     assert res.status_code == 400 and "Username and Password not accepted" in res.json()["message"]
+
+
+@pytest.mark.parametrize("kind,subject,page,file", [
+    ("registration", "[TEST] New broker registration: Sample Realty", "/broker-review/review", "PAN - sample.pdf"),
+    ("lead", "[TEST] Lead approval needed: Asha Sample (Sample Project)", "/lead-review", None),
+    ("booked", "[TEST] Booked: Asha Sample (Sample Project)", None, None),
+    ("claim", "[TEST] Brokerage claim: ₹1,80,000 from Sample Realty", "/withdrawal-review", "sample-bill.pdf"),
+])
+def test_samples_of_the_notifications(client, sent, kind, subject, page, file):
+    admin = bearer(admin_token(client))
+    client.put("/admin/settings/email", json=GMAIL, headers=admin)
+    res = client.post("/admin/settings/email/test", json={"kind": kind, "to": "someone@example.com"}, headers=admin)
+    assert res.json() == {"sent": True, "to": "someone@example.com"}, res.text
+    [m] = sent
+    assert (m["to"], m["subject"]) == ("someone@example.com", subject) and "TEST EMAIL" in m["text"] and "TEST EMAIL" in m["html"]
+    assert [f.filename for f in m["files"]] == ([file] if file else [])
+    assert all(f.data.startswith(b"%PDF-") for f in m["files"])
+    if page:  # the buttons open a page that only says the link works
+        assert f"http://localhost:8000{page}?token=test-email&action=approve" in m["text"]
+        assert "The link works" in client.get(f"{page}?token=test-email&action=approve").text
+        assert "The link works" in client.post(page, data={"token": "test-email", "decision": "approve"}).text
+
+
+def test_an_unknown_sample_is_refused(client, sent):
+    admin = bearer(admin_token(client))
+    assert client.post("/admin/settings/email/test", json={"kind": "nope"}, headers=admin).status_code == 422
+
+
+def test_the_servers_own_account_can_be_tested(client, sent, monkeypatch):
+    from app import email_settings
+    from app.notify import SmtpConfig
+
+    monkeypatch.setattr(email_settings, "env_config", lambda: SmtpConfig("relay.test", 25, "none", "", "", "a@example.com", "AN"))
+    assert client.post("/admin/settings/email/test", json={}, headers=bearer(admin_token(client))).status_code == 200
+    assert sent[-1]["config"].host == "relay.test"
 
 
 def test_brokers_cannot_see_or_change_settings(client, mail):
