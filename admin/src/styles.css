@@ -545,6 +545,10 @@ td .sub { display: block; color: var(--text-muted); font-size: 12px; font-weight
 .row-actions { display: inline-flex; gap: 6px; }
 /* Projects: the buttons stay in one row; on laptops the other columns give way. */
 .nowrap { white-space: nowrap; }
+.brokerage-edit { display: block; margin-left: -8px; padding: 5px 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.brokerage-edit:hover:not(:disabled), .brokerage-edit:focus-visible { border-color: var(--border); background: #fff; }
+.brokerage-edit:disabled { opacity: 0.6; cursor: default; }
+.brokerage-rate { display: inline-flex; align-items: center; gap: 6px; color: var(--primary); font-weight: 700; }
 @media (max-width: 1480px) {
   .projects-table th, .projects-table td { padding-left: 7px; padding-right: 7px; }
   .projects-table th, .projects-table td:not(.num) { white-space: normal; }

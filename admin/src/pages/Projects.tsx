@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { projectApi } from '@/api/services';
 import { useAuth } from '@/auth';
+import { Icon } from '@/components/icons';
 import { BrokerStatusBadge, Card, EmptyState, ErrorState, Loading, PageHeader } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
 import type { BrokerageTerms, BrokerWithStats, ProjectAccess, ProjectMedia, ProjectWithAccess } from '@/types';
@@ -178,17 +179,20 @@ export function ProjectsPage() {
                       <td>
                         <button
                           type="button"
-                          className="link-button"
-                          style={{ fontSize: 14 }}
+                          className="brokerage-edit"
                           disabled={editing === `brokerage:${p.id}`}
                           onClick={() => open('brokerage', p.id)}
-                          title="Change the brokerage"
+                          title="Edit the brokerage and the split"
+                          aria-label={`Edit the brokerage of ${p.name}: ${brokerageLabel(p.brokerage)}`}
                         >
-                          {p.brokerage.brokeragePercent == null ? <span className="danger-text">Not set</span> : `${p.brokerage.brokeragePercent}%`}
+                          <span className={`brokerage-rate${p.brokerage.brokeragePercent == null ? ' danger-text' : ''}`}>
+                            {brokerageLabel(p.brokerage)}
+                            <Icon name="edit" size={14} />
+                          </span>
+                          <span className="sub">
+                            <span className="nowrap">{p.brokerage.withdrawablePercent}% first ·</span> <span className="nowrap">{p.brokerage.holdPercent}% after</span>
+                          </span>
                         </button>
-                        <span className="sub">
-                          <span className="nowrap">{p.brokerage.withdrawablePercent}% first ·</span> <span className="nowrap">{p.brokerage.holdPercent}% after</span>
-                        </span>
                       </td>
                     ) : null}
                     <td className="num">
