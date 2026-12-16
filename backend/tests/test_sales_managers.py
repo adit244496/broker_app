@@ -1,7 +1,11 @@
 """Sales managers and HODs in the portal: limited to their projects, what each may do, and uploading content."""
 
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
+
 from app.db import SessionLocal
-from app.models import AdminUser, ProjectHod, ProjectSalesManager
+from app.models import AdminUser, ProjectHod, ProjectSalesManager, ReviewLink
 from app.project_media import media_dir
 from app.sales_managers import merge_contacts
 from conftest import ABC_EMAIL, ADMIN_EMAIL, admin_token, bearer, broker_token
@@ -85,7 +89,7 @@ def test_settings_visibility_and_assignments_stay_with_admins(client):
     manager_id, rina = add_manager(client, admin)
     assert client.get("/admin/settings/sales-managers", headers=rina).status_code == 401
     assert client.put(f"/admin/settings/sales-managers/{manager_id}/projects", json={"projectIds": [MINE, OTHER]}, headers=rina).status_code == 401
-    assert client.put(f"/admin/projects/{MINE}/sales-managers", json={"managerIds": []}, headers=rina).status_code == 403
+    assert client.put(f"/admin/projects/{MINE}/sales-managers", json={"managerIds": []}, headers=rina).status_code == 401
     assert client.put(f"/admin/projects/{MINE}/access", json={"restricted": False}, headers=rina).status_code == 403
 
 
@@ -159,23 +163,16 @@ def test_upload_rules(client, mail):
 
 def test_hods_run_their_projects_like_an_admin(client):
     admin = bearer(admin_token(client))
-    rina_id, rina = add_manager(client, admin, "Rina", role="head")
+    _, rina = add_manager(client, admin, "Rina", role="head")
     arun, _ = add_manager(client, admin, "Arun", ())
-    dev, _ = add_manager(client, admin, "Dev", (), role="head")
     # Visibility, choosing from every broker.
     options = client.get("/admin/broker-options", headers=rina).json()["records"]
     assert "001A1" in {b["Id"] for b in options} and "PAN__c" not in options[0]
     body = {"restricted": True, "brokerIds": ["001A1"]}
     assert client.put(f"/admin/projects/{MINE}/access", json=body, headers=rina).json()["access"]["brokerIds"] == ["001A1"]
     assert client.put(f"/admin/projects/{OTHER}/access", json=body, headers=rina).status_code == 404
-    # Sales managers: theirs to choose. HODs, themselves included, stay as the admin set them.
-    assert [m["name"] for m in client.get("/admin/manager-options", headers=rina).json()["records"]] == ["Arun"]
-    assert {m["role"] for m in client.get("/admin/manager-options", headers=admin).json()["records"]} == {"head", "sales_manager"}
-    saved = client.put(f"/admin/projects/{MINE}/sales-managers", json={"managerIds": [arun]}, headers=rina).json()["salesManagers"]
-    assert [(m["id"], m["role"]) for m in saved] == [(arun, "sales_manager"), (rina_id, "head")]
-    assert client.put(f"/admin/projects/{MINE}/sales-managers", json={"managerIds": [dev]}, headers=rina).status_code == 400
-    assert client.put(f"/admin/projects/{OTHER}/sales-managers", json={"managerIds": [arun]}, headers=rina).status_code == 404
-    # The settings, and who has which role, stay with the admins.
+    # The settings, who runs which projects, and who has which role, stay with the admins.
+    assert client.put(f"/admin/projects/{MINE}/sales-managers", json={"managerIds": [arun]}, headers=rina).status_code == 401
     assert client.get("/admin/settings/sales-managers", headers=rina).status_code == 401
     assert client.put(f"/admin/settings/sales-managers/{arun}/role", json={"role": "head"}, headers=rina).status_code == 401
 
@@ -244,3 +241,64 @@ def test_sales_manager_cant_widen_their_projects(client, sf):
     mixed = client.get("/admin/overview", params={"projects": f"{OTHER},{MINE}"}, headers=rina).json()
     assert mixed["enquiries"] == theirs["enquiries"]
 
+
+def test_projects_can_be_chosen_when_adding_someone(client):
+    admin = bearer(admin_token(client))
+    body = {"name": "Rina", "email": "rina@ambujaneotia.com", "projectIds": [MINE]}
+    assert client.post("/admin/settings/sales-managers", json={**body, "projectIds": [MINE, "nope"]}, headers=admin).status_code == 400
+    assert client.get("/admin/settings/sales-managers", headers=admin).json()["records"] == []
+    assert client.post("/admin/settings/sales-managers", json=body, headers=admin).json()["projectIds"] == [MINE]
+    projects = {p["Id"]: [m["name"] for m in p["salesManagers"]] for p in client.get("/admin/projects", headers=admin).json()["records"]}
+    assert projects[MINE] == ["Rina"] and projects[OTHER] == []
+
+
+def test_an_admin_edits_everything_about_a_person(client):
+    admin = bearer(admin_token(client))
+    rina, as_rina = add_manager(client, admin, "Rina")
+    _, as_arun = add_manager(client, admin, "Arun")
+    url = f"/admin/settings/sales-managers/{rina}"
+    body = {"name": "Rina Sen", "email": "rina@ambujaneotia.com", "role": "sales_manager"}
+
+    # Name and projects: still signed in. Projects left out stay.
+    res = client.put(url, json={**body, "projectIds": [MINE, OTHER]}, headers=admin)
+    assert res.status_code == 200 and res.json()["name"] == "Rina Sen" and res.json()["projectIds"] == sorted([MINE, OTHER])
+    assert client.put(url, json=body, headers=admin).json()["projectIds"] == sorted([MINE, OTHER])
+    assert client.get("/admin/overview", headers=as_rina).status_code == 200
+
+    # Nothing is saved when one part is refused.
+    assert client.put(url, json={**body, "name": "X Y", "projectIds": ["nope"]}, headers=admin).status_code == 400
+    for taken in ("Arun@ambujaneotia.com", ADMIN_EMAIL):
+        assert client.put(url, json={**body, "name": "X Y", "email": taken}, headers=admin).status_code == 409
+    assert "Rina Sen" in {m["name"] for m in client.get("/admin/settings/sales-managers", headers=admin).json()["records"]}
+
+    # A new email, role and password: signed out, and back in with the new ones.
+    new = {**body, "email": "Rina.Sen@ambujaneotia.com", "role": "head", "password": "another-password"}
+    assert client.put(url, json=new, headers=admin).json()["role"] == "head"
+    assert client.get("/admin/overview", headers=as_rina).status_code == 401
+    old = {"email": "rina@ambujaneotia.com", "password": "a-long-password"}
+    assert client.post("/admin/auth/login", json=old).status_code == 401
+    login = client.post("/admin/auth/login", json={"email": "rina.sen@ambujaneotia.com", "password": "another-password"})
+    assert login.status_code == 200
+
+    # Admins only, also not HODs.
+    for who in (as_arun, bearer(login.json()["token"])):
+        assert client.put(url, json=body, headers=who).status_code == 401
+
+
+def test_a_new_email_retires_the_links_sent_to_the_old_one(client):
+    admin = bearer(admin_token(client))
+    rina, _ = add_manager(client, admin, "Rina")
+    expires = datetime.now(UTC) + timedelta(days=1)
+    with SessionLocal() as db:
+        db.add(ReviewLink(token_hash="r" * 64, sf_account_id="001A1", hod_id=rina, expires_at=expires))
+        db.commit()
+
+    def used():
+        with SessionLocal() as db:
+            return db.scalar(select(ReviewLink.used_at).where(ReviewLink.hod_id == rina)) is not None
+
+    body = {"name": "Rina", "email": "rina@ambujaneotia.com", "role": "head"}
+    client.put(f"/admin/settings/sales-managers/{rina}", json=body, headers=admin)
+    assert not used()
+    client.put(f"/admin/settings/sales-managers/{rina}", json={**body, "email": "rina.sen@ambujaneotia.com"}, headers=admin)
+    assert used()

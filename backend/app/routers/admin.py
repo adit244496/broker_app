@@ -9,7 +9,7 @@ from sqlalchemy import func, select, update
 
 from app.config import get_settings
 from app.db import as_utc, utcnow
-from app.deps import Db, Head, Reviewer, Salesforce
+from app.deps import Admin, Db, Head, Reviewer, Salesforce
 from app.lead_refresh import refresh_customers
 from app.metrics import broker_stats, monthly, pipeline
 from app.models import ADMIN, HEAD, SALES_MANAGER, STAFF, AdminUser, AuditLog, AuthSession, ProjectContent
@@ -564,16 +564,10 @@ class SalesManagersIn(BaseModel):
     managerIds: list[int] = Field(default_factory=list, max_length=100)
 
 
-@router.get("/manager-options")
-def list_manager_options(ctx: Head, db: Db):
-    """Who can be put on a project: HODs and sales managers for admins, sales managers for HODs."""
-    return {"records": [sales_managers.as_json(m) for m in sales_managers.assignable(db, ctx.admin)]}
-
-
 @router.put("/projects/{project_id}/sales-managers")
-def update_sales_managers(project_id: str, body: SalesManagersIn, ctx: Head, db: Db, sf: Salesforce):
-    """Replaces the project's HODs and sales managers (none = admins only); from an HOD, its sales managers only. Leads
-    already waiting show up in the portal for a new one, without an email."""
+def update_sales_managers(project_id: str, body: SalesManagersIn, ctx: Admin, db: Db, sf: Salesforce):
+    """Replaces the project's HODs and sales managers (none = admins only). The portal does this per person instead, under
+    Settings -> Users. Leads already waiting show up in the portal for a new one, without an email."""
     project = _my_project(db, sf, ctx, project_id)
     try:
         managers = sales_managers.set_for_project(db, project, set(body.managerIds), ctx.admin)

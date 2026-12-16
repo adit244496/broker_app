@@ -36,6 +36,7 @@ import type {
   ProjectContent,
   ProjectManager,
   SalesManager,
+  SalesManagerEdit,
   ManagerRole,
   BrokerageFilter,
   BrokerageRecord,
@@ -790,41 +791,26 @@ export const mock = {
     return managers.map((m) => ({ ...m }));
   },
 
-  async addSalesManager(name: string, email: string, role: ManagerRole, password?: string): Promise<SalesManager> {
+  async addSalesManager(name: string, email: string, role: ManagerRole, projectIds: string[], password?: string): Promise<SalesManager> {
     await delay(400);
     requireAdmin();
     const address = email.trim().toLowerCase();
     if (managers.some((m) => m.email === address)) throw new Error('This person is already on the list.');
-    const manager = { id: nextManagerId++, name: name.trim(), email: address, role, createdAt: new Date().toISOString(), hasPassword: !!password, projectIds: [] };
+    const manager = { id: nextManagerId++, name: name.trim(), email: address, role, createdAt: new Date().toISOString(), hasPassword: !!password, projectIds };
     managers = [...managers, manager].sort((x, y) => x.name.localeCompare(y.name));
     return manager;
   },
 
-  async setManagerProjects(id: number, projectIds: string[]): Promise<SalesManager> {
+  async updateSalesManager(id: number, { password, projectIds, ...changes }: SalesManagerEdit): Promise<SalesManager> {
     await delay(300);
     requireAdmin();
-    managers = managers.map((m) => (m.id === id ? { ...m, projectIds } : m));
+    const email = changes.email.trim().toLowerCase();
+    const other = managers.find((m) => m.email === email && m.id !== id);
+    if (other) throw new Error(`${other.name} already uses this email.`);
+    managers = managers
+      .map((m) => (m.id === id ? { ...m, ...changes, email, projectIds: projectIds ?? m.projectIds, hasPassword: m.hasPassword || !!password } : m))
+      .sort((x, y) => x.name.localeCompare(y.name));
     return managers.find((m) => m.id === id)!;
-  },
-
-  async setManagerRole(id: number, role: ManagerRole): Promise<SalesManager> {
-    await delay(300);
-    requireAdmin();
-    managers = managers.map((m) => (m.id === id ? { ...m, role } : m));
-    return managers.find((m) => m.id === id)!;
-  },
-
-  async listManagerOptions(): Promise<ProjectManager[]> {
-    await delay(200);
-    requireAdmin();
-    return managers.filter((m) => session!.user.role !== 'head' || m.role === 'sales_manager').map(({ id, name, email, role }) => ({ id, name, email, role }));
-  },
-
-  async setSalesManagerPassword(id: number, password: string) {
-    await delay(300);
-    requireAdmin();
-    if (password.length < 8) throw new Error('Use at least 8 characters.');
-    managers = managers.map((m) => (m.id === id ? { ...m, hasPassword: true } : m));
   },
 
   async removeSalesManager(id: number) {
@@ -907,16 +893,6 @@ export const mock = {
     const saved = { restricted: access.restricted, brokerIds: access.restricted ? [...new Set(access.brokerIds)].sort() : [] };
     projectAccess.set(id, saved);
     return { ...saved, brokerIds: [...saved.brokerIds] };
-  },
-
-  async setProjectManagers(id: string, managerIds: number[]): Promise<ProjectManager[]> {
-    await delay(300);
-    requireAdmin();
-    managers = managers.map((m) => {
-      const others = m.projectIds.filter((p) => p !== id);
-      return { ...m, projectIds: managerIds.includes(m.id) ? [...others, id] : others };
-    });
-    return managersOf(id);
   },
 
   async setProjectBrokerage(id: string, terms: { brokeragePercent?: number; withdrawablePercent?: number }): Promise<BrokerageTerms> {

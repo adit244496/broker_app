@@ -2,15 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import type { ProjectRef } from '@/types';
 import { Icon } from './icons';
 
-/** Choose any number of projects; none chosen means all of them. */
+/** Choose any number of projects. As a filter, none chosen means all of them; with `assign`, none. */
 export function ProjectPicker({
   projects,
   value,
   onChange,
+  assign,
 }: {
   projects: ProjectRef[];
   value: string[];
   onChange: (ids: string[]) => void;
+  assign?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [needle, setNeedle] = useState('');
@@ -37,18 +39,19 @@ export function ProjectPicker({
   // Only projects that still exist count (one may have been removed since the link was made).
   const known = projects.filter((p) => chosen.has(p.id));
   const label =
-    known.length === 0 ? 'All projects' : known.length === 1 ? known[0]!.name : `${known.length} projects`;
+    known.length === 0 ? (assign ? 'Choose projects' : 'All projects') : known.length === 1 ? known[0]!.name : `${known.length} projects`;
   const shown = projects.filter((p) => p.name.toLowerCase().includes(needle.trim().toLowerCase()));
 
   const toggle = (id: string) => onChange(chosen.has(id) ? value.filter((v) => v !== id) : [...value, id]);
 
   return (
-    <div className="picker-menu" ref={box}>
+    <div className={`picker-menu${assign ? ' picker-field' : ''}`} ref={box}>
       <button
         type="button"
         className={`select picker-button${known.length ? ' has-value' : ''}`}
         aria-haspopup="true"
         aria-expanded={open}
+        aria-label={`Projects: ${label}`}
         onClick={() => setOpen((o) => !o)}
       >
         <Icon name="projects" size={16} />
@@ -79,9 +82,15 @@ export function ProjectPicker({
             {!shown.length ? <li className="picker-none">No project matches.</li> : null}
           </ul>
           <div className="picker-foot">
-            <button type="button" className="btn btn-ghost btn-small" onClick={() => onChange([])} disabled={!value.length}>
-              All projects
-            </button>
+            {assign ? (
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => onChange(known.length === projects.length ? [] : projects.map((p) => p.id))}>
+                {known.length === projects.length ? 'Clear all' : 'Select all'}
+              </button>
+            ) : (
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => onChange([])} disabled={!value.length}>
+                All projects
+              </button>
+            )}
             <button type="button" className="btn btn-primary btn-small" onClick={() => setOpen(false)}>
               Done
             </button>

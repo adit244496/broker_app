@@ -21,9 +21,7 @@ export const endpoints = {
   projectVideos: (id: string) => `/admin/projects/${encodeURIComponent(id)}/videos`,
   projectContent: (id: string) => `/admin/projects/${encodeURIComponent(id)}/content`,
   projectContentItem: (id: string, item: string) => `/admin/projects/${encodeURIComponent(id)}/content/${encodeURIComponent(item)}`,
-  projectSalesManagers: (id: string) => `/admin/projects/${encodeURIComponent(id)}/sales-managers`,
   brokerOptions: () => `/admin/broker-options`,
-  managerOptions: () => `/admin/manager-options`,
   projectBrokerage: (id: string) => `/admin/projects/${encodeURIComponent(id)}/brokerage`,
   brokerage: () => `/admin/brokerage`,
   withdrawals: () => `/admin/withdrawals`,
@@ -50,7 +48,4 @@ export const endpoints = {
   leadForm: () => `/admin/settings/lead-form`,
   resetLeadForm: () => `/admin/settings/lead-form/reset`,
   salesManager: (id: number) => `/admin/settings/sales-managers/${id}`,
-  salesManagerProjects: (id: number) => `/admin/settings/sales-managers/${id}/projects`,
-  salesManagerRole: (id: number) => `/admin/settings/sales-managers/${id}/role`,
-  salesManagerPassword: (id: number) => `/admin/settings/sales-managers/${id}/password`,
 } as const;

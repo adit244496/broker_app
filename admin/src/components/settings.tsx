@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 
 /** What the settings menu and a section's header say about it, e.g. "Active" or "Not set up". */
 export interface SectionStatus {
@@ -15,16 +15,34 @@ export function StatusPill({ status }: { status: SectionStatus }) {
   return <span className={`pill pill-${status.tone}`}>{status.label}</span>;
 }
 
+/** An ⓘ that explains on hover, keyboard focus or tap. */
+export function InfoTip({ label, children }: { label: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <span className="info-tip">
+      <button type="button" aria-label={label} aria-describedby={id}>
+        i
+      </button>
+      <span role="tooltip" id={id}>
+        {children}
+      </span>
+    </span>
+  );
+}
+
 /** One settings section: what it's for, whether it's set up, and the form itself. */
 export function SettingsSection({
   title,
+  info,
   description,
   status,
   meta,
   children,
 }: {
   title: string;
-  description: ReactNode;
+  /** Explanation behind an ⓘ next to the title. */
+  info?: ReactNode;
+  description?: ReactNode;
   status?: SectionStatus;
   /** Small print under the description, e.g. who saved it last. */
   meta?: ReactNode;
@@ -35,9 +53,10 @@ export function SettingsSection({
       <header className="settings-head">
         <div className="settings-title">
           <h2>{title}</h2>
+          {info ? <InfoTip label={`About ${title}`}>{info}</InfoTip> : null}
           {status ? <StatusPill status={status} /> : null}
         </div>
-        <p>{description}</p>
+        {description ? <p>{description}</p> : null}
         {meta ? <p className="settings-meta">{meta}</p> : null}
       </header>
       {children}

@@ -603,6 +603,15 @@ export interface SalesManager {
   projectIds: string[];
 }
 
+/** What an admin saves about one. Projects and password left out stay as they are. */
+export interface SalesManagerEdit {
+  name: string;
+  email: string;
+  role: ManagerRole;
+  projectIds?: string[];
+  password?: string;
+}
+
 export interface AdminUser {
   id: string;
   name: string;

@@ -5,11 +5,11 @@ projects each).
 Sales managers (role "hod" in the database, their former name) decide the new leads of their projects, see their
 dashboard, leads and brokers, and keep the projects' photos, documents, schemes and videos up to date. Nothing else.
 
-HODs (role "head") are admins limited to their projects: also the brokerage, withdrawals, visibility and sales managers
-of those projects. Broker registrations aren't tied to a project: every HOD decides those; sales managers are only
+HODs (role "head") are admins limited to their projects: also the brokerage, withdrawals and visibility of those
+projects. Broker registrations aren't tied to a project: every HOD decides those; sales managers are only
 emailed them.
 
-Admins see everything, and alone change the settings and who has which role.
+Admins see everything, and alone change the settings, who has which role and who runs which projects.
 """
 
 import logging
@@ -70,19 +70,12 @@ def has_project(db: Session, user: AdminUser, project_id: str | None) -> bool:
     return user.role == ADMIN or db.get(ProjectHod, (project_id, user.id)) is not None
 
 
-def assignable(db: Session, by: AdminUser) -> list[AdminUser]:
-    """Who this user may put on a project: admins anyone, HODs sales managers."""
-    return [m for m in active(db) if by.role == ADMIN or m.role == SALES_MANAGER]
-
-
 def set_for_project(db: Session, project: Record, manager_ids: set[int], by: AdminUser) -> list[AdminUser]:
-    """Replaces the project's HODs and sales managers; an HOD only its sales managers. Raises ValueError for someone
-    they can't assign. Caller commits."""
-    managers = [m for m in assignable(db, by) if m.id in manager_ids]
+    """Replaces the project's HODs and sales managers. Raises ValueError for someone no longer on the list. Caller
+    commits."""
+    managers = [m for m in active(db) if m.id in manager_ids]
     if len(managers) != len(manager_ids):
         raise ValueError("One of the selected people was removed or changed role. Reload the page and try again.")
-    if by.role != ADMIN:
-        managers = sorted([*managers, *(m for m in by_project(db).get(project["Id"], []) if m.role == HEAD)], key=lambda m: m.name)
     db.execute(delete(ProjectHod).where(ProjectHod.sf_project_id == project["Id"]))
     db.add_all(ProjectHod(sf_project_id=project["Id"], hod_id=m.id) for m in managers)
     detail = f"{project.get('Name')}: " + (", ".join(m.name for m in managers) or "none (admins only)")

@@ -1,13 +1,120 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { projectApi, settingsApi } from '@/api/services';
+import { ProjectPicker } from '@/components/ProjectPicker';
 import { Notice, SettingsSection, type NoticeMessage, type SectionStatus } from '@/components/settings';
 import { ErrorState, Loading } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
-import type { ManagerRole, SalesManager } from '@/types';
+import type { ManagerRole, ProjectRef, SalesManager } from '@/types';
 import { formatDate } from '@/utils/format';
 
 const ROLE_LABELS: Record<ManagerRole, string> = { sales_manager: 'Sales manager', head: 'HOD' };
+
+function ProjectTags({ projects, ids }: { projects: ProjectRef[]; ids: string[] }) {
+  const names = projects.filter((p) => ids.includes(p.id)).map((p) => p.name);
+  return (
+    <div className="people-tags">
+      {names.length ? names.map((n) => <span key={n}>{n}</span>) : <small className="danger-text">No projects yet: sees and gets no leads</small>}
+    </div>
+  );
+}
+
+/** Everything about one person in one form, saved together. */
+function EditUser({
+  user,
+  projects,
+  onSaved,
+  onCancel,
+}: {
+  user: SalesManager;
+  /** Undefined until they load: then the projects stay as they are. */
+  projects?: ProjectRef[];
+  onSaved: (saved: SalesManager, text: string) => void;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState(user.name);
+  const [email, setEmail] = useState(user.email);
+  const [role, setRole] = useState(user.role);
+  const [password, setPassword] = useState('');
+  const [chosen, setChosen] = useState(user.projectIds);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  const newEmail = email.trim().toLowerCase() !== user.email.toLowerCase();
+  const signsOut = !!user.hasPassword && (newEmail || role !== user.role || !!password);
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(undefined);
+    try {
+      const saved = await settingsApi.updateSalesManager(user.id, {
+        name: name.trim(),
+        email: email.trim(),
+        role,
+        // Only projects still in the app.
+        projectIds: projects?.filter((p) => chosen.includes(p.id)).map((p) => p.id),
+        password: password || undefined,
+      });
+      onSaved(saved, password ? `${saved.name} is saved. Share the new password with them securely; they sign in with ${saved.email}.` : `${saved.name} is saved.`);
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="people-edit" onSubmit={save} noValidate aria-label={`Edit ${user.name}`}>
+      <div className="settings-row">
+        <label className="field">
+          Name
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} autoFocus />
+        </label>
+        <label className="field">
+          Email
+          <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </label>
+        <label className="field">
+          Role
+          <select className="select" value={role} onChange={(e) => setRole(e.target.value as ManagerRole)}>
+            <option value="sales_manager">{ROLE_LABELS.sales_manager}</option>
+            <option value="head">{ROLE_LABELS.head}</option>
+          </select>
+        </label>
+        <label className="field">
+          {user.hasPassword ? 'New password (optional)' : 'Portal password (optional)'}
+          <input
+            className="input"
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder={user.hasPassword ? 'Leave empty to keep it' : '8+ characters'}
+          />
+        </label>
+      </div>
+      {projects ? (
+        <>
+          <div className="field">
+            Projects
+            <ProjectPicker assign projects={projects} value={chosen} onChange={setChosen} />
+          </div>
+          <ProjectTags projects={projects} ids={chosen} />
+        </>
+      ) : null}
+      {newEmail ? <p className="field-help">Approval links already sent to {user.email} will stop working.</p> : null}
+      {signsOut ? <p className="field-help">They will have to sign in again.</p> : null}
+      <Notice notice={error ? { kind: 'error', text: error } : undefined} />
+      <div className="settings-actions">
+        <button type="submit" className="btn btn-primary" disabled={busy || name.trim().length < 2 || !email.includes('@') || (password.length > 0 && password.length < 8)}>
+          {busy ? 'Saving…' : 'Save'}
+        </button>
+        <button type="button" className="btn btn-ghost" disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
 
 /** Who runs the projects, and as what. With a password they use the portal too. */
 export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolean; onStatus: (s: SectionStatus) => void }) {
@@ -17,13 +124,11 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<ManagerRole>('sales_manager');
-  // Whose password is being set, and the new password.
-  const [pwFor, setPwFor] = useState<number>();
-  const [newPw, setNewPw] = useState('');
-  // Whose projects are being chosen, and the choice.
   const projects = useAsync(() => projectApi.list());
-  const [projectsFor, setProjectsFor] = useState<number>();
-  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  // Who is being edited.
+  const [editing, setEditing] = useState<number>();
+  // Of the person being added.
+  const [chosen, setChosen] = useState<string[]>([]);
   const [busy, setBusy] = useState<string>();
   const [notice, setNotice] = useState<NoticeMessage>();
   const rows = list ?? managers.data ?? [];
@@ -39,79 +144,20 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
     setBusy('add');
     setNotice(undefined);
     try {
-      const manager = await settingsApi.addSalesManager(name.trim(), email.trim(), role, password || undefined);
+      const manager = await settingsApi.addSalesManager(name.trim(), email.trim(), role, chosen, password || undefined);
       setList([...rows.filter((h) => h.id !== manager.id), manager].sort((a, b) => a.name.localeCompare(b.name)));
       setName('');
       setEmail('');
       setPassword('');
       setRole('sales_manager');
-      setNotice({
-        kind: 'success',
-        text: manager.hasPassword
-          ? `${manager.name} added as ${ROLE_LABELS[manager.role]}. Now choose their projects below. They can sign in to the portal with ${manager.email}.`
-          : `${manager.name} added as ${ROLE_LABELS[manager.role]}. Now choose their projects below.`,
-      });
+      setChosen([]);
+      setNotice({ kind: 'success', text: `${manager.name} added as ${ROLE_LABELS[manager.role]}.` });
     } catch (err) {
       setNotice({ kind: 'error', text: (err as Error).message });
     } finally {
       setBusy(undefined);
     }
   };
-
-  const savePassword = async (manager: SalesManager) => {
-    setBusy(`pw-${manager.id}`);
-    setNotice(undefined);
-    try {
-      await settingsApi.setSalesManagerPassword(manager.id, newPw);
-      setList(rows.map((h) => (h.id === manager.id ? { ...h, hasPassword: true } : h)));
-      setPwFor(undefined);
-      setNewPw('');
-      setNotice({
-        kind: 'success',
-        text: `${manager.name} can now sign in with ${manager.email} and this password. Share it with them securely; they can change it under “Change password”.`,
-      });
-    } catch (err) {
-      setNotice({ kind: 'error', text: (err as Error).message });
-    } finally {
-      setBusy(undefined);
-    }
-  };
-
-  const changeRole = async (m: SalesManager, next: ManagerRole) => {
-    const what =
-      next === 'head'
-        ? `Make ${m.name} an HOD? They can then approve broker registrations, and handle brokerage and withdrawals for their projects.`
-        : `Make ${m.name} a sales manager? They can then only approve leads, see the dashboard and upload content for their projects.`;
-    if (!window.confirm(`${what} They will have to sign in again.`)) return;
-    setBusy(`role-${m.id}`);
-    setNotice(undefined);
-    try {
-      const saved = await settingsApi.setManagerRole(m.id, next);
-      setList(rows.map((x) => (x.id === m.id ? saved : x)));
-      setNotice({ kind: 'success', text: `${m.name} is now ${next === 'head' ? 'an HOD' : 'a sales manager'}.` });
-    } catch (err) {
-      setNotice({ kind: 'error', text: (err as Error).message });
-    } finally {
-      setBusy(undefined);
-    }
-  };
-
-  const saveProjects = async (m: SalesManager) => {
-    setBusy(`projects-${m.id}`);
-    setNotice(undefined);
-    try {
-      // Only projects still in the app.
-      const saved = await settingsApi.setManagerProjects(m.id, (projects.data ?? []).filter((p) => chosen.has(p.id)).map((p) => p.id));
-      setList(rows.map((x) => (x.id === m.id ? saved : x)));
-      setProjectsFor(undefined);
-      setNotice({ kind: 'success', text: `${m.name}’s projects are saved.` });
-    } catch (err) {
-      setNotice({ kind: 'error', text: (err as Error).message });
-    } finally {
-      setBusy(undefined);
-    }
-  };
-  const projectNames = (m: SalesManager) => (projects.data ?? []).filter((p) => m.projectIds.includes(p.id)).map((p) => p.name);
 
   const remove = async (manager: SalesManager) => {
     if (!window.confirm(`Remove ${manager.name}? Their unused Approve/Deny links will stop working.`)) return;
@@ -130,7 +176,18 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
   return (
     <SettingsSection
       title="HODs & sales managers"
-      description="Both work only on the projects you give them. Sales managers approve leads, see the dashboard and upload schemes, photos, documents and videos. HODs can do what an admin can for their projects: also broker registrations, brokerage, withdrawals and project visibility, but not these settings. Set a password so they can sign in; without one they only get emails."
+      info={
+        <>
+          <p>Both work only on the projects you give them.</p>
+          <p>
+            <strong>Sales managers</strong> approve leads, see the dashboard and upload schemes, photos, documents and videos.
+          </p>
+          <p>
+            <strong>HODs</strong> can do what an admin can for their projects: also broker registrations, brokerage, withdrawals and project visibility, but not these settings.
+          </p>
+          <p>Set a password so they can sign in; without one they only get emails.</p>
+        </>
+      }
     >
       <div className="settings-form settings-wide">
         {!emailReady ? (
@@ -160,6 +217,7 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
                   <div className="people-name">
                     <div className="people-title">
                       <strong>{h.name}</strong>
+                      <span className="pill pill-info">{ROLE_LABELS[h.role]}</span>
                       <span className={`pill pill-${h.hasPassword ? 'success' : 'neutral'}`}>{h.hasPassword ? 'Can sign in' : 'Email only'}</span>
                     </div>
                     <small>
@@ -167,108 +225,38 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
                       {h.createdAt ? ` · added ${formatDate(h.createdAt)}` : ''}
                     </small>
                   </div>
-                  <select
-                    className="select"
-                    aria-label={`Role of ${h.name}`}
-                    value={h.role}
-                    disabled={!!busy}
-                    onChange={(e) => void changeRole(h, e.target.value as ManagerRole)}
-                  >
-                    <option value="sales_manager">{ROLE_LABELS.sales_manager}</option>
-                    <option value="head">{ROLE_LABELS.head}</option>
-                  </select>
                   <span className="people-actions">
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-small"
-                      disabled={!!busy || !projects.data}
-                      onClick={() => {
-                        setProjectsFor(h.id);
-                        setChosen(new Set(h.projectIds));
-                        setPwFor(undefined);
-                      }}
-                    >
-                      Projects
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-small"
-                      disabled={!!busy}
-                      onClick={() => {
-                        setPwFor(h.id);
-                        setProjectsFor(undefined);
-                        setNewPw('');
-                      }}
-                    >
-                      {h.hasPassword ? 'Reset password' : 'Set password'}
-                    </button>
+                    {editing === h.id ? null : (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-small"
+                        aria-label={`Edit ${h.name}`}
+                        disabled={!!busy}
+                        onClick={() => {
+                          setEditing(h.id);
+                          setNotice(undefined);
+                        }}
+                      >
+                        Edit
+                      </button>
+                    )}
                     <button type="button" className="btn btn-danger btn-small" disabled={!!busy} onClick={() => remove(h)}>
                       {busy === `remove-${h.id}` ? 'Removing…' : 'Remove'}
                     </button>
                   </span>
                 </div>
-                {projects.data && projectsFor !== h.id ? (
-                  <div className="people-tags" aria-label={`Projects of ${h.name}`}>
-                    {projectNames(h).length ? projectNames(h).map((p) => <span key={p}>{p}</span>) : <small className="danger-text">No projects yet: gets no leads</small>}
-                  </div>
-                ) : null}
-                {projectsFor === h.id ? (
-                  <div className="people-projects">
-                    <ul className="checklist" aria-label={`Projects of ${h.name}`}>
-                      {(projects.data ?? []).map((p) => (
-                        <li key={p.id}>
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={chosen.has(p.id)}
-                              onChange={() =>
-                                setChosen((c) => {
-                                  const next = new Set(c);
-                                  if (!next.delete(p.id)) next.add(p.id);
-                                  return next;
-                                })
-                              }
-                            />
-                            <span className="checklist-name">{p.name}</span>
-                          </label>
-                        </li>
-                      ))}
-                    </ul>
-                    <div className="settings-actions">
-                      <button type="button" className="btn btn-primary" disabled={!!busy} onClick={() => saveProjects(h)}>
-                        {busy === `projects-${h.id}` ? 'Saving…' : 'Save projects'}
-                      </button>
-                      <button type="button" className="btn btn-ghost" disabled={!!busy} onClick={() => setProjectsFor(undefined)}>
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
-                {pwFor === h.id ? (
-                  <form
-                    className="people-password"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void savePassword(h);
+                {projects.data && editing !== h.id ? <ProjectTags projects={projects.data} ids={h.projectIds} /> : null}
+                {editing === h.id ? (
+                  <EditUser
+                    user={h}
+                    projects={projects.data}
+                    onCancel={() => setEditing(undefined)}
+                    onSaved={(saved, text) => {
+                      setList(rows.map((x) => (x.id === saved.id ? saved : x)).sort((a, b) => a.name.localeCompare(b.name)));
+                      setEditing(undefined);
+                      setNotice({ kind: 'success', text });
                     }}
-                  >
-                    <input
-                      className="input"
-                      type="password"
-                      autoComplete="new-password"
-                      aria-label={`New password for ${h.name}`}
-                      placeholder="New password, 8+ characters"
-                      value={newPw}
-                      onChange={(e) => setNewPw(e.target.value)}
-                      autoFocus
-                    />
-                    <button className="btn btn-primary" type="submit" disabled={!!busy || newPw.length < 8}>
-                      {busy === `pw-${h.id}` ? 'Saving…' : 'Save'}
-                    </button>
-                    <button className="btn btn-ghost" type="button" disabled={!!busy} onClick={() => setPwFor(undefined)}>
-                      Cancel
-                    </button>
-                  </form>
+                  />
                 ) : null}
               </li>
             ))}
@@ -279,7 +267,7 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
       </div>
 
       <form className="settings-form settings-extra" onSubmit={add} noValidate>
-        <h3>Add an HOD or sales manager</h3>
+        <h3>Add a user</h3>
         <div className="settings-row">
           <label className="field">
             Name
@@ -307,6 +295,11 @@ export function SalesManagersCard({ emailReady, onStatus }: { emailReady: boolea
               placeholder="8+ characters"
             />
           </label>
+          <div className="field">
+            Projects
+            <ProjectPicker assign projects={projects.data ?? []} value={chosen} onChange={setChosen} />
+            <span className="field-help">They see and work on only these.</span>
+          </div>
         </div>
         <div className="settings-actions">
           <button

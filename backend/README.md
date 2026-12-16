@@ -217,7 +217,7 @@ leads whose Opportunity stage is Booked or Closed Won (Booking Cancelled doesn't
 **3. Leads.** Nothing a broker submits goes to Salesforce until it's approved (`app/lead_approvals.py`):
 
 1. `POST /enquiries` keeps the lead in our `lead_requests` table ("LRQ…" Id, shown to the broker as "Awaiting approval")
-   and emails every active admin and the project's HODs and sales managers (portal: Projects → People) all its details
+   and emails every active admin and the project's HODs and sales managers (portal: Settings → Users) all its details
    with Approve/Reject links (`/lead-review`). Admins can also decide on the portal's Leads page. The first decision
    counts. Without working SMTP no emails go out, and only the portal works.
 2. **Duplicates** (same mobile number, any project or broker) are always accepted from the broker. The email, the review
@@ -359,9 +359,9 @@ registration is undecided (`GET /broker-review/document`). Files never submitted
 ## HODs and sales managers
 
 Both run one or more projects, and a project can have several of each (`app/sales_managers.py`). Admins add them in
-**Settings → HODs & sales managers** (name, email, role, projects, and optionally a portal password), and can switch
-someone's role there (`PUT /admin/settings/sales-managers/{id}/role` `{ role: "sales_manager" | "head" }`; they're signed
-out and keep their projects). The former email-only contacts of a project are converted to sales managers when the server
+**Settings → Users** (name, email, role, projects, and optionally a portal password), and can edit all of it there
+(`PUT /admin/settings/sales-managers/{id}` `{ name, email, role: "sales_manager" | "head", projectIds?, password? }`). A new
+email, role or password signs them out; a new email also retires the approval links sent to the old address. The former email-only contacts of a project are converted to sales managers when the server
 starts or `init-db` runs.
 
 | For their projects | Sales manager | HOD | Admin (all projects) |
@@ -373,7 +373,7 @@ starts or `init-db` runs.
 | Brokerage: see it, set the terms | no | yes | yes |
 | Withdrawals: approve, reject, close as paid | no (emailed) | yes | yes |
 | Who sees the project | no | yes | yes |
-| Who runs the project | no | its sales managers | yes |
+| Who runs the project | no | no | yes |
 | Settings, people and roles | no | no | yes |
 
 The backend enforces this: `Reviewer`, `Head` and `Admin` in `app/deps.py`. In the database (`admin_users.role`) an HOD is

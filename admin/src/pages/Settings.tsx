@@ -12,6 +12,7 @@ import { StatusVisibilityCard } from './StatusVisibilityCard';
 import { WhatsAppSettingsCard } from './WhatsAppSettingsCard';
 
 const GROUPS = [
+  { title: 'Users', items: [{ id: 'sales-managers', label: 'HODs & sales managers' }] },
   {
     title: 'Messages',
     items: [
@@ -20,7 +21,6 @@ const GROUPS = [
       { id: 'whatsapp', label: 'WhatsApp' },
     ],
   },
-  { title: 'People', items: [{ id: 'sales-managers', label: 'HODs & sales managers' }] },
   {
     title: 'Broker app',
     items: [
@@ -61,13 +61,13 @@ export function SettingsPage() {
     statuses: <StatusVisibilityCard onStatus={onStatuses} />,
   };
 
-  if (!section || !Object.hasOwn(content, section)) return <Navigate to="/settings/email" replace />;
+  if (!section || !Object.hasOwn(content, section)) return <Navigate to={`/settings/${GROUPS[0].items[0].id}`} replace />;
 
   const group = GROUPS.find((g) => g.items.some((i) => i.id === section))!;
 
   return (
     <>
-      <PageHeader title="Settings" subtitle="How the app sends messages, who runs the projects, and what brokers see" />
+      <PageHeader title="Settings" subtitle="Who runs the projects, how the app sends messages, and what brokers see" />
       <nav className="page-tabs" aria-label="Settings">
         {GROUPS.map((g) => (
           <Link key={g.title} to={`/settings/${g.items[0].id}`} className={g === group ? 'active' : undefined} aria-current={g === group ? 'true' : undefined}>

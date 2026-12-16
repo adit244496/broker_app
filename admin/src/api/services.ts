@@ -34,8 +34,8 @@ import type {
   LeadRequestStatus,
   ContentKind,
   ProjectContent,
-  ProjectManager,
   SalesManager,
+  SalesManagerEdit,
   ManagerRole,
   BrokerageFilter,
   BrokerageRecord,
@@ -233,23 +233,14 @@ export const settingsApi = {
     return (await request<{ records: SalesManager[] }>(endpoints.salesManagers())).records;
   },
   /** `password` (optional) lets them sign in to the portal too. */
-  async addSalesManager(name: string, email: string, role: ManagerRole, password?: string): Promise<SalesManager> {
-    if (env.useMock) return mock.addSalesManager(name, email, role, password);
-    return request<SalesManager>(endpoints.salesManagers(), { method: 'POST', body: { name, email, role, password: password || undefined } });
+  async addSalesManager(name: string, email: string, role: ManagerRole, projectIds: string[], password?: string): Promise<SalesManager> {
+    if (env.useMock) return mock.addSalesManager(name, email, role, projectIds, password);
+    return request<SalesManager>(endpoints.salesManagers(), { method: 'POST', body: { name, email, role, projectIds, password: password || undefined } });
   },
-  /** Replaces the projects they run. */
-  async setManagerProjects(id: number, projectIds: string[]): Promise<SalesManager> {
-    if (env.useMock) return mock.setManagerProjects(id, projectIds);
-    return request<SalesManager>(endpoints.salesManagerProjects(id), { method: 'PUT', body: { projectIds } });
-  },
-  /** They're signed out, and see the new role when they sign in again. */
-  async setManagerRole(id: number, role: ManagerRole): Promise<SalesManager> {
-    if (env.useMock) return mock.setManagerRole(id, role);
-    return request<SalesManager>(endpoints.salesManagerRole(id), { method: 'PUT', body: { role } });
-  },
-  async setSalesManagerPassword(id: number, password: string): Promise<void> {
-    if (env.useMock) return mock.setSalesManagerPassword(id, password);
-    await request(endpoints.salesManagerPassword(id), { method: 'PUT', body: { password } });
+  /** Saves all of it or nothing. A new email, role or password signs them out. */
+  async updateSalesManager(id: number, changes: SalesManagerEdit): Promise<SalesManager> {
+    if (env.useMock) return mock.updateSalesManager(id, changes);
+    return request<SalesManager>(endpoints.salesManager(id), { method: 'PUT', body: changes });
   },
   async removeSalesManager(id: number): Promise<void> {
     if (env.useMock) return mock.removeSalesManager(id);
@@ -296,16 +287,6 @@ export const projectApi = {
     if (env.useMock) return mock.listBrokers({});
     const res = await request<ListResponse>(endpoints.brokerOptions());
     return res.records.map(map.brokerWithStatsFromSf);
-  },
-  /** Who the signed-in user may put on a project: an admin anyone, an HOD sales managers. */
-  async managerOptions(): Promise<ProjectManager[]> {
-    if (env.useMock) return mock.listManagerOptions();
-    return (await request<{ records: ProjectManager[] }>(endpoints.managerOptions())).records;
-  },
-  /** Replaces the project's HODs and sales managers (an HOD changes only the sales managers). */
-  async setManagers(id: string, managerIds: number[]): Promise<ProjectManager[]> {
-    if (env.useMock) return mock.setProjectManagers(id, managerIds);
-    return (await request<{ salesManagers: ProjectManager[] }>(endpoints.projectSalesManagers(id), { method: 'PUT', body: { managerIds } })).salesManagers;
   },
   /** Applies to bookings from now on. */
   async setBrokerage(id: string, terms: { brokeragePercent?: number; withdrawablePercent?: number }): Promise<BrokerageTerms> {

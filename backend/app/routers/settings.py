@@ -16,7 +16,7 @@ from app.partners import MOBILE_RE, normalize_mobile
 from app.sms import SmsError
 from app.whatsapp import WhatsAppError, client_for
 from app.salesforce.base import SalesforceError
-from app.models import PROJECT_ROLES, AdminUser, AppSetting, AuditLog, ProjectHod, ReviewLink
+from app.models import PROJECT_ROLES, AdminUser, AppSetting, AuditLog, LeadReviewLink, ProjectHod, ReviewLink, WithdrawalReviewLink
 from app.notify import EmailError, SmtpEmail
 from app.routers.admin import PORTAL_MIN_PASSWORD, revoke_portal_sessions
 from app.security import encrypt_secret, hash_password, new_otp
@@ -470,6 +470,13 @@ def _person(db: Db, person_id: int) -> AdminUser:
     return user
 
 
+def _projects(sf: Salesforce, ids: list[str]) -> list[dict]:
+    projects = [p for p in sf.list_projects() if p["Id"] in set(ids)] if ids else []
+    if len(projects) != len(set(ids)):
+        raise HTTPException(400, "One of the selected projects is no longer in the app. Reload the page and try again.")
+    return projects
+
+
 RoleName = Literal["sales_manager", "head"]
 
 
@@ -479,6 +486,7 @@ class HodIn(BaseModel):
     role: RoleName = "sales_manager"
     # Optional: lets the person sign in to the portal too. They can change it after signing in.
     password: str | None = Field(default=None, min_length=PORTAL_MIN_PASSWORD, max_length=200)
+    projectIds: list[str] = Field(default_factory=list, max_length=500)
 
 
 class HodPasswordIn(BaseModel):
@@ -486,14 +494,15 @@ class HodPasswordIn(BaseModel):
 
 
 @router.post("/sales-managers", status_code=201)
-def add_hod(body: HodIn, ctx: Admin, db: Db):
-    """Adds an HOD or a sales manager. With a password they can also sign in."""
+def add_hod(body: HodIn, ctx: Admin, db: Db, sf: Salesforce):
+    """Adds an HOD or a sales manager, on the given projects. With a password they can also sign in."""
     email = str(body.email).lower()
     user = db.scalar(select(AdminUser).where(func.lower(AdminUser.email) == email))
     if user and user.role not in PROJECT_ROLES:
         raise HTTPException(409, "This email belongs to a portal admin. Use a different address.")
     if user and user.is_active:
         raise HTTPException(409, "This person is already on the list.")
+    projects = _projects(sf, body.projectIds)
     if user:  # re-adding someone who was removed
         user.is_active = True
         user.name = body.name.strip()
@@ -505,6 +514,8 @@ def add_hod(body: HodIn, ctx: Admin, db: Db):
         user.password_hash = hash_password(body.password)
     db.flush()
     db.add(AuditLog(admin_id=ctx.admin.id, action="hod_add", detail=f"{email} ({body.role})"))
+    if projects:
+        sales_managers.set_projects(db, user, projects, ctx.admin)
     db.commit()
     return _hod_view(db, user)
 
@@ -546,11 +557,64 @@ class ManagerProjectsIn(BaseModel):
 def set_manager_projects(hod_id: int, body: ManagerProjectsIn, ctx: Admin, db: Db, sf: Salesforce):
     """Replaces the projects this person runs."""
     user = _person(db, hod_id)
-    wanted = set(body.projectIds)
-    projects = [p for p in sf.list_projects() if p["Id"] in wanted]
-    if len(projects) != len(wanted):
-        raise HTTPException(400, "One of the selected projects is no longer in the app. Reload the page and try again.")
-    sales_managers.set_projects(db, user, projects, ctx.admin)
+    sales_managers.set_projects(db, user, _projects(sf, body.projectIds), ctx.admin)
+    db.commit()
+    return _hod_view(db, user)
+
+
+class PersonIn(BaseModel):
+    name: str = Field(min_length=2, max_length=200)
+    email: EmailStr
+    role: RoleName
+    # Left out = unchanged.
+    projectIds: list[str] | None = Field(default=None, max_length=500)
+    password: str | None = Field(default=None, min_length=PORTAL_MIN_PASSWORD, max_length=200)
+
+
+@router.put("/sales-managers/{hod_id}")
+def edit_person(hod_id: int, body: PersonIn, ctx: Admin, db: Db, sf: Salesforce):
+    """
+    Saves everything about a person at once, or nothing. A new email, role or password signs them out; a new email also
+    retires the links sent to the old address, which may not be theirs.
+    """
+    user = _person(db, hod_id)
+    name, email, role = body.name.strip(), str(body.email).lower(), sales_managers.ROLES[body.role]
+    if len(name) < 2:
+        raise HTTPException(400, "Enter the person's name.")
+    other = db.scalar(select(AdminUser).where(func.lower(AdminUser.email) == email, AdminUser.id != user.id))
+    if other:
+        detail = ("This email belongs to a portal admin. Use a different address." if other.role not in PROJECT_ROLES
+                  else f"{other.name} already uses this email." if other.is_active
+                  else "This email belongs to someone who was removed. Add them again instead.")
+        raise HTTPException(409, detail)
+    projects = None if body.projectIds is None else _projects(sf, body.projectIds)
+
+    changes = []
+    if name != user.name:
+        changes.append(f"name {user.name} -> {name}")
+        user.name = name
+    new_email = email != user.email.lower()
+    if new_email:
+        changes.append(f"email {user.email} -> {email}")
+        user.email = email
+        for link, reviewer in ((ReviewLink, ReviewLink.hod_id), (LeadReviewLink, LeadReviewLink.admin_id)):
+            db.execute(update(link).where(reviewer == user.id, link.used_at.is_(None)).values(used_at=utcnow()))
+        db.execute(delete(WithdrawalReviewLink).where(WithdrawalReviewLink.admin_id == user.id))
+    new_role = role != user.role
+    if new_role:
+        changes.append(f"role {body.role}")
+        user.role = role
+    if body.password:
+        changes.append("password")
+        user.password_hash = hash_password(body.password)
+        user.failed_logins = 0
+        user.locked_until = None
+    if new_email or new_role or body.password:
+        revoke_portal_sessions(db, user.id)
+    if changes:
+        db.add(AuditLog(admin_id=ctx.admin.id, action="hod_edit", detail=f"{user.email}: {', '.join(changes)}"[:2000]))
+    if projects is not None and {p["Id"] for p in projects} != sales_managers.project_ids(db, user):
+        sales_managers.set_projects(db, user, projects, ctx.admin)
     db.commit()
     return _hod_view(db, user)
 
