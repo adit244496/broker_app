@@ -54,15 +54,18 @@ def review_page(db: Db, token: Annotated[str, Query(max_length=100)], action: st
     if w.status != withdrawals.REQUESTED:
         return _decided_page(w)
     t = escape(token)
-    cells = "".join(f"<tr><td>{escape(k)}</td><td><strong>{escape(v)}</strong></td></tr>" for k, v in staff_emails.claim_rows(db, w, b) if v and k != "Bill")
-    bill = f'<a href="withdrawal-review/bill?token={t}" target="_blank" rel="noopener">{escape(w.filename)}</a>' if w.filename else "Not attached"
+    cells = "".join(f"<tr><td>{escape(k)}</td><td><strong>{escape(v)}</strong></td></tr>" for k, v in staff_emails.claim_rows(db, w, b) if v and k != "Bills")
+    bill = "<br>".join(
+        f'<a href="withdrawal-review/bill?token={t}&amp;n={i}" target="_blank" rel="noopener">{escape(x.filename)}</a>'
+        for i, x in enumerate(withdrawals.bills(w))
+    ) or "Not attached"
     warning = ('<p class="bad"><strong>This booking was cancelled in Salesforce after the request was made.</strong></p>'
                if brokerage.amounts(b)["status"] == brokerage.CANCELLED else "")
     return _page("Brokerage claim", f"""
 <h1>Brokerage claim</h1>
 <p>Hello {escape(user.name)}, please approve or reject this request. After approving, transfer the money and mark it paid in the Partner Admin portal.</p>
 {warning}
-<table>{cells}<tr><td>Bill</td><td>{bill}</td></tr></table>
+<table>{cells}<tr><td>Bills</td><td>{bill}</td></tr></table>
 <form method="post" action="withdrawal-review" class="{'focus' if action == 'approve' else ''}">
   <input type="hidden" name="token" value="{t}"><input type="hidden" name="decision" value="approve">
   <button class="approve" type="submit">Approve {staff_emails.rupees(w.amount)}</button>
@@ -76,15 +79,16 @@ def review_page(db: Db, token: Annotated[str, Query(max_length=100)], action: st
 
 
 @router.get("/bill")
-def review_bill(db: Db, token: Annotated[str, Query(max_length=100)]) -> Response:
-    """The bill of the request this link is for, while it's waiting for a decision."""
+def review_bill(db: Db, token: Annotated[str, Query(max_length=100)], n: Annotated[int, Query(ge=0)] = 0) -> Response:
+    """A bill of the request this link is for, while it's waiting for a decision."""
     found = _usable(db, token)
     if isinstance(found, HTMLResponse):
         return found
     w, _, _ = found
-    if w.status != withdrawals.REQUESTED or not w.filename:
+    bills = withdrawals.bills(w)
+    if w.status != withdrawals.REQUESTED or n >= len(bills):
         raise HTTPException(404, "Bill not available. Sign in to the Partner Admin portal to see it.")
-    return withdrawals.bill_response(w)
+    return withdrawals.bill_response(bills[n])
 
 
 @router.post("", response_class=HTMLResponse)

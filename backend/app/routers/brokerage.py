@@ -50,18 +50,24 @@ async def request_withdrawal(
     amount: Annotated[str, Form(max_length=20, description="Rupees, up to two decimals")],
     note: Annotated[str, Form(max_length=1000)] = "",
     filename: Annotated[str, Form(max_length=300)] = "",
-    file: UploadFile | None = File(default=None, description="The bill: PDF, JPG or PNG, up to 5 MB"),
+    filenames: Annotated[list[str] | None, Form(description="The names of `files`, in the same order")] = None,
+    files: list[UploadFile] | None = File(default=None, description="Bills: up to 10 PDF, JPG or PNG files, 5 MB each, 30 MB together"),
+    file: UploadFile | None = File(default=None, description="One bill, with `filename`: apps from before `files`"),
 ):
     """Asks to be paid brokerage on one booking, up to what it has left to withdraw. The admins and the project's
     HODs are emailed to approve or reject it, its sales managers to know."""
     booking = db.get(Booking, lead_id)
     if not booking or booking.partner_id != ctx.account_id:
         raise HTTPException(404, "Booking not found")
-    data = await file.read(MAX_MB * 1024 * 1024 + 1) if file else None
+    uploads = [(filename or file.filename, file)] if file else []
+    names = filenames or []
+    uploads += [((names[i] if i < len(names) else "") or f.filename, f) for i, f in enumerate(files or [])]
+    if len(uploads) > withdrawals.MAX_BILLS:
+        raise HTTPException(422, f"Attach up to {withdrawals.MAX_BILLS} files.")
+    bills = [(name, await f.read(MAX_MB * 1024 * 1024 + 1)) for name, f in uploads]
     partner = db.get(PartnerRecord, ctx.account_id)
     try:
-        w = withdrawals.request(db, booking, partner.name if partner else None, amount, note,
-                                filename or (file.filename if file else None), data)
+        w = withdrawals.request(db, booking, partner.name if partner else None, amount, note, bills)
     except withdrawals.WithdrawalError as e:
         raise HTTPException(422, str(e)) from None
     db.flush()
@@ -213,8 +219,8 @@ def close_withdrawal(withdrawal_id: int, body: CloseIn, ctx: Head, db: Db, push:
 
 
 @router.get("/admin/withdrawals/{withdrawal_id}/bill")
-def open_bill(withdrawal_id: int, ctx: Head, db: Db):
-    w = _withdrawal(db, ctx, withdrawal_id)
-    if not w.filename:
-        raise HTTPException(404, "No bill was attached to this request.")
-    return withdrawals.bill_response(w)
+def open_bill(withdrawal_id: int, ctx: Head, db: Db, n: Annotated[int, Query(ge=0, description="Which of `bills`, from 0")] = 0):
+    bills = withdrawals.bills(_withdrawal(db, ctx, withdrawal_id))
+    if n >= len(bills):
+        raise HTTPException(404, "That bill isn't attached to this request.")
+    return withdrawals.bill_response(bills[n])

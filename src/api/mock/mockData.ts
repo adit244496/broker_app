@@ -484,7 +484,7 @@ export const mock = {
       withdrawals: mockWithdrawals.filter((w) => ids.has(w.leadId)).reverse(),
     };
   },
-  async withdraw(leadId: string, amount: string, note?: string, bill?: PickedDocument): Promise<Withdrawal> {
+  async withdraw(leadId: string, amount: string, note?: string, bills: PickedDocument[] = []): Promise<Withdrawal> {
     await delay(600);
     const b = myBrokerage().find((x) => x.leadId === leadId);
     if (!b) throw new ApiError('Booking not found', 404);
@@ -494,7 +494,7 @@ export const mock = {
     if (rupees > left) throw new ApiError(left ? `You can withdraw up to ₹${left.toLocaleString('en-IN')} on this booking.` : "There's nothing to withdraw on this booking right now.", 422);
     const w: Withdrawal = {
       id: withdrawalSeq++, leadId, customer: b.customer, projectName: b.projectName, amount: rupees, note: note?.trim() || null,
-      status: 'requested', billName: bill?.name ?? null, createdAt: new Date().toISOString(),
+      status: 'requested', billName: bills[0]?.name ?? null, bills: bills.map((b) => b.name), createdAt: new Date().toISOString(),
     };
     mockWithdrawals.push(w);
     return w;

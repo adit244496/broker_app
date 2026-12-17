@@ -63,7 +63,7 @@ Errors are always `{ "message": "..." }`. Bearer tokens come from the login endp
 | broker | `GET /enquiries`, `GET /enquiries/{id}`, `GET /enquiries/{id}/status-history`, `POST /enquiries` | Leads (the paths keep their old name). Always the caller's own; another broker's id → 404; `Channel_Partner__c` set from the session. `POST` → `pendingApproval: true`: the lead waits for approval (see below), duplicates included |
 | broker | `GET /projects`, `GET /projects/{id}` | |
 | broker | `GET /brokerage` | `{ summary, records, balance, withdrawals }`: brokerage on the caller's bookings, each with its own `balance` (see "Brokerage"); `balance` = totals for the dashboard. `GET /enquiries/{id}` carries the lead's as `Brokerage`, with its `balance` and `withdrawals` |
-| broker | `POST /brokerage/{leadId}/withdrawals` | multipart `amount` (rupees, 2 decimals), `note?`, `file?` (bill: PDF/JPG/PNG ≤ 5 MB), `filename?`. One booking per request, up to its `balance.available` (422 otherwise) |
+| broker | `POST /brokerage/{leadId}/withdrawals` | multipart `amount` (rupees, 2 decimals), `note?`, `files?` (up to 10 bills: PDF/JPG/PNG ≤ 5 MB each, 30 MB together), `filenames?` (their names, same order); older apps send one `file?` and `filename?`. One booking per request, up to its `balance.available` (422 otherwise) |
 | broker | `POST /brokerage/withdrawals/{id}/cancel` | until it's approved (409 after) |
 | public | `POST /admin/auth/login` | `{ email, password }` → `{ token, user }`; 5 failures lock for 15 min |
 | admin | `POST /admin/auth/logout` | |
@@ -80,7 +80,7 @@ Errors are always `{ "message": "..." }`. Bearer tokens come from the login endp
 | admin, HOD | `PUT /admin/projects/{id}/brokerage` | `{ brokeragePercent?, withdrawablePercent? }` (0–100, 2 decimals). Audited |
 | admin, HOD | `GET /admin/withdrawals?status=open\|requested\|acknowledged\|paid\|rejected\|cancelled\|all` | `{ waiting, records }`; `open` (default) = requested, or approved (`acknowledged`) but not paid, oldest first; each with the booking's `booking` balance |
 | admin, HOD | `POST /admin/withdrawals/{id}/acknowledge`, `.../reject` `{ reason }`, `.../close` `{ reference? }` | approve, or reject until it's paid; close as paid once transferred (409 out of order). Closing returns `opened`: the rest of the booking's brokerage, if this payment made it withdrawable. Each pushes to the broker. Audited |
-| admin, HOD | `GET /admin/withdrawals/{id}/bill` | the attached bill |
+| admin, HOD | `GET /admin/withdrawals/{id}/bill?n=` | one of the attached `bills`, from 0 |
 | Salesforce | `POST /webhooks/salesforce/partner-updated` | see below |
 | Salesforce | `POST /webhooks/salesforce/lead-updated` | a lead's status changed; see below |
 
@@ -264,11 +264,11 @@ in the app and an admin or HOD approves or rejects each one; the transfer itself
   booking the next time the broker's leads refresh.
 - **Withdrawals** (portal → Withdrawals, admins and the project's HODs): a broker asks to be paid the brokerage on **one
   booking** at a time (never pooled across bookings), up to what that booking has left: its withdrawable amount minus its
-  requests not cancelled or rejected. A bill (PDF or photo) is optional. An admin or HOD **approves** the request
+  requests not cancelled or rejected. Bills (up to 10 PDFs or photos) are optional. An admin or HOD **approves** the request
   (`acknowledged` in the API and database) or **rejects** it with a reason the broker sees (they can ask again), there or
   from the email's buttons (`/withdrawal-review`). Once the money is transferred outside the app they **close** it as paid
   with the transfer reference. The broker is notified each time and can cancel only before it's approved. Stored in
-  `withdrawals` (paise; the bill in the database, like registration documents). The dashboard shows totals across bookings.
+  `withdrawals` (paise; the first bill in the database, like registration documents, the rest in `withdrawal_bills`). The dashboard shows totals across bookings.
 - Amounts are worked out in paise: brokerage = amount × % rounded to the paisa; withdrawable = brokerage × withdrawable
   % rounded; the second part = the rest.
 
@@ -398,7 +398,7 @@ before the two were split is a sales manager until an admin makes them an HOD.
   | A broker registers | admins, every HOD, every sales manager (no project yet) | the documents uploaded | admins, HODs |
   | A lead is submitted | everyone | nothing: the lead form has no file field | everyone |
   | A lead is booked (Booked or Closed Won), once per booking | everyone; the brokerage only to admins and HODs | nothing | nobody |
-  | A broker claims brokerage | everyone | the bill | admins, HODs |
+  | A broker claims brokerage | everyone | the bills, up to 15 MB in all | admins, HODs |
 
   Attachments stop at 15 MB per email, and a mail server that refuses them gets the email without them; the files can
   always be opened from the links and the portal.

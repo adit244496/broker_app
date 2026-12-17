@@ -2,7 +2,7 @@
 Emails to a project's staff: every admin, and the project's HODs and sales managers.
 
 - A lead is booked: for information, once per booking. Only admins and HODs see the brokerage.
-- A broker claims brokerage (a withdrawal request): with the bill attached. Admins and HODs get Approve/Reject buttons,
+- A broker claims brokerage (a withdrawal request): with the bills attached. Admins and HODs get Approve/Reject buttons,
   which open a page to confirm (routers/withdrawal_review.py); sales managers get a copy to read.
 
 (New registrations: app/reviews.py; leads waiting for approval: app/lead_approvals.py.)
@@ -25,7 +25,7 @@ from app.lead_approvals import IST, _shell, _table
 from app.models import ADMIN, HEAD, AdminUser, Booking, LeadRecord, PartnerRecord, Withdrawal, WithdrawalReviewLink
 from app.notify import Attachment, EmailError, EmailSender
 from app.security import new_token
-from app.withdrawals import booking_balance, customer_name
+from app.withdrawals import bills, booking_balance, customer_name
 
 log = logging.getLogger("broker_app.staff_emails")
 
@@ -127,6 +127,10 @@ def booked_email(user: AdminUser, customer: str, project: str, broker: str, rows
 # ---------- Brokerage claims ----------
 
 
+# Mail services refuse messages over about 25 MB, and encoding adds a third.
+MAX_ATTACHED_MB = 15
+
+
 def claim_rows(db: Session, w: Withdrawal, b: Booking) -> list[tuple[str, str]]:
     """The request, for the email and the page behind its buttons."""
     lead = db.get(LeadRecord, w.lead_id)
@@ -139,7 +143,7 @@ def claim_rows(db: Session, w: Withdrawal, b: Booking) -> list[tuple[str, str]]:
         ("Brokerage", _brokerage(b)),
         ("Already paid on this booking", rupees(booking_balance(db, b)["paid"])),
         ("Note", w.note or ""),
-        ("Bill", w.filename or "Not attached"),
+        ("Bills", ", ".join(x.filename for x in bills(w)) or "Not attached"),
         ("Requested on", _day(w.created_at)),
         ("Request no.", str(w.id)),
     ]
@@ -150,7 +154,14 @@ def claim_emails(db: Session, w: Withdrawal, b: Booking) -> list[StaffEmail]:
     settings = get_settings()
     rows = claim_rows(db, w, b)
     partner = rows[0][1]
-    files = [Attachment(w.filename, w.content_type, w.data)] if w.filename and w.data else []
+    files, size, attached = [], 0, bills(w)
+    for x in attached:
+        if size + len(x.data or b"") > MAX_ATTACHED_MB * 1024 * 1024:
+            break
+        size += len(x.data or b"")
+        files.append(Attachment(x.filename, x.content_type, x.data))
+    if len(files) < len(attached):
+        rows.append(("Attached here", f"{len(files)} of {len(attached)} bills, as the rest are too large for one email. Open them in the Partner Admin portal, under Withdrawals."))
     emails = []
     for u in sales_managers.project_staff(db, b.project_id):
         token = None

@@ -81,11 +81,11 @@ export function WithdrawalsPage() {
       (s) => `Closed as paid: ${formatRupees(w.amount)} to ${w.partnerName ?? 'the broker'}${s.reference ? ` (reference ${s.reference})` : ''}. They've been notified.${s.opened ? ` That completes the first part, so they can now ask for the remaining ${formatRupees(s.opened)}.` : ''}`,
     );
 
-  const openBill = async (w: Withdrawal) => {
+  const openBill = async (w: Withdrawal, n: number) => {
     // Opened on the click itself (popup blockers), then pointed at the file once it's here.
     const tab = window.open('', '_blank');
     try {
-      const url = URL.createObjectURL(await withdrawalApi.openBill(w.id));
+      const url = URL.createObjectURL(await withdrawalApi.openBill(w.id, n));
       if (tab) tab.location.href = url;
       else window.location.href = url;
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
@@ -126,7 +126,7 @@ export function WithdrawalsPage() {
         title="Withdrawals"
         subtitle={
           <>
-            Brokers ask to be paid the brokerage on a booking here, one booking per request, with a bill if they have one. Approve or reject each request, transfer the money, then mark it
+            Brokers ask to be paid the brokerage on a booking here, one booking per request, with bills or photos if they have any. Approve or reject each request, transfer the money, then mark it
             paid. Once a booking’s first part is paid, they can ask for the rest. What’s withdrawable comes from <Link to="/brokerage">Brokerage</Link>.
           </>
         }
@@ -220,7 +220,7 @@ export function WithdrawalsPage() {
                   <th>Booking</th>
                   <th>Broker</th>
                   <th className="num">Amount</th>
-                  <th>Bill</th>
+                  <th>Bills</th>
                   <th>Status</th>
                   <th />
                 </tr>
@@ -250,10 +250,14 @@ export function WithdrawalsPage() {
                         ) : null}
                       </td>
                       <td>
-                        {w.billName ? (
-                          <button type="button" className="link-button" style={{ fontSize: 13 }} onClick={() => openBill(w)}>
-                            {w.billName}
-                          </button>
+                        {w.bills.length ? (
+                          w.bills.map((name, n) => (
+                            <div key={n}>
+                              <button type="button" className="link-button" style={{ fontSize: 13, textAlign: 'left', overflowWrap: 'anywhere' }} onClick={() => openBill(w, n)}>
+                                {name}
+                              </button>
+                            </div>
+                          ))
                         ) : (
                           <span className="muted">None</span>
                         )}

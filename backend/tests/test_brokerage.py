@@ -304,6 +304,37 @@ def test_each_booking_is_withdrawn_on_its_own(client, mail):
     assert client.get(f"/enquiries/{second}", headers=broker).json()["Brokerage"]["withdrawals"] == []
 
 
+def test_several_bills_on_one_request(client, mail):
+    admin = bearer(admin_token(client))
+    terms(client, admin, brokeragePercent=2)
+    broker, lead_id = booked_lead(client, mail)
+    jpg = b"\xff\xd8\xff\xe0 photo"
+
+    def send(files, names=None):
+        return client.post(f"/brokerage/{lead_id}/withdrawals", data={"amount": "1000", "filenames": names or []},
+                           files=[("files", f) for f in files], headers=broker)
+
+    res = send([("x", PDF), ("photo.jpg", jpg), ("x", PDF + b"2")], ["Invoice 1.pdf", "", "Invoice 2.pdf"])
+    assert res.status_code == 201, res.text
+    w = res.json()
+    assert (w["billName"], w["bills"]) == ("Invoice 1.pdf", ["Invoice 1.pdf", "photo.jpg", "Invoice 2.pdf"])
+    assert client.get("/admin/withdrawals", headers=admin).json()["records"][0]["bills"] == w["bills"]
+    url = f"/admin/withdrawals/{w['id']}/bill"
+    assert [client.get(f"{url}?n={n}", headers=admin).content for n in range(3)] == [PDF, jpg, PDF + b"2"]
+    assert client.get(f"{url}?n=1", headers=admin).headers["content-type"] == "image/jpeg"
+    assert client.get(f"{url}?n=3", headers=admin).status_code == 404
+
+    # One bad file refuses the whole request, by name; nothing is saved.
+    bad = send([("a.pdf", PDF), ("b.docx", b"PK nope")])
+    assert bad.status_code == 422 and "b.docx" in bad.text
+    big = send([("a.pdf", PDF), ("big.pdf", PDF + b"0" * (5 * 1024 * 1024))])
+    assert big.status_code == 422 and "big.pdf" in big.text
+    assert send([("a.pdf", PDF)] * 11).status_code == 422
+    assert send([(f"{i}.pdf", PDF + b"0" * (4_900_000)) for i in range(7)]).status_code == 422  # over 30 MB together
+    assert len(client.get("/admin/withdrawals", headers=admin).json()["records"]) == 1
+    assert send([("a.pdf", PDF)] * 10).status_code == 201
+
+
 def test_admin_acknowledges_then_closes_a_withdrawal_as_paid(client, mail, push):
     admin = bearer(admin_token(client))
     terms(client, admin, brokeragePercent=2)

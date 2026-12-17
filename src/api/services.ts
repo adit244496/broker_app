@@ -143,16 +143,16 @@ export const brokerageApi = {
     if (env.useMock) return mock.listBrokerage();
     return request(endpoints.brokerage());
   },
-  /** Up to what the booking has left to withdraw (`balance.available`). The bill is optional. */
-  async withdraw(leadId: string, amount: string, note?: string, bill?: PickedDocument): Promise<Withdrawal> {
-    if (env.useMock) return mock.withdraw(leadId, amount, note, bill);
+  /** Up to what the booking has left to withdraw (`balance.available`). Bills are optional, up to 10. */
+  async withdraw(leadId: string, amount: string, note?: string, bills: PickedDocument[] = []): Promise<Withdrawal> {
+    if (env.useMock) return mock.withdraw(leadId, amount, note, bills);
     const form = new FormData();
     form.append('amount', amount.replace(/,/g, '').trim());
     if (note?.trim()) form.append('note', note.trim());
-    if (bill) {
-      form.append('filename', bill.name);
+    for (const bill of bills) {
+      form.append('filenames', bill.name);
       // Expo's fetch takes expo-file-system files, not React Native's { uri, name, type }.
-      form.append('file', new File(bill.uri) as unknown as Blob);
+      form.append('files', new File(bill.uri) as unknown as Blob);
     }
     return request<Withdrawal>(endpoints.withdraw(leadId), { method: 'POST', body: form });
   },

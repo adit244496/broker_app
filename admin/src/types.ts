@@ -260,8 +260,8 @@ export interface Withdrawal {
   amount: number;
   note?: string | null;
   status: WithdrawalStatus;
-  /** Set when the broker attached a bill. */
-  billName?: string | null;
+  /** Names of the files the broker attached, in order. */
+  bills: string[];
   createdAt: string;
   acknowledgedAt?: string | null;
   acknowledgedBy?: string | null;

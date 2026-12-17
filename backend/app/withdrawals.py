@@ -1,6 +1,6 @@
 """
 Withdrawals: a broker asks to be paid the brokerage on one booking (lead), up to what that booking has withdrawable,
-optionally with a bill (PDF or photo). Each booking is withdrawn separately, never pooled with others. An admin or one of
+optionally with bills (PDFs or photos). Each booking is withdrawn separately, never pooled with others. An admin or one of
 the project's HODs approves the request ("acknowledged") or rejects it with a reason, in the portal or from the email
 (app/staff_emails.py); once approved, they transfer the money outside the app and close it as paid (with the transfer's
 reference). A broker can cancel a request until it's approved, and ask again after a rejection.
@@ -22,13 +22,17 @@ from sqlalchemy.orm import Session
 from app import brokerage
 from app.broker_documents import MAX_MB, DocumentError, _content_type
 from app.db import as_utc, utcnow
-from app.models import AuditLog, Booking, LeadRecord, PartnerRecord, Withdrawal
+from app.models import AuditLog, Booking, LeadRecord, PartnerRecord, Withdrawal, WithdrawalBill
 from app.notify import PushSender, send_withdrawal_update
 
 # ACKNOWLEDGED is shown as "Approved".
 REQUESTED, ACKNOWLEDGED, PAID, CANCELLED, REJECTED = "requested", "acknowledged", "paid", "cancelled", "rejected"
 SHOWN = {ACKNOWLEDGED: "approved"}
 OPEN = (REQUESTED, ACKNOWLEDGED)
+
+# Bills on one request (each up to MAX_MB). The app's withdraw screen has the same limits; nginx allows 60 MB.
+MAX_BILLS = 10
+MAX_TOTAL_MB = 30
 
 
 class WithdrawalError(ValueError):
@@ -92,9 +96,30 @@ def balance_json(b: dict) -> dict:
 # ---------- Requests ----------
 
 
-def request(db: Session, booking: Booking, partner_name: str | None, amount, note: str | None, filename: str | None,
-            data: bytes | None) -> Withdrawal:
-    """For one booking, up to what it has left. Raises WithdrawalError (amount, bill). Caller commits."""
+def _checked_bills(files: list[tuple[str | None, bytes]]) -> list[dict]:
+    if len(files) > MAX_BILLS:
+        raise WithdrawalError(f"Attach up to {MAX_BILLS} files.")
+    if sum(len(data) for _, data in files) > MAX_TOTAL_MB * 1024 * 1024:
+        raise WithdrawalError(f"The files are too large together. The limit is {MAX_TOTAL_MB} MB.")
+    result = []
+    for filename, data in files:
+        name = "".join(c for c in (filename or "") if c.isprintable() and c not in '/\\"')[-120:].strip() or "bill"
+        if not data:
+            raise WithdrawalError(f"{name} is empty. Attach it again.")
+        if len(data) > MAX_MB * 1024 * 1024:
+            raise WithdrawalError(f"{name} is too large. The limit is {MAX_MB} MB per file.")
+        try:
+            content_type = _content_type(data)
+        except DocumentError:
+            raise WithdrawalError(f"{name} can't be used. Attach bills as PDF, JPG or PNG.") from None
+        result.append({"filename": name, "content_type": content_type, "size": len(data), "data": data})
+    return result
+
+
+def request(db: Session, booking: Booking, partner_name: str | None, amount, note: str | None,
+            files: list[tuple[str | None, bytes]]) -> Withdrawal:
+    """For one booking, up to what it has left. `files`: the bills, as (name, content). Raises WithdrawalError (amount,
+    bills). Caller commits."""
     paise = to_paise(amount)
     # Two requests at once mustn't both pass the check: the booking's row is locked until commit (PostgreSQL).
     db.execute(select(Booking.lead_id).where(Booking.lead_id == booking.lead_id).with_for_update())
@@ -106,17 +131,18 @@ def request(db: Session, booking: Booking, partner_name: str | None, amount, not
                               + (f" The remaining ₹{rest / 100:,.2f} can be withdrawn once the first part is paid." if rest else ""))
     w = Withdrawal(lead_id=booking.lead_id, partner_id=booking.partner_id, partner_name=partner_name, amount=paise,
                    note=(note or "").strip()[:1000] or None, status=REQUESTED)
-    if data:
-        if len(data) > MAX_MB * 1024 * 1024:
-            raise WithdrawalError(f"The bill is too large. The limit is {MAX_MB} MB.")
-        try:
-            w.content_type = _content_type(data)
-        except DocumentError:
-            raise WithdrawalError("Attach the bill as a PDF, JPG or PNG.") from None
-        w.filename = "".join(c for c in (filename or "") if c.isprintable() and c not in '/\\"')[-120:].strip() or "bill"
-        w.size, w.data = len(data), data
+    for i, bill in enumerate(_checked_bills(files)):
+        if i == 0:
+            w.filename, w.content_type, w.size, w.data = bill["filename"], bill["content_type"], bill["size"], bill["data"]
+        else:
+            w.more_bills.append(WithdrawalBill(**bill))
     db.add(w)
     return w
+
+
+def bills(w: Withdrawal) -> list[Withdrawal | WithdrawalBill]:
+    """The attached files in the broker's order, each with filename, content_type, size and data."""
+    return [w, *w.more_bills] if w.filename else []
 
 
 def _lock(db: Session, w: Withdrawal) -> None:
@@ -204,7 +230,8 @@ def as_json(w: Withdrawal, lead: LeadRecord | None = None, *, admin: bool = Fals
         "amount": w.amount / 100,
         "note": w.note,
         "status": w.status,
-        "billName": w.filename,
+        "billName": w.filename,  # the first one: apps from before several could be attached
+        "bills": [b.filename for b in bills(w)],
         "createdAt": _iso(w.created_at),
         "acknowledgedAt": _iso(w.acknowledged_at),
         "paidAt": _iso(w.paid_at),
@@ -251,8 +278,9 @@ def count_waiting(db: Session, projects: set[str] | None = None) -> int:
     return db.scalar(_in_projects(select(func.count()).select_from(Withdrawal).where(Withdrawal.status == REQUESTED), projects)) or 0
 
 
-def bill_response(w: Withdrawal) -> Response:
-    return Response(w.data or b"", media_type=w.content_type or "application/octet-stream", headers={
-        "Content-Disposition": f"inline; filename*=UTF-8''{quote(w.filename or 'bill')}",
+def bill_response(b: Withdrawal | WithdrawalBill) -> Response:
+    """`b`: one of bills()."""
+    return Response(b.data or b"", media_type=b.content_type or "application/octet-stream", headers={
+        "Content-Disposition": f"inline; filename*=UTF-8''{quote(b.filename or 'bill')}",
         "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
     })

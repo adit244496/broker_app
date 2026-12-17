@@ -78,7 +78,7 @@ function Requests({ items, onCancel }: { items: Withdrawal[]; onCancel?: (w: Wit
               <Text style={styles.requestAmount}>{formatRupees(w.amount)}</Text>
               <Text style={styles.meta}>
                 {when}
-                {w.billName ? ' · bill attached' : ''}
+                {(w.bills?.length ?? 0) > 1 ? ` · ${w.bills!.length} bills attached` : w.billName ? ' · bill attached' : ''}
               </Text>
               {w.status === 'rejected' && w.rejectReason ? <Text style={styles.reason}>Reason: {w.rejectReason}</Text> : null}
             </View>

@@ -67,7 +67,7 @@ def build(kind: Kind, to: str, admin: AdminUser) -> StaffEmail:
         captured.emails.append(staff_emails.booked_email(user, CUSTOMER, PROJECT, BROKER, rows))
     elif kind == "claim":
         rows = [("Channel Partner", BROKER), ("Amount claimed", "₹1,80,000"), ("Customer", CUSTOMER), ("Project", PROJECT),
-                ("Booking amount", "₹1,00,00,000"), ("Brokerage", "₹2,00,000 (2%)"), ("Bill", "sample-bill.pdf")]
+                ("Booking amount", "₹1,00,00,000"), ("Brokerage", "₹2,00,000 (2%)"), ("Bills", "sample-bill.pdf")]
         bill = Attachment("sample-bill.pdf", "application/pdf", _pdf("Sample bill"))
         captured.emails.append(staff_emails.claim_email(user, BROKER, 18_000_000, rows, [bill], TEST_TOKEN))
     else:

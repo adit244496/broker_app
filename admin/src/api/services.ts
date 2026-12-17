@@ -386,8 +386,9 @@ export const withdrawalApi = {
     if (env.useMock) return mock.closeWithdrawal(id, reference);
     return request<Withdrawal>(endpoints.closeWithdrawal(id), { method: 'POST', body: { reference: reference?.trim() || null } });
   },
-  async openBill(id: number): Promise<Blob> {
+  /** `n`: which of the request's bills, from 0. */
+  async openBill(id: number, n: number): Promise<Blob> {
     if (env.useMock) return new Blob(['Demo bill'], { type: 'text/plain' });
-    return requestFile(endpoints.withdrawalBill(id));
+    return requestFile(endpoints.withdrawalBill(id, n));
   },
 };

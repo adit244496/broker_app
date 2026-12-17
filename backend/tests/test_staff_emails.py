@@ -145,6 +145,29 @@ def test_a_claim_is_emailed_with_the_bill_and_approved_from_the_email(client, ma
     assert client.get("/admin/withdrawals", headers=admin).json()["records"][0]["status"] == "acknowledged"
 
 
+def test_every_bill_is_in_the_email_and_on_its_page(client, mail):
+    staff(client)
+    broker, lead_id = booked_lead(client, mail)
+
+    def claim(*files):
+        mail.sent.clear()
+        res = client.post(f"/brokerage/{lead_id}/withdrawals", data={"amount": "1000"}, files=[("files", f) for f in files], headers=broker)
+        assert res.status_code == 201, res.text
+        return about(mail, "Brokerage claim")[RINA]
+
+    sent = claim(("a.pdf", PDF), ("b.pdf", PDF + b"2"))
+    assert sent["files"] == [("a.pdf", PDF), ("b.pdf", PDF + b"2")]
+    t = token(sent)
+    page = client.get(f"/withdrawal-review?token={t}").text
+    assert "a.pdf" in page and "b.pdf" in page
+    assert client.get(f"/withdrawal-review/bill?token={t}&n=1").content == PDF + b"2"
+    assert client.get(f"/withdrawal-review/bill?token={t}&n=2").status_code == 404
+
+    # Too much for one email: the first ones are attached, and it says where the rest are.
+    sent = claim(*[(f"{i}.pdf", PDF + b"0" * 4_500_000) for i in range(5)])
+    assert len(sent["files"]) == 3 and "3 of 5 bills" in sent["text"]
+
+
 def test_rejecting_from_the_email_needs_a_reason_and_the_broker_can_ask_again(client, mail, push):
     staff(client)
     client.post("/auth/check-email", json={"email": ABC_EMAIL, "pushToken": "ExponentPushToken[abc]"})

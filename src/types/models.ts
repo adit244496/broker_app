@@ -368,6 +368,8 @@ export interface Withdrawal {
   note?: string | null;
   status: WithdrawalStatus;
   billName?: string | null;
+  /** Names of every attached file; billName is the first. */
+  bills?: string[];
   createdAt: string;
   acknowledgedAt?: string | null;
   paidAt?: string | null;

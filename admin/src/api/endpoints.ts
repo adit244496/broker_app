@@ -29,7 +29,7 @@ export const endpoints = {
   acknowledgeWithdrawal: (id: number) => `/admin/withdrawals/${id}/acknowledge`,
   rejectWithdrawal: (id: number) => `/admin/withdrawals/${id}/reject`,
   closeWithdrawal: (id: number) => `/admin/withdrawals/${id}/close`,
-  withdrawalBill: (id: number) => `/admin/withdrawals/${id}/bill`,
+  withdrawalBill: (id: number, n: number) => `/admin/withdrawals/${id}/bill?n=${n}`,
   leadRequests: () => `/admin/lead-requests`,
   approveLeadRequest: (id: string) => `/admin/lead-requests/${encodeURIComponent(id)}/approve`,
   rejectLeadRequest: (id: string) => `/admin/lead-requests/${encodeURIComponent(id)}/reject`,

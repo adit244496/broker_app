@@ -71,8 +71,8 @@ export async function request<T>(path: string, { method = 'GET', body, query, au
   const token = auth ? currentToken : undefined;
   const controller = new AbortController();
   const isUpload = body instanceof FormData;
-  // A file can be a few MB on a slow connection.
-  const timer = setTimeout(() => controller.abort(), isUpload ? Math.max(env.requestTimeoutMs, 90_000) : env.requestTimeoutMs);
+  // Files can be up to 30 MB in all, on a slow connection.
+  const timer = setTimeout(() => controller.abort(), isUpload ? Math.max(env.requestTimeoutMs, 180_000) : env.requestTimeoutMs);
 
   try {
     const res = await fetch(`${env.apiBaseUrl}${path}${qs}`, {

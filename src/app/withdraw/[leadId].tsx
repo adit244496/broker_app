@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { brokerageApi, enquiryApi } from '@/api/services';
-import { DocumentField } from '@/components/DocumentField';
+import { DocumentsField } from '@/components/DocumentField';
 import { Button, Card, ErrorState, FormField, Loading } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
 import { colors, spacing } from '@/theme';
@@ -26,7 +26,7 @@ export default function WithdrawScreen() {
   const lead = useAsync(() => enquiryApi.get(leadId), [leadId]);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
-  const [bill, setBill] = useState<PickedDocument>();
+  const [bills, setBills] = useState<PickedDocument[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -43,7 +43,7 @@ export default function WithdrawScreen() {
     setBusy(true);
     setError(undefined);
     try {
-      await brokerageApi.withdraw(leadId, String(value), note, bill);
+      await brokerageApi.withdraw(leadId, String(value), note, bills);
       Alert.alert('Request sent', `Your request for ${formatRupees(value)} on ${customer}'s booking has been sent. You'll be notified when it's approved and paid.`);
       router.back();
     } catch (e) {
@@ -86,13 +86,13 @@ export default function WithdrawScreen() {
               <Text style={styles.maxText}>Withdraw all {formatRupees(left)}</Text>
             </Pressable>
 
-            <Text style={styles.label}>Bill or invoice</Text>
-            <DocumentField
-              label="Bill"
-              value={bill}
-              onChange={setBill}
-              placeholder="Attach a bill or invoice (optional)"
-              prompt="Attach a photo or a PDF of your bill or invoice."
+            <Text style={styles.label}>Bills or invoices</Text>
+            <DocumentsField
+              label="Bills or invoices"
+              values={bills}
+              onChange={setBills}
+              placeholder="Attach photos or files (optional)"
+              prompt="Attach photos or PDFs of your bills or invoices. You can choose several at once."
             />
             <FormField label="Note (optional)" value={note} onChangeText={setNote} multiline maxLength={1000} placeholder="Invoice number, bank details reference…" />
 

@@ -3,7 +3,7 @@
 from datetime import datetime
 
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text, false
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base, utcnow
 
@@ -384,7 +384,8 @@ class Withdrawal(Base):
     amount: Mapped[int] = mapped_column(BigInteger)  # paise
     note: Mapped[str | None] = mapped_column(Text)  # the broker's
     status: Mapped[str] = mapped_column(String(20), default="requested", index=True)  # requested, acknowledged, paid, cancelled, rejected
-    # The bill the broker attached (PDF, JPG or PNG), kept in the database like registration documents.
+    # The first bill the broker attached (PDF, JPG or PNG), kept in the database like registration documents. Any others
+    # are in more_bills; withdrawals.bills() gives them all.
     filename: Mapped[str | None] = mapped_column(String(200))
     content_type: Mapped[str | None] = mapped_column(String(40))
     size: Mapped[int | None] = mapped_column(Integer)
@@ -399,6 +400,20 @@ class Withdrawal(Base):
     rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     rejected_by: Mapped[str | None] = mapped_column(String(255))
     reject_reason: Mapped[str | None] = mapped_column(Text)  # shown to the broker
+    more_bills: Mapped[list["WithdrawalBill"]] = relationship(order_by="WithdrawalBill.id", lazy="selectin", cascade="all, delete-orphan")
+
+
+class WithdrawalBill(Base):
+    """A second or later bill attached to a withdrawal request."""
+
+    __tablename__ = "withdrawal_bills"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    withdrawal_id: Mapped[int] = mapped_column(ForeignKey("withdrawals.id"), index=True)
+    filename: Mapped[str] = mapped_column(String(200))
+    content_type: Mapped[str] = mapped_column(String(40))
+    size: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
 
 
 class WithdrawalReviewLink(Base):
