@@ -1,8 +1,8 @@
 """
 Rules on which customers brokers may submit, set by admins in the portal (Settings -> Lead rules).
 
-A customer who has booked (any time) can never be submitted again. After a site visit was done, nobody can submit
-them for `block_after_visit_days` days (0 = a visit doesn't block). Until an admin saves a value, it comes from
+A customer who has booked (any time) can never be submitted again. From the Opportunity's Site Visit stage on,
+nobody can submit them until `block_after_visit_days` days after the visit (0 = a visit doesn't block). Until an admin saves a value, it comes from
 LEAD_BLOCK_AFTER_VISIT_DAYS in .env (30 by default).
 """
 

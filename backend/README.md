@@ -227,6 +227,8 @@ leads whose Opportunity stage is Booked or Closed Won (Booking Cancelled doesn't
    that only passed doesn't count as done. In one click a reviewer picks a waiting lead (created in Salesforce, the other
    waiting ones are rejected) or keeps an existing one (the waiting ones are rejected); they can also decide just one.
    Another project's waiting leads stay with its reviewers. Brokers never see who has the customer.
+   Not accepted at all (409, `lead_approvals.closed_to_new_leads`): a customer who has booked, and one whose Opportunity is
+   at Site Visit or later, until 30 days after the visit (Settings → Broker app → Lead rules; 0 = off).
    `LEAD_LOCK_DAYS` (0 = off) can refuse a customer for that many days after their newest lead instead (409).
 3. Approving creates the lead in Salesforce. If Salesforce refuses it as a duplicate we didn't know of (409), the request
    is flagged and waits for that confirmation. An accepted duplicate is sent with `"allowDuplicate": true`

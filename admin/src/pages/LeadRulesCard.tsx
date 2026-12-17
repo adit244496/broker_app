@@ -65,9 +65,9 @@ function RulesForm({ initial, onStatus }: { initial: LeadRules; onStatus: (s: Se
           time and in any project. Booking Cancelled doesn’t count.
         </p>
 
-        <h3 className="settings-group">After a site visit</h3>
+        <h3 className="settings-group">Site visits</h3>
         <label className="field" style={{ maxWidth: 260 }}>
-          Refuse new leads for (days)
+          Refuse new leads until (days after the visit)
           <input
             className="input"
             type="number"
@@ -85,13 +85,13 @@ function RulesForm({ initial, onStatus }: { initial: LeadRules; onStatus: (s: Se
             ? `Enter a whole number of days, from 0 to ${MAX_DAYS}.`
             : value === 0
               ? 'A site visit doesn’t stop other leads for the customer.'
-              : `For ${value} day${value === 1 ? '' : 's'} after a site visit was done, nobody can submit that customer again, in any project.`}
+              : `Once a lead reaches the Site Visit stage in Salesforce, nobody can submit that customer again, in any project, until ${value} day${value === 1 ? '' : 's'} after the visit date.`}
         </p>
 
         <MoreHelp title="What does the broker see?">
-          “This customer is already registered with Ambuja Neotia.” After a site visit it adds the date they can submit the customer
-          again. The broker isn’t told why, or which broker has the customer, and nothing reaches the approval list. Only visits Salesforce
-          marks as done count (Visit Done or a later stage), not planned ones.
+          “This customer is already registered with Ambuja Neotia.” For a site visit it adds the date they can submit the customer
+          again. The broker isn’t told why, or which broker has the customer, and nothing reaches the approval list. What counts is the
+          Opportunity’s stage in Salesforce: Site Visit, Visit Confirmed, Visit Done or later. A date the broker only asked for doesn’t block.
         </MoreHelp>
 
         <div className="settings-actions">

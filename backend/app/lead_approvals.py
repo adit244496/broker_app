@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from app import lead_form, lead_store, privacy, sales_managers
 from app.config import get_settings
 from app.db import as_utc, utcnow
-from app.metrics import OPPORTUNITY_VISIT_DONE, is_booked, visit_stage
+from app.metrics import OPPORTUNITY_VISIT_CONFIRMED, OPPORTUNITY_VISIT_DONE, is_booked, visit_stage
 from app.models import AdminUser, AuditLog, LeadRecord, LeadRequest, LeadReviewLink, PartnerRecord
 from app.notify import EmailError, EmailSender, PushSender
 from app.salesforce.base import DuplicateLead, Record, SalesforceError, SalesforceGateway
@@ -211,6 +211,24 @@ def _lead_visit(e: Record, history: list[Record], visit_field: str) -> dict:
     return {"state": "requested" if asked else None, "date": asked}
 
 
+def _blocks_from(e: Record, history: list[Record], visit: dict) -> str | None:
+    """
+    The day the no-new-leads period counts from (closed_to_new_leads), or None when this lead doesn't start it. A visit
+    that was done: its date. Already from the Site Visit / Visit Confirmed stage too, without waiting for Visit Done:
+    the date Salesforce scheduled, else the later of the date the broker asked for and the day the stage was reached.
+    """
+    if visit["state"] == "done":
+        return visit["date"]
+    stages = {s.lower() for s in OPPORTUNITY_VISIT_CONFIRMED}
+    if (e.get("Opportunity_Stage") or "").strip().lower() not in stages:
+        return None
+    if _when(e.get("Site_Visit_Date__c")):
+        return e["Site_Visit_Date__c"]
+    reached = next((h.get("CreatedDate") for h in history if (h.get("OpportunityStage") or "").strip().lower() in stages), None)
+    dates = [d for d in (visit["date"], reached or e.get("LastModifiedDate")) if _when(d)]
+    return max(dates, key=_when, default=None)
+
+
 def customer_leads(db: Session, sf: SalesforceGateway, mobile: str, leads: list[Record] | None = None, req: LeadRequest | None = None) -> list[dict]:
     """
     Every lead and submission for a customer's mobile, for the reviewers only (it names the brokers), each with its site
@@ -228,6 +246,7 @@ def customer_leads(db: Session, sf: SalesforceGateway, mobile: str, leads: list[
     result = []
     for e in found.values():
         history = sf.enquiry_status_history(e["Id"])
+        visit = _lead_visit(e, history, visit_field)
         steps = [
             {"label": h.get("OpportunityStage") or h.get("NewValue"), "date": h.get("CreatedDate"),
              "by": (h.get("CreatedBy") or {}).get("Name"), "note": None}
@@ -238,7 +257,7 @@ def customer_leads(db: Session, sf: SalesforceGateway, mobile: str, leads: list[
             "projectId": e.get("Project__c"), "customer": " ".join(x for x in (e.get("FirstName"), e.get("LastName")) if x),
             "project": (e.get("Project__r") or {}).get("Name"), "broker": (e.get("Channel_Partner__r") or {}).get("Name"),
             "submitted": e.get("CreatedDate"), "status": e.get("Opportunity_Stage") or e.get("Status"),
-            "visit": _lead_visit(e, history, visit_field), "steps": steps, "booked": is_booked(e),
+            "visit": visit, "steps": steps, "booked": is_booked(e), "blocksFrom": _blocks_from(e, history, visit),
         })
     for r in db.scalars(select(LeadRequest).where(LeadRequest.mobile == mobile, LeadRequest.status != APPROVED)):
         created = as_utc(r.created_at).isoformat()
@@ -292,17 +311,17 @@ def lock(history: list[dict]) -> tuple[dict, datetime] | None:
 def closed_to_new_leads(history: list[dict], days: int) -> tuple[str, datetime | None] | None:
     """
     Why nobody may submit this customer now, whatever the project: ("booked", None) once any of their leads reached
-    Booked or Closed Won; ("visited", when they can be submitted again) within `days` of a site visit that was done
-    (lead_rules: admins set it). Only leads count, not submissions still waiting.
+    Booked or Closed Won; ("visit", when they can be submitted again) from the Site Visit stage until `days` after
+    the visit (lead_rules: admins set it). Only leads count, not submissions still waiting.
     """
     leads = [d for d in history if d["kind"] == "lead"]
     if any(d.get("booked") for d in leads):
         return "booked", None
-    visits = [when for d in leads if d["visit"]["state"] == "done" and (when := _when(d["visit"]["date"]))]
+    visits = [when for d in leads if (when := _when(d.get("blocksFrom")))]
     if days > 0 and visits:
         until = max(visits) + timedelta(days=days)
         if until > utcnow():
-            return "visited", until
+            return "visit", until
     return None
 
 

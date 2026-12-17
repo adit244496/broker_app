@@ -562,6 +562,21 @@ def test_reviewers_of_one_project_do_not_reject_another_projects_lead(client, ma
         assert db.get(LeadRequest, urban).status == "Pending"
 
 
+def test_what_the_block_counts_from_at_the_site_visit_stage():
+    from app.lead_approvals import _blocks_from
+
+    def at(stage, asked=None, scheduled=None, reached="2026-12-17T10:23:00+00:00"):
+        e = {"Opportunity_Stage": stage, "Site_Visit_Date__c": scheduled}
+        history = [{"OpportunityStage": stage, "CreatedDate": reached}] if reached else []
+        return _blocks_from(e, history, {"state": "requested" if asked else None, "date": asked})
+
+    assert at("Site Visit", asked="2026-12-19") == "2026-12-19"  # Salesforce sent no date: the one the broker asked for
+    assert at("Site Visit", asked="2026-11-01") == "2026-12-17T10:23:00+00:00"  # unless the stage came later
+    assert at("Site Visit", asked="2026-12-19", scheduled="2026-12-15") == "2026-12-15"
+    assert at("site visit") == "2026-12-17T10:23:00+00:00"
+    assert at("Qualification", asked="2026-12-19") is None
+
+
 def test_first_visit_rules():
     from app.lead_approvals import _in_visit_order, _lead_visit
 
@@ -613,9 +628,16 @@ def test_a_recent_site_visit_blocks_new_leads_for_the_days_admins_set(client, ma
     assert res.status_code == 409 and f"You can submit them again from {again}." in res.json()["message"]
     assert client.get("/admin/lead-requests", headers=bearer(admin_token(client))).json()["records"] == []
 
-    # Only a visit that was done counts; a planned one doesn't.
-    _visit(sf, lead_id, "Visit Confirmed", (utcnow() + timedelta(days=2)).date().isoformat())
-    assert submit(client, skyline).status_code == 201
+    # No need to wait for Visit Done: the Site Visit stage blocks too, until 30 days after the planned date.
+    planned = (utcnow() + timedelta(days=2)).astimezone(IST).date()
+    for stage in ("Site Visit", "Visit Confirmed"):
+        _visit(sf, lead_id, stage, planned.isoformat())
+        res = submit(client, skyline)
+        assert res.status_code == 409 and (planned + timedelta(days=30)).strftime("%d %b %Y") in res.json()["message"], stage
+    # Before that stage, or once the visit fell through, it doesn't.
+    for stage in ("Qualification", "Closed Lost"):
+        _visit(sf, lead_id, stage, planned.isoformat())
+        assert submit(client, skyline).status_code == 201, stage
 
     # Admins set the number of days in the portal; 0 switches it off.
     admin = bearer(admin_token(client))
