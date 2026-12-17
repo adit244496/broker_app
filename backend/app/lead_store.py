@@ -118,7 +118,7 @@ def apply_salesforce_statuses(db: Session, leads: list[Record]) -> int:
         )
         if not unchanged and record_status(db, row, status, None, "Salesforce", visit, opportunity_id, stage):
             changed += 1
-        if _observe_booking(db, row, lead.get("bookingAmount")):
+        if _observe_booking(db, row, lead.get("unitPriceInclParking")):
             changed += 1
     return changed
 

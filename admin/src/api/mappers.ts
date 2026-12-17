@@ -54,6 +54,7 @@ export const brokerFromSf = (r: SfRecord): Broker => ({
 export const brokerWithStatsFromSf = (r: SfRecord): BrokerWithStats => ({
   ...brokerFromSf(r),
   stats: statsFromSf(r.stats ?? {}),
+  projectAccess: r.projectAccess ?? undefined,
 });
 
 const statsFromSf = (s: SfRecord): BrokerStats => ({

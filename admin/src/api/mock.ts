@@ -37,6 +37,7 @@ import type {
   ProjectManager,
   SalesManager,
   SalesManagerEdit,
+  BrokerProjectChoice,
   ManagerRole,
   BrokerageFilter,
   BrokerageRecord,
@@ -135,6 +136,25 @@ function brokerageSummary(rows: BrokerageRecord[]): BrokerageSummary {
 
 // Admin's per-project visibility. Missing = all brokers. Neotia Greens starts limited to two brokers for the demo.
 const projectAccess = new Map<string, ProjectAccess>([['a0P003', { restricted: true, brokerIds: ['001A1', '001A2'] }]]);
+// Brokers with their own list; the rest see every project open to them.
+const brokerProjects = new Map<string, string[]>();
+const brokerAccess = (id: string): BrokerProjectChoice => ({
+  all: !brokerProjects.has(id),
+  projectIds: projects
+    .filter((p) => (brokerProjects.get(id)?.includes(p.id) ?? true) && (!projectAccess.get(p.id)?.restricted || projectAccess.get(p.id)!.brokerIds.includes(id)))
+    .map((p) => p.id),
+});
+function giveProjects(id: string, choice: BrokerProjectChoice) {
+  if (choice.all) {
+    brokerProjects.delete(id);
+    return;
+  }
+  brokerProjects.set(id, [...choice.projectIds]);
+  for (const [projectId, a] of projectAccess) {
+    const others = a.brokerIds.filter((b) => b !== id);
+    if (a.restricted) projectAccess.set(projectId, { ...a, brokerIds: choice.projectIds.includes(projectId) ? [...others, id] : others });
+  }
+}
 // Admin-added media. Uploaded images become blob: URLs in demo mode.
 const projectMedia = new Map<string, ProjectMedia>([
   [
@@ -511,14 +531,22 @@ export const mock = {
     requireAdmin();
     const b = brokersWithStats().find((x) => x.id === id);
     if (!b) throw new Error('Broker not found');
-    return b;
+    return { ...b, projectAccess: brokerAccess(id) };
   },
 
-  async approveBroker(id: string): Promise<{ syncError?: string }> {
+  async setBrokerProjects(id: string, choice: BrokerProjectChoice): Promise<BrokerProjectChoice> {
+    await delay(300);
+    requireAdmin();
+    giveProjects(id, choice);
+    return brokerAccess(id);
+  },
+
+  async approveBroker(id: string, choice: BrokerProjectChoice): Promise<{ syncError?: string }> {
     await delay(500);
     requireAdmin();
     const b = brokers.find((x) => x.id === id);
     if (!b || b.status !== 'Pending Approval') throw new Error('This registration is no longer pending.');
+    giveProjects(id, choice);
     // Approval creates the account in Salesforce, already approved: the broker can log in.
     b.status = 'Active';
     b.addedInSalesforce = true;

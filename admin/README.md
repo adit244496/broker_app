@@ -59,8 +59,9 @@ All paths are relative to `VITE_API_BASE_URL`. Login is public; everything else 
 | Overview | GET | `/admin/overview?from=YYYY-MM-DD` | `{ activeBrokers, pendingApprovals, enquiries, siteVisits, bookings, pipeline: [{status,count}], monthly: [{month:"YYYY-MM", enquiries, bookings}], topBrokers: [Account + stats], byProject: [{projectId, projectName, enquiries, siteVisits, bookings}] }` |
 | List brokers | GET | `/admin/brokers?search=&status=&from=` | Channel Partner Accounts, each with `project: { Added__c }` and `stats: { enquiries, open, siteVisits, bookings, lost, lastEnquiryDate }` counted from `from` |
 | Broker details | GET | `/admin/brokers/{id}` | Account + all-time `stats` |
-| Approve registration | POST | `/admin/brokers/{id}/approve` | sets `Partner_Status__c = Approved`. The broker stays pending in the app until added in Salesforce |
+| Approve registration | POST | `/admin/brokers/{id}/approve` | body `{ all, projectIds }`: the projects the broker will see; sets `Partner_Status__c = Approved`. The broker stays pending in the app until added in Salesforce |
 | Reject registration | POST | `/admin/brokers/{id}/reject` | body `{ reason }`; sets `Partner_Status__c = Rejected` and stores the reason |
+| Broker's projects | PUT | `/admin/brokers/{id}/projects` | body `{ all, projectIds }`, changed later on the broker's page |
 | List enquiries | GET | `/admin/enquiries?search=&status=&brokerId=&projectId=&from=&to=` | all brokers' enquiries, newest first |
 | List projects | GET | `/admin/projects` | `Id`, `Name`, `Location__c`, `access: { restricted, brokerIds }` (project filter and Projects page) |
 | Project visibility | PUT | `/admin/projects/{id}/access` | `{ restricted, brokerIds }`: all brokers, or only the listed ones |

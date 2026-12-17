@@ -1,11 +1,13 @@
+import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { brokerApi, enquiryApi, projectApi } from '@/api/services';
 import { useAuth } from '@/auth';
 import { AccountDetails } from '@/components/AccountDetails';
+import { BrokerProjects } from '@/components/BrokerProjects';
 import { BarList } from '@/components/charts';
 import { BrokerStatusBadge, Card, EmptyState, ErrorState, Loading, PageHeader, StatTile, StatusBadge } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
-import { ENQUIRY_STATUSES } from '@/types';
+import { ENQUIRY_STATUSES, type BrokerProjectChoice, type BrokerWithStats } from '@/types';
 import { formatDate } from '@/utils/format';
 import { conversion } from '@/utils/metrics';
 
@@ -17,7 +19,6 @@ export function BrokerDetailPage() {
   const canDecide = useAuth().user?.role !== 'sales_manager';
   const broker = useAsync(() => brokerApi.get(id), id);
   const enquiries = useAsync(() => enquiryApi.list({ brokerId: id }), id);
-  const projects = useAsync(() => projectApi.listWithAccess());
 
   if (broker.error && !broker.data) {
     return (
@@ -94,36 +95,7 @@ export function BrokerDetailPage() {
         </Card>
       </div>
 
-      <Card title="Projects in the app" note={canDecide ? <Link to="/projects">Change who sees what</Link> : undefined} className="broker-projects">
-        {projects.error && !projects.data ? (
-          <ErrorState message={projects.error} onRetry={projects.reload} />
-        ) : !projects.data ? (
-          <Loading />
-        ) : (
-          (() => {
-            const visible = projects.data.filter((p) => !p.access.restricted || p.access.brokerIds.includes(b.id));
-            const hidden = projects.data.length - visible.length;
-            return visible.length ? (
-              <>
-                <div className="chips">
-                  {visible.map((p) => (
-                    <span className="chip" key={p.id}>
-                      {p.name}
-                    </span>
-                  ))}
-                </div>
-                {hidden ? (
-                  <p className="table-foot">
-                    {hidden} project{hidden === 1 ? ' is' : 's are'} limited to other brokers.
-                  </p>
-                ) : null}
-              </>
-            ) : (
-              <EmptyState title="No projects visible" message="Every project in the app is limited to other brokers." />
-            );
-          })()
-        )}
-      </Card>
+      <ProjectsCard key={b.id} broker={b} canEdit={canDecide && b.status !== 'Pending Approval' && b.status !== 'Rejected'} />
 
       <Card
         title="Recent leads"
@@ -175,3 +147,83 @@ export function BrokerDetailPage() {
   );
 }
 
+/** The projects the broker sees, and for HODs and admins the form to change them. */
+function ProjectsCard({ broker: b, canEdit }: { broker: BrokerWithStats; canEdit: boolean }) {
+  const isAdmin = (useAuth().user?.role ?? 'admin') === 'admin';
+  const projects = useAsync(() => projectApi.list());
+  const [access, setAccess] = useState<BrokerProjectChoice | undefined>(b.projectAccess);
+  const [draft, setDraft] = useState<BrokerProjectChoice>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  const save = async (choice: BrokerProjectChoice) => {
+    const none = !choice.all && !choice.projectIds.length;
+    if (none && !window.confirm(`No projects selected. ${b.accountName} won’t see ${isAdmin ? 'any project' : 'any of your projects'} in the app. Save anyway?`)) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      setAccess(await brokerApi.setProjects(b.id, choice));
+      setDraft(undefined);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const visible = (projects.data ?? []).filter((p) => access?.projectIds.includes(p.id));
+  return (
+    <Card
+      title="Projects in the app"
+      className="broker-projects"
+      note={
+        canEdit && access && projects.data && !draft ? (
+          <button
+            type="button"
+            className="btn btn-secondary btn-small"
+            // "All" isn't an HOD's to give: theirs start from what the broker sees now.
+            onClick={() => setDraft({ all: isAdmin && access.all, projectIds: access.projectIds })}
+          >
+            Edit
+          </button>
+        ) : undefined
+      }
+    >
+      {projects.error && !projects.data ? (
+        <ErrorState message={projects.error} onRetry={projects.reload} />
+      ) : !projects.data ? (
+        <Loading />
+      ) : draft ? (
+        <div className="settings-form">
+          {error ? (
+            <div className="alert alert-error" role="alert" style={{ margin: 0 }}>
+              {error}
+            </div>
+          ) : null}
+          <BrokerProjects projects={projects.data} value={draft} onChange={setDraft} canGiveAll={isAdmin} />
+          <div className="settings-actions">
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => save(draft)}>
+              {busy ? 'Saving…' : 'Save'}
+            </button>
+            <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setDraft(undefined)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : visible.length ? (
+        <>
+          <div className="chips">
+            {visible.map((p) => (
+              <span className="chip" key={p.id}>
+                {p.name}
+              </span>
+            ))}
+          </div>
+          {access?.all ? <p className="table-foot">Sees every project open to all brokers, also ones added later.</p> : null}
+        </>
+      ) : (
+        <EmptyState title="No projects visible" />
+      )}
+    </Card>
+  );
+}

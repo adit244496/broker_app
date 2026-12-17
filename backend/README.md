@@ -68,7 +68,8 @@ Errors are always `{ "message": "..." }`. Bearer tokens come from the login endp
 | public | `POST /admin/auth/login` | `{ email, password }` → `{ token, user }`; 5 failures lock for 15 min |
 | admin | `POST /admin/auth/logout` | |
 | admin | `GET /admin/overview?from=`, `GET /admin/brokers?status=&search=&from=`, `GET /admin/brokers/{id}` | metrics are computed here from Salesforce data |
-| admin | `POST /admin/brokers/{id}/approve`, `POST /admin/brokers/{id}/reject` `{ reason }` | Approve creates the account in Salesforce → `{ id, status, salesforceId }`, or `{ id, status: "Approved", syncError }` if Salesforce refused it. Reject never reaches Salesforce. Audited |
+| admin, HOD | `POST /admin/brokers/{id}/approve` `{ all, projectIds }`, `POST /admin/brokers/{id}/reject` `{ reason }` | The projects the broker will see, at least one ("Who sees which project"). Approve creates the account in Salesforce → `{ id, status, salesforceId }`, or `{ id, status: "Approved", syncError }` if Salesforce refused it. Reject never reaches Salesforce. Audited |
+| admin, HOD | `PUT /admin/brokers/{id}/projects` `{ all, projectIds }` | Changes the projects an approved broker sees → `{ all, projectIds }`. An HOD changes only their own projects |
 | admin | `POST /admin/brokers/{id}/sync` | Retries creating an approved registration in Salesforce; 502 with Salesforce's message if it fails again |
 | admin | `GET /admin/enquiries?search=&status=&brokerId=&projectId=&from=&to=` | |
 | admin | `GET /admin/projects` | projects Salesforce makes available, each with `access: { restricted, brokerIds }` |
@@ -135,11 +136,18 @@ asynchronous), so check the test phone.
 
 ## Who sees which project
 
-Two layers. Salesforce decides which projects are in the app at all (its projects endpoint). On top of that an
+Three layers. Salesforce decides which projects are in the app at all (its projects endpoint). On top of that an
 admin can limit any project to selected brokers on the portal's **Projects** page; the choice is stored here
 (`project_access`, `project_brokers`), not in Salesforce. A broker only gets projects open to them in
 `GET /projects`, gets 404 for others' brochures, and can't submit leads for them. Their existing leads stay
-visible. New brokers see every project that isn't limited.
+visible.
+
+Each broker can also have their own list (`broker_access`, `broker_projects`), chosen by the HOD or admin who approves the
+registration (portal, or the page behind the email's Approve button) and changed later on the broker's page
+(`PUT /admin/brokers/{id}/projects` `{ all, projectIds }`, the same body `POST /admin/brokers/{id}/approve` needs). They then
+see only those. `all` (admins only) = no list: every project open to brokers, also later ones, as for brokers approved before
+this existed. HODs choose among their own projects and leave the others as they are. Choosing a limited project for a broker
+adds them to its selected brokers, and the other way round (`app/project_access.py`).
 
 ## Project look & media
 
@@ -198,7 +206,7 @@ sent, `leadId` and `status` are optional (empty strings count as not sent; a mis
 an update may name only the Opportunity (we store it the first time it's sent with the lead). Stage names are matched
 without regard to capitalisation; `siteVisitDate` (the Lead's Site Visit Date, `New_Site_Visit_Date__c`: `YYYY-MM-DD`
 or an ISO 8601 date-time; left out = unchanged),
-`changedAt` (ISO 8601) and `changedBy` are optional; times without a zone are GMT, as Salesforce sends them. `bookingAmount` (whole rupees, may be null) comes with a booked stage (see "Brokerage"); the answer then has `booking` set to the booking's brokerage status. A new visit date with the same status counts as a change. `status` is always the Lead Status; once converted, `opportunityStage` carries the Opportunity's Stage (StageName, a
+`changedAt` (ISO 8601) and `changedBy` are optional; times without a zone are GMT, as Salesforce sends them. `unitPriceInclParking` (rupees, may be null) comes with a booked stage (see "Brokerage"); the answer then has `booking` set to the booking's brokerage status. A new visit date with the same status counts as a change. `status` is always the Lead Status; once converted, `opportunityStage` carries the Opportunity's Stage (StageName, a
 separate picklist: Site Visit, Visit Confirmed, Visit Done, Revisit, Booked, Closed Won, ...), stored next to it (left
 out = unchanged). With a stage, it decides the visit split: Site Visit / Visit Confirmed = confirmed, Visit Done or any
 later stage = done. The newest update by `changedAt` wins: an older one
@@ -249,8 +257,8 @@ in the app and an admin or HOD approves or rejects each one; the transfer itself
   managers set the withdrawable %. Stored in `project_brokerage` (basis points).
 - **Locked at booking**: a booking (`bookings` table, one per lead) keeps the terms in force when it was booked. A
   booking made before its project had a brokerage % takes the first one set.
-- **Booking amount**: `bookingAmount` (`Booking_Amount__c`, whole rupees) from the lead-updated webhook or from
-  `GET /v1/broker-app/opportunities`. It is the unit's total price, sent once and never changed by Salesforce: we store the first amount received and ignore any later value, so a booking's brokerage never moves.
+- **Booking amount**: `unitPriceInclParking` (`Unit_Price_Incl_Parking__c`, rounded to whole rupees) from the lead-updated webhook or from
+  `GET /v1/broker-app/opportunities`. It is the unit's price including parking (the earlier `bookingAmount` is ignored), sent once and never changed by Salesforce: we store the first amount received and ignore any later value, so a booking's brokerage never moves.
 - **Booked** = Opportunity stage Booked or Closed Won. **Booking Cancelled** stage: nothing more is withdrawable (shown
   as cancelled); any amount already paid is recovered outside the app. Leads booked before this existed get their
   booking the next time the broker's leads refresh.

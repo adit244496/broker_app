@@ -166,6 +166,12 @@ const enquiries: Enquiry[] = [
   mkEnquiry('E4', 'Sneha', 'Das', '9001122334', 'a0P003', '001A2', 'Qualified', 21),
   mkEnquiry('E5', 'Vikram', 'Roy', '9433221100', 'a0P002', '001A1', 'Unqualified', 30),
   mkEnquiry('E6', 'Meera', 'Bose', '9830099887', 'a0P001', '001A3', 'Working', 4),
+  {
+    ...mkEnquiry('E7', 'Kunal', 'Mitra', '9830011223', 'a0P002', '001A1', 'New', 6),
+    approvalStatus: 'Rejected',
+    visibleStatus: 'Rejected',
+    rejectionReason: 'This customer is already registered with Ambuja Neotia.',
+  },
 ];
 
 function mkEnquiry(
@@ -433,10 +439,12 @@ export const mock = {
   // ---------- Data ----------
   async dashboard(): Promise<DashboardSummary> {
     await delay();
-    const mine = myEnquiries();
+    const all = myEnquiries();
+    const mine = all.filter((e) => !e.approvalStatus);
     const count = (s: Enquiry['status']) => mine.filter((e) => e.status === s).length;
     return {
       totalEnquiries: mine.length,
+      rejectedLeads: all.filter((e) => e.approvalStatus === 'Rejected').length,
       siteVisits: mine.filter((e) => visitStage(e)).length,
       visitsConfirmed: mine.filter((e) => visitStage(e) === 'confirmed').length,
       visitsDone: mine.filter((e) => visitStage(e) === 'done').length,
@@ -447,7 +455,7 @@ export const mock = {
         (stage) => ({ stage, count: mine.filter((e) => isConverted(e) && e.opportunityStage === stage).length }),
       ),
       opportunities: mine.filter(isConverted).length,
-      recentEnquiries: [...mine].sort((a, b) => b.createdDate.localeCompare(a.createdDate)).slice(0, 4),
+      recentEnquiries: [...all].sort((a, b) => b.createdDate.localeCompare(a.createdDate)).slice(0, 4),
     };
   },
   async listEnquiries() {

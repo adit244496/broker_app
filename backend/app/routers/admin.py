@@ -14,10 +14,10 @@ from app.lead_refresh import refresh_customers
 from app.metrics import broker_stats, monthly, pipeline
 from app.models import ADMIN, HEAD, SALES_MANAGER, STAFF, AdminUser, AuditLog, AuthSession, ProjectContent
 from app.notify import PushSender, get_push
-from app.project_access import Access, access_by_project, set_access
+from app.project_access import Access, access_by_project, broker_json, brokers_given, set_access
 from app.project_media import MediaError, as_json as media_json, media_by_project, remove_image, save_image, set_videos
 from app.ratelimit import admin_login_limit
-from app import account_form, broker_documents, brokerage, lead_approvals, metrics, privacy, project_content, registrations, rera, sales_managers
+from app import account_form, broker_documents, brokerage, lead_approvals, metrics, privacy, project_content, registrations, rera, reviews, sales_managers
 from app.reviews import NotPending, decide, get_record
 from app.salesforce.base import ACTIVE, APPROVED, PENDING, Record, SalesforceNotConnected
 from app.security import hash_password, new_token, verify_password
@@ -224,6 +224,8 @@ def list_brokers(
         local = [_registration_view(db, r) for r in registrations.list_open(db, status=status, search=search)] if ctx.admin.role == HEAD else []
         leads = _enquiries_if_connected(sf)
         known = sales_managers.broker_ids(db, leads, scope)
+        if ctx.admin.role == HEAD:
+            known |= brokers_given(db, scope)  # also before their first lead, to change their projects
         partners = [p for p in sf.list_partners(status=status, search=search) if p["Id"] in known and p["Partner_Status__c"] != PENDING]
         shown = [e for e in sales_managers.leads_in(leads, scope) if not from_ or e["CreatedDate"][:10] >= from_]
         return {"records": local + [_with_stats(p, shown) for p in partners]}
@@ -237,6 +239,8 @@ def list_brokers(
 def _may_see_broker(db: Db, sf: Salesforce, user: AdminUser, reg: registrations.Registration | None, account_id: str) -> bool:
     mine = sales_managers.project_ids(db, user)
     if mine is None or sales_managers.may_see_registration(user, reg):
+        return True
+    if user.role == HEAD and account_id in brokers_given(db, mine):
         return True
     return account_id in sales_managers.broker_ids(db, _enquiries_if_connected(sf), mine)
 
@@ -252,7 +256,40 @@ def get_broker(account_id: str, ctx: Reviewer, db: Db, sf: Salesforce):
     if not partner:
         raise HTTPException(404, "Broker not found")
     enquiries = sales_managers.leads_in(_enquiries_if_connected(sf, partner_id=account_id), sales_managers.project_ids(db, ctx.admin))
-    return _registration_view(db, reg, partner, enquiries) if reg else _with_stats(partner, enquiries)
+    view = _registration_view(db, reg, partner, enquiries) if reg else _with_stats(partner, enquiries)
+    return {**view, "projectAccess": _broker_projects(db, sf, ctx.admin, account_id)}
+
+
+def _broker_projects(db: Db, sf: Salesforce, user: AdminUser, account_id: str) -> dict:
+    """What the broker sees, of the projects this user may know about."""
+    mine = sales_managers.project_ids(db, user)
+    return broker_json(db, [p for p in sf.list_projects() if mine is None or p["Id"] in mine], account_id)
+
+
+class BrokerProjectsIn(BaseModel):
+    """`all`: every project, also ones added later (admins only). Otherwise exactly `projectIds`."""
+
+    all: bool = False
+    projectIds: list[str] = Field(default_factory=list, max_length=500)
+
+
+def _give_projects(db: Db, sf: Salesforce, user: AdminUser, account_id: str, body: BrokerProjectsIn, new: bool) -> None:
+    try:
+        reviews.give_projects(db, sf, user, account_id, None if body.all else set(body.projectIds), new=new)
+    except reviews.BadProjects as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@router.put("/brokers/{account_id}/projects")
+def update_broker_projects(account_id: str, body: BrokerProjectsIn, ctx: Head, db: Db, sf: Salesforce):
+    """Which projects the broker sees in the app and can submit leads for. An HOD changes only their own projects;
+    the broker's other ones stay."""
+    reg = rera.registration_for(db, account_id)
+    if not _may_see_broker(db, sf, ctx.admin, reg, account_id) or not get_record(db, sf, account_id):
+        raise HTTPException(404, "Broker not found")
+    _give_projects(db, sf, ctx.admin, account_id, body, new=False)
+    db.commit()
+    return _broker_projects(db, sf, ctx.admin, account_id)
 
 
 @router.get("/documents/{document_id}")
@@ -325,14 +362,16 @@ def _via(ctx) -> str:
 @router.post("/brokers/{account_id}/approve")
 def approve(
     account_id: str,
+    body: BrokerProjectsIn,
     ctx: Head,
     db: Db,
     sf: Salesforce,
     push: Annotated[PushSender, Depends(get_push)],
 ):
-    """An HOD's or admin's approval creates the account in Salesforce."""
+    """An HOD's or admin's approval creates the account in Salesforce. `body`: the projects the broker gets."""
     _check_hod_may_decide(ctx, account_id)
     _pending_partner(db, sf, account_id)
+    _give_projects(db, sf, ctx.admin, account_id, body, new=True)
 
     try:
         partner = decide(db, sf, push, account_id, True, actor=ctx.admin, via=_via(ctx))
@@ -552,7 +591,8 @@ def update_project_access(project_id: str, body: ProjectAccessIn, ctx: Head, db:
     wanted = set(body.brokerIds) if body.restricted else set()
     if wanted:
         known = {p["Id"] for p in sf.list_partners()}
-        unknown = wanted - known
+        # Approved ones Salesforce hasn't taken yet may be among them.
+        unknown = {b for b in wanted - known if not registrations.get(db, b)}
         if unknown:
             raise HTTPException(400, f"{len(unknown)} selected broker(s) were not found in Salesforce.")
     access = set_access(db, project, body.restricted, wanted, ctx.admin)

@@ -780,6 +780,13 @@ td.lead-no { padding-top: 14px; font-family: ui-monospace, SFMono-Regular, Conso
 .picker-none { padding: 8px; color: var(--text-muted); font-size: 13px; }
 .picker-foot { display: flex; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border-soft); }
 @media (max-width: 640px) { .picker-pop { right: auto; left: 0; } }
+/* Which projects a broker sees (approval, broker page) */
+.broker-projects-field { display: grid; gap: 10px; max-width: 420px; }
+.broker-projects-field .field-help { margin: 0; font-weight: 400; }
+.expand-list:has(.picker-pop), .expand-list:has(.picker-pop) * { overflow: visible; }
+.expand-list .picker-list { overflow-y: auto !important; }
+.check-row { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+.check-row input { width: 16px; height: 16px; accent-color: var(--primary); }
 /* As a form field: as wide as the others. */
 .picker-field .picker-button { width: 100%; max-width: none; font-weight: 400; }
 .picker-field .picker-pop { right: 0; left: 0; width: auto; }

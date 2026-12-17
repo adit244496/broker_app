@@ -28,7 +28,7 @@ def test_approved_registration_details_are_kept_for_lookups(client, sf):
     reg = {"account_name": "Store Realty", "mobile": "9811177788", "email": "Store@Realty.in", "rera_no": "WB/1",
            "pan": "ABCDE1234F", "cp_address": "Park Street, Kolkata"}
     reg_id = client.post("/auth/register", json={"fields": reg}).json()["id"]
-    sf_id = client.post(f"/admin/brokers/{reg_id}/approve", headers=bearer(admin_token(client))).json()["salesforceId"]
+    sf_id = client.post(f"/admin/brokers/{reg_id}/approve", json={"all": True}, headers=bearer(admin_token(client))).json()["salesforceId"]
 
     store = LocalPartners()
     partner = store.get(sf_id)

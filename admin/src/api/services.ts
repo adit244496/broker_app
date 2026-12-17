@@ -36,6 +36,7 @@ import type {
   ProjectContent,
   SalesManager,
   SalesManagerEdit,
+  BrokerProjectChoice,
   ManagerRole,
   BrokerageFilter,
   BrokerageRecord,
@@ -103,10 +104,15 @@ export const brokerApi = {
     return map.brokerWithStatsFromSf(await request(endpoints.getBroker(id)));
   },
   /** Creates the account in Salesforce. `syncError` is set when Salesforce didn't take it (retry with `sync`). */
-  async approve(id: string): Promise<{ syncError?: string }> {
-    if (env.useMock) return mock.approveBroker(id);
-    const res = await request<{ syncError?: string }>(endpoints.approveBroker(id), { method: 'POST' });
+  async approve(id: string, projects: BrokerProjectChoice): Promise<{ syncError?: string }> {
+    if (env.useMock) return mock.approveBroker(id, projects);
+    const res = await request<{ syncError?: string }>(endpoints.approveBroker(id), { method: 'POST', body: projects });
     return { syncError: res.syncError };
+  },
+  /** An HOD changes only their own projects; the broker's other ones stay. */
+  async setProjects(id: string, projects: BrokerProjectChoice): Promise<BrokerProjectChoice> {
+    if (env.useMock) return mock.setBrokerProjects(id, projects);
+    return request<BrokerProjectChoice>(endpoints.brokerProjects(id), { method: 'PUT', body: projects });
   },
   /** Approved brokers who can't submit leads yet, because they only have a RERA application number. */
   async listReraPending(): Promise<BrokerWithStats[]> {

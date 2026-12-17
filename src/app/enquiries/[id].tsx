@@ -103,7 +103,7 @@ export default function EnquiryDetailScreen() {
         <View style={[styles.oppBanner, { backgroundColor: '#FEE2E2' }]}>
           <Ionicons name="close-circle" size={22} color={colors.danger} />
           <View style={{ flex: 1 }}>
-            <Text style={[styles.oppTitle, { color: colors.danger }]}>Not approved</Text>
+            <Text style={[styles.oppTitle, { color: colors.danger }]}>Rejected</Text>
             <Text style={[styles.oppText, { color: colors.text }]}>{e.rejectionReason ?? 'Ambuja Neotia did not approve this lead.'}</Text>
           </View>
         </View>

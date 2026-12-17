@@ -10,7 +10,7 @@ import { useAsync } from '@/hooks/useAsync';
 import { useRefreshWhenShown } from '@/hooks/useRefreshWhenShown';
 import { colors, radius, shadow, spacing, TAB_BAR_HEIGHT } from '@/theme';
 import { CLOSED_STATUSES, isConverted } from '@/types/models';
-import { shownStatus, statusColor } from '@/utils/brokerStage';
+import { REJECTED, shownStatus, statusColor } from '@/utils/brokerStage';
 import { formatDate, initials } from '@/utils/format';
 import { useLeadsLink } from './LeadsLink';
 
@@ -41,7 +41,10 @@ export function DashboardTab() {
   if (summary.error && !summary.data) return <ErrorState message={summary.error} onRetry={summary.reload} />;
   const d = summary.data!;
   // The server leaves out the statuses an admin has hidden from brokers.
-  const pipeline = d.pipeline.map((p) => ({ stage: p.status, count: p.count }));
+  const pipeline = d.pipeline.map((p) => ({ stage: p.status as string, count: p.count }));
+  if (d.rejectedLeads) pipeline.push({ stage: REJECTED, count: d.rejectedLeads });
+  // Rejected leads count as leads too.
+  const total = d.totalEnquiries + d.rejectedLeads;
 
   // Qualified (Salesforce's converted status) and closed leads aren't open.
   const closedOnly = d.pipeline.filter((p) => CLOSED_STATUSES.includes(p.status)).reduce((n, p) => n + p.count, 0);
@@ -56,11 +59,12 @@ export function DashboardTab() {
     { label: 'Qualified', value: d.bookings, icon: 'checkmark-done', fg: '#15803D', bg: '#DCFCE7', open: () => openLeads('opportunities') },
     { label: 'Booked', value: d.booked, icon: 'trophy', fg: '#A35500', bg: '#FEF0DD', open: () => openLeads('opportunities', 'Booked') },
     { label: 'Closed', value: closedOnly, icon: 'close-circle', fg: '#B91C1C', bg: '#FEE2E2', open: () => openLeads('leads') },
+    { label: 'Rejected', value: d.rejectedLeads, icon: 'ban', fg: '#B91C1C', bg: '#FEE2E2', open: () => openLeads('leads', REJECTED) },
   ];
 
   // How far leads get: every lead, visited, qualified, booked.
   const funnel = [
-    { label: 'Leads', value: d.totalEnquiries, color: colors.primary, open: () => openLeads('leads') },
+    { label: 'Leads', value: total, color: colors.primary, open: () => openLeads('leads') },
     { label: 'Site visits done', value: d.visitsDone, color: '#0E7490', open: () => openLeads('opportunities') },
     { label: 'Qualified', value: d.bookings, color: '#15803D', open: () => openLeads('opportunities') },
     { label: 'Booked', value: d.booked, color: colors.accent, open: () => openLeads('opportunities', 'Booked') },
@@ -98,11 +102,11 @@ export function DashboardTab() {
         <Text style={styles.heroSub}>Here’s how your leads are doing</Text>
 
         <View style={styles.heroStats}>
-          <HeroStat value={String(d.totalEnquiries)} label="Total leads" onPress={() => openLeads('leads')} />
+          <HeroStat value={String(total)} label="Total leads" onPress={() => openLeads('leads')} />
           <View style={styles.heroDivider} />
           <HeroStat value={String(d.booked)} label="Booked" onPress={() => openLeads('opportunities', 'Booked')} />
           <View style={styles.heroDivider} />
-          <HeroStat value={pct(d.booked, d.totalEnquiries)} label="Conversion" onPress={() => openLeads('opportunities')} />
+          <HeroStat value={pct(d.booked, total)} label="Conversion" onPress={() => openLeads('opportunities')} />
         </View>
 
         <Pressable
@@ -131,11 +135,11 @@ export function DashboardTab() {
 
       <Heading title="At a glance" />
       <View style={styles.grid}>
-        {tiles.map((t) => (
+        {tiles.map((t, i) => (
           <Pressable
             key={t.label}
             onPress={t.open}
-            style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
+            style={({ pressed }) => [styles.tile, i === tiles.length - 1 && tiles.length % 2 === 1 && styles.tileWide, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel={`${t.label}: ${t.value}`}
           >
@@ -155,7 +159,7 @@ export function DashboardTab() {
       <Heading title="Lead journey" note="From lead to booking" />
       <Card>
         {funnel.map((f, i) => {
-          const width = d.totalEnquiries ? Math.max(4, (f.value / d.totalEnquiries) * 100) : 4;
+          const width = total ? Math.max(4, (f.value / total) * 100) : 4;
           return (
             <Pressable
               key={f.label}
@@ -168,7 +172,7 @@ export function DashboardTab() {
                 <Text style={styles.funnelLabel}>{f.label}</Text>
                 <Text style={styles.funnelValue}>
                   {f.value}
-                  {i > 0 ? <Text style={styles.funnelPct}>{`  ${pct(f.value, d.totalEnquiries)}`}</Text> : null}
+                  {i > 0 ? <Text style={styles.funnelPct}>{`  ${pct(f.value, total)}`}</Text> : null}
                 </Text>
               </View>
               <View style={styles.track}>
@@ -354,6 +358,8 @@ const styles = StyleSheet.create({
 
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
   tile: { width: '47.8%', backgroundColor: colors.card, borderRadius: radius.lg, padding: spacing.md, paddingBottom: spacing.md + 4, overflow: 'hidden', ...shadow },
+  // An odd last tile fills its row.
+  tileWide: { width: '100%' },
   tileTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   tileIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   tileValue: { fontSize: 26, fontWeight: '800', color: colors.text, marginTop: spacing.sm },

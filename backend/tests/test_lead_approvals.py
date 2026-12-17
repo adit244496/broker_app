@@ -168,6 +168,9 @@ def test_sales_manager_rejects_with_a_reason_the_broker_sees(client, mail, sf, p
     assert lead["Visible_Status"] == "Not approved" and lead["Rejection_Reason"] == "Customer not interested in Riverside"
     steps = client.get(f"/enquiries/{req_id}/status-history", headers=broker).json()["records"]
     assert steps[-1]["NewValue"] == "Not approved" and steps[-1]["Note"] == "Customer not interested in Riverside"
+    # The broker's dashboard counts it apart from the leads in Salesforce.
+    summary = client.get("/dashboard/summary", headers=broker).json()
+    assert summary["rejectedLeads"] == 1 and summary["totalEnquiries"] == len(sf.list_enquiries(partner_id="001A1"))
     # A rejected lead doesn't block submitting the customer again.
     assert submit(client, broker).status_code == 201
 

@@ -28,7 +28,7 @@ def office_size(**extra):
 
 
 def approve(client, admin, reg_id):
-    res = client.post(f"/admin/brokers/{reg_id}/approve", headers=admin)
+    res = client.post(f"/admin/brokers/{reg_id}/approve", json={"all": True}, headers=admin)
     assert res.status_code == 200, res.text
     return res.json()
 

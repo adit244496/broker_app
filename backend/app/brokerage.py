@@ -1,6 +1,6 @@
 """
 Brokerage on bookings. When Salesforce reports a broker's Opportunity as booked (webhook or the opportunities GET), we
-record the booking with the unit's total price (`bookingAmount`). The broker earns the project's brokerage % of it.
+record the booking with the unit's price including parking (`unitPriceInclParking`). The broker earns the project's brokerage % of it.
 It's paid in two parts: the first (the project's withdrawable %, 90 by default) can be withdrawn at once, the rest as soon
 as the first has been paid in full. Brokers ask to be paid (app/withdrawals.py) and an admin or HOD approves or rejects
 each request; the transfer itself happens outside the app.
@@ -101,7 +101,7 @@ def set_terms(
 
 
 def booking_amount(value) -> int | None:
-    """Salesforce's bookingAmount (whole rupees): a positive number, else None."""
+    """Salesforce's unitPriceInclParking, in whole rupees: a positive number, else None."""
     if isinstance(value, bool) or value is None:
         return None
     try:

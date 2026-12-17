@@ -64,10 +64,14 @@ def dashboard(ctx: Broker, db: Db, sf: Salesforce, tasks: BackgroundTasks, maile
     shown = status_visibility.load(db)
     mine = status_visibility.annotate(db, sf.list_enquiries(partner_id=ctx.account_id), shown)
     stats = broker_stats(mine)
+    requests = lead_approvals.for_broker(db, ctx.account_id)
     return {
         # The RERA application number, while the broker can't submit leads because of it.
         "reraPending": rera.blocking(db, sf, ctx.account_id),
         "totalEnquiries": len(mine),
+        # Not approved, so never in Salesforce. Apart from totalEnquiries: app versions before 17 Dec 2026 work out the
+        # open leads from that. Newer ones add these to the total they show.
+        "rejectedLeads": sum(1 for e in requests if e["Approval_Status"] == lead_approvals.REJECTED),
         "siteVisits": stats["siteVisits"],
         "visitsConfirmed": stats["visitsConfirmed"],
         "visitsDone": stats["visitsDone"],
@@ -79,7 +83,7 @@ def dashboard(ctx: Broker, db: Db, sf: Salesforce, tasks: BackgroundTasks, maile
         "opportunityPipeline": status_visibility.opportunity_pipeline(mine, shown),
         "opportunities": sum(1 for e in mine if status_visibility.is_converted(e)),
         # With the ones waiting for approval, so a broker sees what they just submitted (not counted above).
-        "recentEnquiries": sorted(mine + lead_approvals.for_broker(db, ctx.account_id), key=lambda e: e["CreatedDate"], reverse=True)[:4],
+        "recentEnquiries": sorted(mine + requests, key=lambda e: e["CreatedDate"], reverse=True)[:4],
     }
 
 

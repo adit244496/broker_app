@@ -16,6 +16,7 @@ import type {
   UserProfile,
 } from '@/types/models';
 import { env } from '@/config/env';
+import { REJECTED } from '@/utils/brokerStage';
 
 type SfRecord = Record<string, any>;
 
@@ -101,7 +102,7 @@ export const enquiryFromSf = (r: SfRecord): Enquiry => ({
   siteVisitDate: r.Site_Visit_Date__c ?? undefined,
   opportunityId: r.Opportunity_Id ?? undefined,
   // Older servers don't send these: everything is visible there.
-  visibleStatus: (r.Visible_Status === undefined ? (r.Status ?? r.Status__c) : r.Visible_Status) ?? undefined,
+  visibleStatus: r.Approval_Status === 'Rejected' ? REJECTED : ((r.Visible_Status === undefined ? (r.Status ?? r.Status__c) : r.Visible_Status) ?? undefined),
   visibleStage: (r.Visible_Stage === undefined ? r.Opportunity_Stage : r.Visible_Stage) ?? undefined,
   opportunityStage: r.Opportunity_Stage ?? undefined,
   remarks: r.Remarks__c,
@@ -116,7 +117,7 @@ export const enquiryFromSf = (r: SfRecord): Enquiry => ({
 });
 
 export const statusEventFromSf = (r: SfRecord): EnquiryStatusEvent => ({
-  status: r.NewValue ?? r.Status,
+  status: r.NewValue === 'Not approved' ? REJECTED : (r.NewValue ?? r.Status), // the server's word for it
   stage: r.OpportunityStage ?? undefined,
   date: r.CreatedDate,
   note: r.Note ?? r.Comments,
@@ -174,6 +175,7 @@ export const projectFromSf = (r: SfRecord): Project => ({
 export const dashboardFromSf = (r: SfRecord): DashboardSummary => ({
   reraPending: r.reraPending ?? undefined,
   totalEnquiries: r.totalEnquiries ?? 0,
+  rejectedLeads: r.rejectedLeads ?? 0,
   siteVisits: r.siteVisits ?? 0,
   visitsConfirmed: r.visitsConfirmed ?? 0,
   visitsDone: r.visitsDone ?? 0,

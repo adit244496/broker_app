@@ -29,7 +29,7 @@ def webhook(client, **body):
 def booked_lead(client, mail, mobile="9876501234", amount=10_000_000):
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
     lead_id = approved_lead(client, broker, {**LEAD, "mobile": mobile})
-    webhook(client, leadId=lead_id, opportunityId=OPPORTUNITY[:-4] + mobile[-4:], opportunityStage="Booked", bookingAmount=amount,
+    webhook(client, leadId=lead_id, opportunityId=OPPORTUNITY[:-4] + mobile[-4:], opportunityStage="Booked", unitPriceInclParking=amount,
             siteVisitDate="2026-12-10 06:30:00")
     return broker, lead_id
 
@@ -48,14 +48,14 @@ def test_salesforces_booking_message_is_accepted_as_they_send_it(client, mail):
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
     lead_id = approved_lead(client, broker, LEAD)
     # Blocked comes first, with a null amount; times are GMT without a zone.
-    res = webhook(client, leadId=lead_id, opportunityId=OPPORTUNITY, opportunityStage="Blocked", bookingAmount=None,
+    res = webhook(client, leadId=lead_id, opportunityId=OPPORTUNITY, opportunityStage="Blocked", unitPriceInclParking=None,
                   siteVisitDate="2026-12-10 06:30:00")
     assert res["known"] and res["booking"] is None and res["siteVisitDate"] == "2026-12-10T06:30:00+00:00"
-    res = webhook(client, leadId=lead_id, opportunityId=OPPORTUNITY, opportunityStage="Booked", bookingAmount=10000000,
+    res = webhook(client, leadId=lead_id, opportunityId=OPPORTUNITY, opportunityStage="Booked", unitPriceInclParking=10000000,
                   siteVisitDate="2026-12-10 06:30:00", changedAt="2026-12-11 09:25:00")
     assert res["booking"] == brokerage.AWAITING_RATE  # the project has no brokerage % yet
     # A retry of the same message changes nothing.
-    assert webhook(client, leadId=lead_id, opportunityId=OPPORTUNITY, opportunityStage="Booked", bookingAmount=10000000,
+    assert webhook(client, leadId=lead_id, opportunityId=OPPORTUNITY, opportunityStage="Booked", unitPriceInclParking=10000000,
                    changedAt="2026-12-11 09:25:00")["booking"] == brokerage.AWAITING_RATE
     assert mine(client, broker)["summary"]["bookings"] == 1
 
@@ -103,8 +103,8 @@ def test_amount_missing_from_salesforce_is_filled_in_once_and_never_changed(clie
     terms(client, admin, brokeragePercent=2)
     broker, lead_id = booked_lead(client, mail, amount=None)
     assert mine(client, broker)["records"][0]["status"] == brokerage.AWAITING_AMOUNT
-    webhook(client, leadId=lead_id, opportunityStage="Booked", bookingAmount=8_000_000)
-    webhook(client, leadId=lead_id, opportunityStage="Booked", bookingAmount=9_000_000)
+    webhook(client, leadId=lead_id, opportunityStage="Booked", unitPriceInclParking=8_000_000)
+    webhook(client, leadId=lead_id, opportunityStage="Booked", unitPriceInclParking=9_000_000)
     assert mine(client, broker)["records"][0]["bookingAmount"] == 8_000_000
 
 
@@ -116,9 +116,26 @@ def test_booking_and_amount_from_the_opportunities_get(client, mail, sf, monkeyp
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
     lead_id = approved_lead(client, broker, LEAD)
     reply = [{"leadId": lead_id, "status": "Qualified", "opportunityId": OPPORTUNITY, "opportunityStage": "Booked",
-              "bookingAmount": 7_500_000}]
+              "unitPriceInclParking": 7_500_000}]
     monkeypatch.setattr(sf, "broker_lead_statuses", lambda partner_id: [dict(r) for r in reply], raising=False)
     monkeypatch.setattr(lead_refresh, "_refreshed", {})
+    row = mine(client, broker)["records"][0]
+    assert (row["bookingAmount"], row["brokerage"]) == (7_500_000, 150_000)
+
+
+def test_the_old_booking_amount_is_ignored_and_the_price_read_from_the_opportunity(client, mail, sf, monkeypatch):
+    from app import lead_refresh
+
+    terms(client, bearer(admin_token(client)), brokeragePercent=2)
+    broker = bearer(broker_token(client, mail, ABC_EMAIL))
+    lead_id = approved_lead(client, broker, LEAD)
+    reply = {"leadId": lead_id, "status": "Qualified", "opportunityId": OPPORTUNITY, "opportunityStage": "Booked",
+             "unitPriceInclParking": 7_500_000.4}
+    monkeypatch.setattr(sf, "broker_lead_statuses", lambda partner_id: [dict(reply)], raising=False)
+    monkeypatch.setattr(lead_refresh, "_refreshed", {})
+    res = webhook(client, leadId=lead_id, opportunityId=OPPORTUNITY, opportunityStage="Booked", bookingAmount=9_000_000)
+    assert res["booking"] == brokerage.ON_HOLD
+    assert "Booking amount: ₹75,00,000" in next(m for m in mail.sent if "Booked: " in m["subject"])["text"]
     row = mine(client, broker)["records"][0]
     assert (row["bookingAmount"], row["brokerage"]) == (7_500_000, 150_000)
 
@@ -214,7 +231,7 @@ def test_a_cancelled_booking_has_nothing_to_withdraw(client, mail):
     admin = bearer(admin_token(client))
     terms(client, admin, brokeragePercent=2)
     broker, lead_id = booked_lead(client, mail)
-    res = webhook(client, leadId=lead_id, opportunityStage="Booking Cancelled", bookingAmount=None, changedAt="2026-12-12 10:00:00")
+    res = webhook(client, leadId=lead_id, opportunityStage="Booking Cancelled", unitPriceInclParking=None, changedAt="2026-12-12 10:00:00")
     assert res["booking"] == brokerage.CANCELLED
     data = mine(client, broker)
     assert data["records"][0]["withdrawable"] == 0 and data["records"][0]["brokerage"] == 200_000

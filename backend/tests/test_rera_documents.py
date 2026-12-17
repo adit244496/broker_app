@@ -25,7 +25,7 @@ def upload(client, field, data=PDF, filename="doc.pdf"):
 
 
 def hod(client, admin):
-    client.post("/admin/settings/sales-managers", json={"name": "Rina Sen", "email": "rina@ambujaneotia.com", "password": "rina-password", "role": "head"}, headers=admin)
+    client.post("/admin/settings/sales-managers", json={"name": "Rina Sen", "email": "rina@ambujaneotia.com", "password": "rina-password", "role": "head", "projectIds": ["a0P002"]}, headers=admin)
     return bearer(client.post("/admin/auth/login", json={"email": "rina@ambujaneotia.com", "password": "rina-password"}).json()["token"])
 
 
@@ -71,7 +71,7 @@ def test_no_leads_until_the_rera_number_is_recorded(client, mail, sf, push):
     reg_id = register(client, push_token="ExponentPushToken[x]").json()["id"]
     assert any("can't submit leads until the RERA number is recorded" in m["text"] for m in mail.sent)
     assert client.get("/admin/rera-pending", headers=hod_h).json()["records"] == []  # not approved as a broker yet
-    account_id = client.post(f"/admin/brokers/{reg_id}/approve", headers=admin).json()["salesforceId"]
+    account_id = client.post(f"/admin/brokers/{reg_id}/approve", json={"all": True}, headers=admin).json()["salesforceId"]
     assert sf.get_partner(account_id)["Profession__c"] == "Channel Partner"
 
     # They can log in and look around, but not submit.
@@ -98,7 +98,7 @@ def test_no_leads_until_the_rera_number_is_recorded(client, mail, sf, push):
 def test_brokers_with_a_rera_number_are_not_held(client, mail):
     admin = bearer(admin_token(client))
     reg_id = register(client, rera_no="WBRERA/1").json()["id"]
-    client.post(f"/admin/brokers/{reg_id}/approve", headers=admin)
+    client.post(f"/admin/brokers/{reg_id}/approve", json={"all": True}, headers=admin)
     broker = bearer(broker_token(client, mail, EMAIL))
     assert client.get("/lead-form", headers=broker).status_code == 200
 
@@ -131,7 +131,7 @@ def test_reviewers_open_the_documents_from_the_portal_and_the_email(client, mail
     with SessionLocal() as db:
         other_id = db.query(BrokerDocument).filter(BrokerDocument.registration_id != reg_id).one().id
     assert client.get(f"/hod/document?token={token}&id={other_id}").status_code == 404
-    account_id = client.post(f"/admin/brokers/{reg_id}/approve", headers=hod_h).json()["salesforceId"]
+    account_id = client.post(f"/admin/brokers/{reg_id}/approve", json={"projectIds": ["a0P002"]}, headers=hod_h).json()["salesforceId"]
     assert client.get(link).status_code == 404
     # Still there for admins on the broker's page.
     assert client.get(f"/admin/brokers/{account_id}", headers=admin).json()["documents"][0]["id"]

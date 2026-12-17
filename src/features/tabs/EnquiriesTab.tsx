@@ -9,7 +9,7 @@ import { useDebounced } from '@/hooks/useDebounced';
 import { useRefreshWhenShown } from '@/hooks/useRefreshWhenShown';
 import { colors, radius, spacing, TAB_BAR_HEIGHT } from '@/theme';
 import { isConverted } from '@/types/models';
-import { AWAITING_APPROVAL, inOrder, LEAD_STATUS_ORDER, NOT_APPROVED, OPPORTUNITY_STAGES, shownStatus } from '@/utils/brokerStage';
+import { AWAITING_APPROVAL, inOrder, LEAD_STATUS_ORDER, OPPORTUNITY_STAGES, REJECTED, shownStatus } from '@/utils/brokerStage';
 import { formatDate } from '@/utils/format';
 import { useLeadsLink } from './LeadsLink';
 
@@ -50,7 +50,7 @@ export function EnquiriesTab() {
     const s = shownStatus(e);
     if (s) counts.set(s, (counts.get(s) ?? 0) + 1);
   }
-  const order = view === 'leads' ? [AWAITING_APPROVAL, ...LEAD_STATUS_ORDER, NOT_APPROVED] : OPPORTUNITY_STAGES;
+  const order = view === 'leads' ? [AWAITING_APPROVAL, ...LEAD_STATUS_ORDER, REJECTED] : OPPORTUNITY_STAGES;
   const chips: Filter[] = ['All', ...inOrder([...counts.keys(), ...(filter !== 'All' ? [filter] : [])], order)];
 
   const switchTo = (v: View_) => {

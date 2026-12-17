@@ -187,7 +187,7 @@ def test_sales_managers_dont_see_or_decide_registrations(client):
     assert client.get(f"/admin/brokers/{reg_id}", headers=maya).status_code == 404
     assert client.get("/admin/overview", headers=maya).json()["pendingApprovals"] == 0
     assert client.get("/admin/rera-pending", headers=maya).status_code == 403
-    for action, body in (("approve", None), ("reject", {"reason": "No thanks"}), ("rera", {"reraNo": "WB/2"}), ("sync", None)):
+    for action, body in (("approve", {"projectIds": [MINE]}), ("reject", {"reason": "No thanks"}), ("rera", {"reraNo": "WB/2"}), ("sync", None)):
         assert client.post(f"/admin/brokers/{reg_id}/{action}", json=body, headers=maya).status_code == 403, action
 
     # Made an HOD: signed out, and after signing in again it's theirs to decide. Their projects stay.
@@ -195,7 +195,7 @@ def test_sales_managers_dont_see_or_decide_registrations(client):
     assert (changed["role"], changed["projectIds"]) == ("head", [MINE])
     assert client.get("/admin/auth/me", headers=maya).status_code == 401
     maya = bearer(client.post("/admin/auth/login", json={"email": "maya@ambujaneotia.com", "password": "a-long-password"}).json()["token"])
-    assert client.post(f"/admin/brokers/{reg_id}/approve", headers=maya).status_code == 200
+    assert client.post(f"/admin/brokers/{reg_id}/approve", json={"projectIds": ["a0P002"]}, headers=maya).status_code == 200
 
 
 def test_an_hod_only_opens_documents_of_brokers_they_work_with(client, sf):
@@ -207,7 +207,7 @@ def test_an_hod_only_opens_documents_of_brokers_they_work_with(client, sf):
     [row] = client.get("/admin/brokers", params={"status": "Pending Approval"}, headers=rina).json()["records"]
     url = f"/admin/documents/{next(d['id'] for d in row['documents'] if d['id'])}"
     assert row["Id"] == reg_id and client.get(url, headers=rina).status_code == 200  # waiting for a decision
-    client.post(f"/admin/brokers/{reg_id}/approve", headers=admin)
+    client.post(f"/admin/brokers/{reg_id}/approve", json={"all": True}, headers=admin)
     assert client.get(url, headers=rina).status_code == 404  # approved, and no leads in her projects
     assert client.get(url, headers=admin).status_code == 200
 

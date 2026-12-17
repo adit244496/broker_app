@@ -726,6 +726,13 @@ def test_converted_leads_get_their_opportunity_stage(fake):
     assert parse_qs(urlparse(str(opp_calls[-1].url)).query)["channelPartnerAccountId"] == [PARTNER_ID]
 
 
+def test_booked_leads_get_the_unit_price_including_parking(fake):
+    fake.leads[0]["_opportunity"] = "006C1000000AAA01AA"
+    fake.opportunities[0].update(stageName="Booked", unitPriceInclParking=8_250_000.0, bookingAmount=100_000)
+    [lead] = live(fake, **LEADS).broker_lead_statuses(PARTNER_ID)
+    assert lead["opportunityStage"] == "Booked" and lead["unitPriceInclParking"] == 8_250_000
+
+
 def test_no_leads_means_no_opportunities_call(fake):
     fake.leads.clear()
     assert live(fake, **LEADS).broker_lead_statuses(PARTNER_ID) == []
@@ -739,7 +746,7 @@ def test_opportunities_no_lead_points_to_are_passed_on_with_their_mobile(fake):
     extra = [l for l in leads if not l.get("leadId")]
     # 006C...01 has no mobile: nothing to match it by.
     assert extra == [{"leadId": None, "opportunityId": "006C1000000AAA03AA", "opportunityStage": "Site Visit",
-                      "mobile": "9876501234", "partnerId": PARTNER_ID, "bookingAmount": None}]
+                      "mobile": "9876501234", "partnerId": PARTNER_ID, "unitPriceInclParking": None}]
 
 
 def test_opportunities_endpoint_down_still_returns_the_leads(fake):

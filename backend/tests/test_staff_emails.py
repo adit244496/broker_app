@@ -70,7 +70,7 @@ def test_a_booking_is_emailed_once_to_the_projects_staff(client, mail):
     # Sales managers don't see the brokerage.
     assert "Brokerage: ₹2,00,000 (2%)" in sent[RINA]["text"] and "Brokerage" not in sent[MAYA]["text"]
     count = len(mail.sent)
-    webhook(client, leadId=lead_id, opportunityStage="Booked", bookingAmount=10_000_000)  # a retry
+    webhook(client, leadId=lead_id, opportunityStage="Booked", unitPriceInclParking=10_000_000)  # a retry
     webhook(client, leadId=lead_id, opportunityStage="Closed Won")
     assert len(mail.sent) == count
 
@@ -81,7 +81,7 @@ def test_a_booking_found_by_the_refresh_is_emailed_too(client, mail, sf, monkeyp
     staff(client)
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
     lead_id = approved_lead(client, broker, LEAD)
-    reply = {"leadId": lead_id, "status": "Qualified", "opportunityId": OPPORTUNITY, "opportunityStage": "Booked", "bookingAmount": 7_500_000}
+    reply = {"leadId": lead_id, "status": "Qualified", "opportunityId": OPPORTUNITY, "opportunityStage": "Booked", "unitPriceInclParking": 7_500_000}
     monkeypatch.setattr(sf, "broker_lead_statuses", lambda partner_id: [dict(reply)], raising=False)
     monkeypatch.setattr(lead_refresh, "_refreshed", {})
     client.get("/enquiries", headers=broker)

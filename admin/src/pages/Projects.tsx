@@ -302,7 +302,7 @@ function AccessEditor({
             <input type="radio" name="visibility" checked={!restricted} onChange={() => setRestricted(false)} />
             <span>
               <strong>All brokers</strong>
-              <span className="choice-help">Every broker who can log in sees this project, including new ones.</span>
+              <span className="choice-help">Every broker sees this project, except those given their own list of projects without it (on the broker’s page).</span>
             </span>
           </label>
           <label className={`choice ${restricted ? 'checked' : ''}`}>

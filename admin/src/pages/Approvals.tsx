@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
-import { brokerApi } from '@/api/services';
+import { brokerApi, projectApi } from '@/api/services';
 import { useAuth } from '@/auth';
 import { AccountDetails } from '@/components/AccountDetails';
+import { BrokerProjects, NO_PROJECTS } from '@/components/BrokerProjects';
 import { ExpandRow } from '@/components/ExpandRow';
 import { Card, EmptyState, ErrorState, Loading, PageHeader } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
-import type { BrokerWithStats } from '@/types';
+import type { BrokerWithStats, ProjectRef } from '@/types';
 import { formatDate } from '@/utils/format';
 import { LeadRequestsCard } from './LeadRequestsCard';
 
@@ -49,6 +50,8 @@ function AllApprovals() {
       brokerApi.list({ status: 'Approved' }),
     ]),
   );
+  // The projects this user can give a new broker: an HOD's own, every one for admins.
+  const projects = useAsync(() => projectApi.list());
   const [leadCount, setLeadCount] = useState<number>();
   const [notice, setNotice] = useState<{ text: string; warning: boolean }>();
   const [pending, rera, approved] = lists.data ?? [[], [], []];
@@ -117,7 +120,7 @@ function AllApprovals() {
         'registrations',
         'Check the numbers against the documents. Approving creates the broker’s account in Salesforce.',
         'No registrations waiting for approval',
-        [...pending].sort(byOldest).map((b) => <RegistrationRow key={b.id} broker={b} onDone={(o) => onDone(b, o)} />),
+        [...pending].sort(byOldest).map((b) => <RegistrationRow key={b.id} broker={b} projects={projects.data} projectsError={projects.error} onDone={(o) => onDone(b, o)} />),
       )}
       <div hidden={tab !== 'leads'}>
         <LeadRequestsCard page onDecided={() => undefined} onCount={setLeadCount} />
@@ -146,7 +149,19 @@ function ActionError({ text }: { text?: string }) {
   ) : null;
 }
 
-function RegistrationRow({ broker: b, onDone }: { broker: BrokerWithStats; onDone: (o: Outcome) => void }) {
+function RegistrationRow({
+  broker: b,
+  projects,
+  projectsError,
+  onDone,
+}: {
+  broker: BrokerWithStats;
+  projects?: ProjectRef[];
+  projectsError?: string;
+  onDone: (o: Outcome) => void;
+}) {
+  const isAdmin = (useAuth().user?.role ?? 'admin') === 'admin';
+  const [choice, setChoice] = useState(NO_PROJECTS);
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<'idle' | 'approve' | 'reject'>('idle');
   const [reason, setReason] = useState('');
@@ -177,13 +192,24 @@ function RegistrationRow({ broker: b, onDone }: { broker: BrokerWithStats; onDon
       {mode === 'approve' ? (
         <div className="confirm-box">
           <p>Approve {b.accountName}? This creates their account in Salesforce and lets them log in.</p>
+          {projects?.length ? (
+            <BrokerProjects projects={projects} value={choice} onChange={setChoice} canGiveAll={isAdmin} />
+          ) : (
+            <ActionError
+              text={
+                projects
+                  ? 'You have no projects to give this broker. Ask an admin to add you to your projects, or to approve this registration.'
+                  : projectsError && `Couldn’t load the projects: ${projectsError}`
+              }
+            />
+          )}
           <div className="approval-actions">
             <button
               className="btn btn-success"
-              disabled={busy}
+              disabled={busy || !projects?.length || (!choice.all && !choice.projectIds.length)}
               onClick={() =>
                 run(
-                  () => brokerApi.approve(b.id),
+                  () => brokerApi.approve(b.id, choice),
                   (res) => onDone(res.syncError ? 'approved-not-synced' : 'approved'),
                 )
               }

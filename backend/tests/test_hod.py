@@ -16,8 +16,9 @@ BROKER = {
 }
 
 
-def add_hod(client, admin, name="Rina Sen", email="rina.sen@ambujaneotia.com", role="head"):
-    res = client.post("/admin/settings/sales-managers", json={"name": name, "email": email, "role": role}, headers=admin)
+def add_hod(client, admin, name="Rina Sen", email="rina.sen@ambujaneotia.com", role="head", projects=("a0P002",)):
+    body = {"name": name, "email": email, "role": role, "projectIds": list(projects)}
+    res = client.post("/admin/settings/sales-managers", json=body, headers=admin)
     assert res.status_code == 201, res.text
     return res.json()
 
@@ -94,7 +95,7 @@ def test_an_hods_approval_creates_the_account(client, mail, sf):
     add_hod(client, admin, "Arun Das", "arun.das@ambujaneotia.com")
     account_id = register(client, mail)
     rina, arun = sorted(review_emails(mail), key=lambda m: m["to"], reverse=True)
-    res = client.post("/hod/review", data={"token": token_of(rina), "decision": "approve"})
+    res = client.post("/hod/review", data={"token": token_of(rina), "decision": "approve", "projects": ["a0P002"]})
     assert res.status_code == 200 and "created in Salesforce" in res.text
     created = sf.find_partner_by_email(BROKER["CP_Email__c"])
     assert created["Approval_Status__c"] == "Approved" and created["Type"] == "Channel Partner" and created["Is_Broker__c"] == "Yes"
@@ -110,7 +111,7 @@ def test_an_admin_can_approve_without_waiting_for_the_hod(client, mail, sf):
     admin = bearer(admin_token(client))
     add_hod(client, admin)
     register(client, mail)
-    res = client.post("/hod/review", data={"token": token_of(admin_emails(mail)[0]), "decision": "approve"})
+    res = client.post("/hod/review", data={"token": token_of(admin_emails(mail)[0]), "decision": "approve", "all_projects": "true"})
     assert "created in Salesforce" in res.text and sf.find_partner_by_email(BROKER["CP_Email__c"])
     assert "Already approved" in client.get(f"/hod/review?token={token_of(review_emails(mail)[0])}").text
 
@@ -124,7 +125,7 @@ def test_registrations_an_hod_already_approved_before_can_be_finished_by_either(
     with SessionLocal() as db:
         db.get(Registration, account_id).stage = "admin"
         db.commit()
-    assert client.post(f"/admin/brokers/{account_id}/approve", headers=admin).json()["status"] == "Active"
+    assert client.post(f"/admin/brokers/{account_id}/approve", json={"all": True}, headers=admin).json()["status"] == "Active"
 
 
 def test_admin_can_reject_while_waiting_for_the_hod(client, mail, sf):
@@ -196,7 +197,7 @@ def test_hod_without_a_password_cannot_sign_in(client):
 
 def test_admin_sets_a_password_and_the_hod_signs_in_to_approvals_only(client, mail, sf):
     admin = bearer(admin_token(client))
-    hod = add_hod(client, admin)
+    hod = add_hod(client, admin, projects=())
     short = client.put(f"/admin/settings/sales-managers/{hod['id']}/password", json={"password": "short"}, headers=admin)
     assert short.status_code == 422
     assert client.put(f"/admin/settings/sales-managers/{hod['id']}/password", json={"password": HOD_PASSWORD}, headers=admin).status_code == 204
@@ -215,13 +216,18 @@ def test_admin_sets_a_password_and_the_hod_signs_in_to_approvals_only(client, ma
     assert [r["Id"] for r in pending] == [account_id]
     assert client.get("/admin/brokers", params={"status": "Active"}, headers=hod_h).json()["records"] == []
     assert client.get("/admin/brokers/001A1", headers=hod_h).status_code == 404
-    res = client.post(f"/admin/brokers/{account_id}/approve", headers=hod_h)
+    # Without projects there's nothing to give the broker, in the portal or from the email.
+    res = client.post(f"/admin/brokers/{account_id}/approve", json={"projectIds": ["a0P002"]}, headers=hod_h)
+    assert res.status_code == 400 and "no projects to give" in res.json()["message"]
+    assert "Approve registration</button>" not in client.get(f"/hod/review?token={token_of(review_emails(mail)[0])}").text
+    client.put(f"/admin/settings/sales-managers/{hod['id']}/projects", json={"projectIds": ["a0P002"]}, headers=admin)
+    res = client.post(f"/admin/brokers/{account_id}/approve", json={"projectIds": ["a0P002"]}, headers=hod_h)
     assert res.status_code == 200 and res.json()["status"] == "Active"
     assert sf.find_partner_by_email(BROKER["CP_Email__c"])
-    # Decided: no longer theirs to see or change, and accounts in Salesforce never are.
-    assert client.get("/admin/brokers", headers=hod_h).json()["records"] == []
+    # Decided: they still see the broker, to change the projects, but not the decision. Accounts in Salesforce are never theirs to decide.
+    assert res.json()["salesforceId"] in {b["Id"] for b in client.get("/admin/brokers", headers=hod_h).json()["records"]}
     assert client.post(f"/admin/brokers/{account_id}/reject", json={"reason": "Changed my mind"}, headers=hod_h).status_code == 409
-    assert client.post("/admin/brokers/001A3/approve", headers=hod_h).status_code == 403
+    assert client.post("/admin/brokers/001A3/approve", json={"projectIds": ["a0P002"]}, headers=hod_h).status_code == 403
 
 
 def test_hod_changes_their_own_password(client):

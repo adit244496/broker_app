@@ -9,6 +9,7 @@ export const endpoints = {
   listBrokers: () => `/admin/brokers`,
   getBroker: (id: string) => `/admin/brokers/${encodeURIComponent(id)}`,
   approveBroker: (id: string) => `/admin/brokers/${encodeURIComponent(id)}/approve`,
+  brokerProjects: (id: string) => `/admin/brokers/${encodeURIComponent(id)}/projects`,
   rejectBroker: (id: string) => `/admin/brokers/${encodeURIComponent(id)}/reject`,
   recordRera: (id: string) => `/admin/brokers/${encodeURIComponent(id)}/rera`,
   reraPending: () => `/admin/rera-pending`,

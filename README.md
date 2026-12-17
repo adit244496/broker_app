@@ -86,7 +86,7 @@ token — the app does not send it. There is no endpoint for listing other broke
 | Password login          | POST   | `/auth/password-login`            | public. body `{ mobile, password }` or `{ email, password }` → `{ token, user }`. 5 failures lock it for 15 min (codes still work) |
 | Set / change password   | POST   | `/auth/password`                  | body `{ newPassword, currentPassword? }` (8+ chars). Current password needed only from a password session; logs out other devices |
 | Register broker         | POST   | `/auth/register`                  | public. body: see `brokerToSf` (includes `Push_Token__c`) → `{ id, status }` |
-| Dashboard summary       | GET    | `/dashboard/summary`              | caller's enquiries only: `totalEnquiries`, `siteVisits`, `bookings`, pipeline, recent enquiries |
+| Dashboard summary       | GET    | `/dashboard/summary`              | caller's enquiries only: `totalEnquiries` (leads in Salesforce), `rejectedLeads` (the app's total adds these), `siteVisits`, `bookings`, pipeline, recent enquiries |
 | List enquiries          | GET    | `/enquiries?search=`              | caller's enquiries only |
 | Enquiry details         | GET    | `/enquiries/{id}`                 | 404 unless the enquiry is the caller's |
 | Enquiry status history  | GET    | `/enquiries/{id}/status-history`  | 404 unless the enquiry is the caller's. From field history (NewValue, CreatedDate, CreatedBy.Name) |

@@ -182,6 +182,26 @@ class ProjectBroker(Base):
     sf_account_id: Mapped[str] = mapped_column(String(18), primary_key=True, index=True)
 
 
+class BrokerAccess(Base):
+    """A broker with their own list of projects (BrokerProject), chosen by an HOD or admin. No row = every project open
+    to brokers. `sf_account_id` is the registration's Id until Salesforce has the account."""
+
+    __tablename__ = "broker_access"
+
+    sf_account_id: Mapped[str] = mapped_column(String(18), primary_key=True)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("admin_users.id"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class BrokerProject(Base):
+    """A project on a broker's own list."""
+
+    __tablename__ = "broker_projects"
+
+    sf_account_id: Mapped[str] = mapped_column(String(18), primary_key=True)
+    sf_project_id: Mapped[str] = mapped_column(String(18), primary_key=True, index=True)
+
+
 class ProjectMedia(Base):
     """Admin-added look for a project in the app: an icon, a cover image and video links."""
 

@@ -16,7 +16,7 @@ from app.deps import Db, Salesforce
 from app.models import ADMIN, HEAD, AdminUser, ReviewLink
 from app.notify import PushSender, get_push
 from app.rera import application_waiting
-from app.reviews import RERA_NOTE, NotPending, decide, find_link, get_record, last_decision
+from app.reviews import RERA_NOTE, BadProjects, NotPending, decide, find_link, get_record, give_projects, last_decision, projects_to_give
 from app.salesforce.base import PENDING
 from app.security import TEST_TOKEN
 
@@ -39,6 +39,7 @@ def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
   .approve {{ background:#15803D; }} .deny {{ background:#B91C1C; }}
   textarea {{ width:100%; box-sizing:border-box; min-height:80px; border:1px solid #D2DEEF; border-radius:10px; padding:10px; font:inherit; }}
   .muted {{ color:#5B6B7C; font-size:13px; }} .ok {{ color:#15803D; }} .bad {{ color:#B91C1C; }}
+  .picks {{ max-height:260px; overflow-y:auto; border:1px solid #D2DEEF; border-radius:10px; padding:6px 12px; }} .pick {{ display:block; padding:6px 0; }}
   form {{ margin-top:16px; }} .focus {{ outline:3px solid #F7941D; outline-offset:6px; border-radius:6px; }}
 </style></head>
 <body><header>AmbujaNeotia Partner360</header><main><div class="card">{body}</div></main></body></html>"""
@@ -105,6 +106,17 @@ def review_page(db: Db, sf: Salesforce, token: Annotated[str, Query(max_length=1
     )
     doc_table = f"<h2 style='font-size:16px;margin:18px 0 0'>Documents</h2><table>{doc_rows}</table>" if doc_rows else ""
     rera_note = f'<p class="bad"><strong>{escape(RERA_NOTE)}</strong></p>' if application_waiting(reg) else ""
+    boxes = "".join(
+        f'<label class="pick"><input type="checkbox" name="projects" value="{escape(p["Id"])}"> {escape(str(p.get("Name") or p["Id"]))}</label>'
+        for p in projects_to_give(db, sf, hod)
+    )
+    if hod.role == ADMIN:
+        boxes = '<label class="pick"><input type="checkbox" name="all_projects" value="true"> <strong>All projects, also ones added later</strong></label>' + boxes
+    approve_form = f"""
+  <p><strong>Projects for this broker</strong> <span class="muted">They see, and submit leads for, only these. You can change them later in the portal.</span></p>
+  <div class="picks">{boxes}</div>
+  <p><button class="approve" type="submit">Approve registration</button></p>""" if boxes else """
+  <p class="bad">You have no projects to give this broker yet. Ask an admin to add you to your projects, or to approve this registration.</p>"""
     body = f"""
 <h1>Broker registration</h1>
 <p>Hello {escape(hod.name)}, please review this Channel Partner registration. An HOD or an admin can approve it; approving creates the broker's account in Salesforce.</p>
@@ -112,8 +124,7 @@ def review_page(db: Db, sf: Salesforce, token: Annotated[str, Query(max_length=1
 <table>{cells}</table>
 {doc_table}
 <form method="post" action="review" class="{'focus' if action == 'approve' else ''}">
-  <input type="hidden" name="token" value="{t}"><input type="hidden" name="decision" value="approve">
-  <button class="approve" type="submit">Approve registration</button>
+  <input type="hidden" name="token" value="{t}"><input type="hidden" name="decision" value="approve">{approve_form}
 </form>
 <form method="post" action="review" class="{'focus' if action == 'deny' else ''}">
   <input type="hidden" name="token" value="{t}"><input type="hidden" name="decision" value="deny">
@@ -145,6 +156,8 @@ def submit_review(
     token: Annotated[str, Form(max_length=100)],
     decision: Annotated[str, Form(pattern="^(approve|deny)$")],
     reason: Annotated[str, Form(max_length=500)] = "",
+    projects: Annotated[list[str], Form(max_length=500)] = [],
+    all_projects: Annotated[bool, Form()] = False,
 ):
     found = _usable(db, token)
     if isinstance(found, HTMLResponse):
@@ -157,6 +170,14 @@ def submit_review(
     reason = reason.strip()
     if not approve and len(reason) < 3:
         return _page("Reason needed", '<h1>Please give a reason</h1><p>Go back and enter why the registration is denied.</p>', 422)
+    if approve:
+        partner = get_record(db, sf, link.sf_account_id)
+        if not partner or partner["Partner_Status__c"] != PENDING:
+            return _decided_page(db, link.sf_account_id, partner["Partner_Status__c"] if partner else "")
+        try:
+            give_projects(db, sf, hod, link.sf_account_id, None if all_projects else set(projects), new=True)
+        except BadProjects as e:
+            return _page("Choose projects", f"<h1>Not approved yet</h1><p>{escape(str(e))} Go back to the previous page to do that.</p>", 422)
     via = "admin email" if hod.role == ADMIN else "HOD email"
     try:
         partner = decide(db, sf, push, link.sf_account_id, approve, actor=hod, reason=reason or None, via=via)

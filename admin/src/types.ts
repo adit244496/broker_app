@@ -77,8 +77,16 @@ export interface BrokerStats {
   lastEnquiryDate?: string;
 }
 
+/** The projects a broker sees in the app. `all`: every one, also ones added later. */
+export interface BrokerProjectChoice {
+  all: boolean;
+  projectIds: string[];
+}
+
 export interface BrokerWithStats extends Broker {
   stats: BrokerStats;
+  /** On the broker's own page. An HOD only gets their own projects. */
+  projectAccess?: BrokerProjectChoice;
 }
 
 export interface Enquiry {

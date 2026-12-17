@@ -16,7 +16,7 @@ from app.config import get_settings
 from app.db import utcnow
 from app.models import ADMIN, HEAD, SALES_MANAGER, AdminUser, AuditLog, ReviewLink
 from app.notify import Attachment, EmailError, EmailSender, PushSender, fitting
-from app import account_form, registrations
+from app import account_form, project_access, registrations, sales_managers
 from app.partners import notify_if_ready, sync_partner
 from app.rera import APPLICATION, NUMBER
 from app.salesforce.base import APPROVED, PENDING, REJECTED, Record, SalesforceGateway
@@ -34,6 +34,34 @@ class NotPending(Exception):
 def active_reviewers(db: Session) -> list[AdminUser]:
     """Every HOD and admin. Sales managers don't decide registrations."""
     return list(db.scalars(select(AdminUser).where(AdminUser.role.in_((ADMIN, HEAD)), AdminUser.is_active.is_(True)).order_by(AdminUser.id)))
+
+
+class BadProjects(ValueError):
+    """The projects chosen for a broker can't be used; the message is shown to the reviewer."""
+
+
+def projects_to_give(db: Session, sf: SalesforceGateway, user: AdminUser) -> list[Record]:
+    """The projects this reviewer can choose for a broker: all for admins, their own for HODs."""
+    mine = sales_managers.project_ids(db, user)
+    return [p for p in sf.list_projects() if mine is None or p["Id"] in mine]
+
+
+def give_projects(db: Session, sf: SalesforceGateway, user: AdminUser, account_id: str, chosen: set[str] | None, *, new: bool) -> None:
+    """Sets the projects a broker sees (`chosen` None = all, also later ones). `new`: their registration is being
+    approved, so at least one is needed. Raises BadProjects. Caller commits."""
+    scope = sales_managers.project_ids(db, user)
+    if chosen is None:
+        if scope is not None:
+            raise BadProjects("Only an admin can give a broker every project. Choose from your own projects.")
+    else:
+        options = {p["Id"] for p in projects_to_give(db, sf, user)}
+        if new and not options:
+            raise BadProjects("You have no projects to give this broker. Ask an admin to add you to your projects, or to approve this registration.")
+        if chosen - options:
+            raise BadProjects("One of the selected projects isn't available any more. Reload the page and try again.")
+        if new and not chosen:
+            raise BadProjects("Choose at least one project for this broker.")
+    project_access.set_broker_projects(db, account_id, chosen, projects=sf.list_projects(), scope=scope, by=user, new=new)
 
 
 def decide(

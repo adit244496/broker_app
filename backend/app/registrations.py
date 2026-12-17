@@ -18,7 +18,7 @@ from app.db import utcnow
 from app.models import Registration
 from app.notify import PushSender
 from app.partners import notify_if_ready, normalize_mobile, sync_partner
-from app import account_form
+from app import account_form, project_access
 from app.account_form import AccountField
 from app.salesforce.base import APPROVED, PENDING, REJECTED, PartnerExists, Record, SalesforceError, SalesforceGateway
 
@@ -141,6 +141,7 @@ def push_to_salesforce(db: Session, sf: SalesforceGateway, push: PushSender, reg
         return None
     reg.sf_account_id = partner["Id"]
     reg.sync_error = None
+    project_access.move_broker(db, reg.id, partner["Id"])
     record = sync_partner(db, partner, push_token=reg.push_token)
     # Approved accounts can log in straight away: tell the broker.
     notify_if_ready(db, record, push)

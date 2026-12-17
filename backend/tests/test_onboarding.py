@@ -55,9 +55,9 @@ def test_full_onboarding_flow(client, sf, mail, push):
     pending = client.get("/admin/brokers", params={"status": "Pending Approval"}, headers=admin).json()["records"]
     assert reg_id in [p["Id"] for p in pending]
     assert client.get(f"/admin/brokers/{reg_id}", headers=admin).json()["Name"] == "Test Realty"
-    res = client.post(f"/admin/brokers/{reg_id}/approve", headers=admin).json()
+    res = client.post(f"/admin/brokers/{reg_id}/approve", json={"all": True}, headers=admin).json()
     assert res["id"] == reg_id and res["status"] == "Active" and res["salesforceId"].startswith("001")
-    assert client.post(f"/admin/brokers/{reg_id}/approve", headers=admin).status_code == 409
+    assert client.post(f"/admin/brokers/{reg_id}/approve", json={"all": True}, headers=admin).status_code == 409
     created = sf.get_partner(res["salesforceId"])
     assert created["Type"] == "Channel Partner" and created["Is_Broker__c"] == "Yes" and created["Approval_Status__c"] == "Approved"
     # The push token stays with us; the email is stored lower-case.
@@ -110,7 +110,7 @@ def test_failed_salesforce_post_is_kept_and_can_be_retried(client, sf, push, mon
         raise SalesforceError("Broker registration failed: fields being inaccessible")
 
     monkeypatch.setattr(sf, "create_partner", down)
-    res = client.post(f"/admin/brokers/{reg_id}/approve", headers=admin).json()
+    res = client.post(f"/admin/brokers/{reg_id}/approve", json={"all": True}, headers=admin).json()
     assert res["status"] == "Approved" and "inaccessible" in res["syncError"]
     # Approved but not set up: listed for the admin, still "pending" for the broker, and can't register again.
     approved = client.get("/admin/brokers", params={"status": "Approved"}, headers=admin).json()["records"]
@@ -131,7 +131,7 @@ def test_failed_salesforce_post_is_kept_and_can_be_retried(client, sf, push, mon
 def test_salesforce_account_waiting_for_approval_is_still_decided_in_salesforce(client, sf):
     # Registrations made before this change exist in Salesforce as Pending Approval.
     admin = bearer(admin_token(client))
-    assert client.post("/admin/brokers/001A3/approve", headers=admin).status_code == 200
+    assert client.post("/admin/brokers/001A3/approve", json={"all": True}, headers=admin).status_code == 200
     assert sf.get_partner("001A3")["Partner_Status__c"] == "Approved"
 
 
@@ -180,7 +180,7 @@ def test_salesforce_duplicate_at_approval_is_reported(client, sf, monkeypatch):
 
     monkeypatch.setattr(sf, "create_partner", refuse)
     reg_id = client.post("/auth/register", json=NEW_BROKER).json()["id"]
-    res = client.post(f"/admin/brokers/{reg_id}/approve", headers=bearer(admin_token(client))).json()
+    res = client.post(f"/admin/brokers/{reg_id}/approve", json={"all": True}, headers=bearer(admin_token(client))).json()
     assert res["status"] == "Approved" and "already exists" in res["syncError"]
 
 
@@ -189,7 +189,7 @@ def test_cp_address_is_sent_but_billing_and_shipping_are_not(client, sf):
     # fields; an older app that still sends them has them dropped.
     sent = {"CP_Address__c": "12 Lake Road, Kolkata", "BillingCity": "Kolkata", "ShippingCity": "Kolkata"}
     reg_id = client.post("/auth/register", json={**NEW_BROKER, **sent}).json()["id"]
-    sf_id = client.post(f"/admin/brokers/{reg_id}/approve", headers=bearer(admin_token(client))).json()["salesforceId"]
+    sf_id = client.post(f"/admin/brokers/{reg_id}/approve", json={"all": True}, headers=bearer(admin_token(client))).json()["salesforceId"]
     created = sf.get_partner(sf_id)
     assert created["CP_Address__c"] == "12 Lake Road, Kolkata"
     assert "BillingCity" not in created and "ShippingCity" not in created

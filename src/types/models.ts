@@ -192,7 +192,10 @@ export interface Project {
 export interface DashboardSummary {
   /** RERA application number, while the broker can't submit leads because RERA hasn't approved them yet. */
   reraPending?: string;
+  /** Leads in Salesforce. The total shown also has the rejected ones. */
   totalEnquiries: number;
+  /** Leads Ambuja Neotia didn't approve. */
+  rejectedLeads: number;
   siteVisits: number;
   /** Visit confirmed, date still ahead (or not set). */
   visitsConfirmed: number;
