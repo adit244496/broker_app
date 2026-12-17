@@ -89,7 +89,16 @@ export function DashboardTab() {
         <View style={[styles.blob, { width: 140, height: 140, bottom: -60, left: -40, backgroundColor: 'rgba(255,255,255,0.06)' }]} />
 
         <View style={styles.heroTop}>
-          <Image source={require('../../../assets/logo.png')} style={styles.logo} resizeMode="contain" accessibilityLabel="Ambuja Neotia" />
+          <View style={styles.brand} accessible accessibilityLabel="Ambuja Neotia Partner 360">
+            <Image source={require('../../../assets/partner360-mark.png')} style={styles.mark} resizeMode="contain" />
+            <View style={styles.brandDivider} />
+            <View style={styles.brandNames}>
+              <Image source={require('../../../assets/logo.png')} style={styles.logo} resizeMode="contain" />
+              <Text style={styles.brandText} numberOfLines={1} maxFontSizeMultiplier={1.2}>
+                PARTNER <Text style={{ color: colors.accent }}>360</Text>
+              </Text>
+            </View>
+          </View>
           <View style={styles.avatar}>
             <Text style={styles.avatarText}>{initials(user?.name ?? '?')}</Text>
           </View>
@@ -325,7 +334,12 @@ const styles = StyleSheet.create({
   hero: { backgroundColor: colors.primary, borderRadius: radius.xl, padding: spacing.xl, overflow: 'hidden', ...shadow, shadowOpacity: 0.18 },
   blob: { position: 'absolute', borderRadius: 999 },
   heroTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.lg },
-  logo: { width: 140, height: 19 },
+  brand: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, marginRight: spacing.md },
+  mark: { width: 55, height: 33 },
+  brandDivider: { width: 1, height: 30, backgroundColor: 'rgba(255,255,255,0.25)' },
+  brandNames: { flexShrink: 1, gap: 4 },
+  logo: { width: 121, maxWidth: '100%', height: 16 },
+  brandText: { color: colors.white, fontSize: 11, fontWeight: '800', letterSpacing: 1.2 },
   avatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'rgba(255,255,255,0.35)' },
   avatarText: { color: colors.white, fontWeight: '800', fontSize: 14 },
   hello: { color: colors.white, fontSize: 24, fontWeight: '800' },
