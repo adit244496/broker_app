@@ -7,7 +7,7 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true,
+      "supportsTablet": false,
       "bundleIdentifier": "com.ambujaneotia.brokerapp",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
@@ -33,7 +33,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Attach a photo of your RERA, PAN or GST document to your registration.",
+          "photosPermission": "Attach photos of your RERA, PAN or GST documents when you register, and of your bills or invoices when you request brokerage.",
           "cameraPermission": false,
           "microphonePermission": false
         }
