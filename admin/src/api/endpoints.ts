@@ -19,6 +19,7 @@ export const endpoints = {
   listProjects: () => `/admin/projects`,
   projectAccess: (id: string) => `/admin/projects/${encodeURIComponent(id)}/access`,
   projectImage: (id: string, kind: 'icon' | 'cover') => `/admin/projects/${encodeURIComponent(id)}/media/${kind}`,
+  projectSalesforceDocs: (id: string) => `/admin/projects/${encodeURIComponent(id)}/salesforce-documents`,
   projectVideos: (id: string) => `/admin/projects/${encodeURIComponent(id)}/videos`,
   projectContent: (id: string) => `/admin/projects/${encodeURIComponent(id)}/content`,
   projectContentItem: (id: string, item: string) => `/admin/projects/${encodeURIComponent(id)}/content/${encodeURIComponent(item)}`,

@@ -160,6 +160,8 @@ const projectMedia = new Map<string, ProjectMedia>([
   [
     'a0P001',
     {
+      showSalesforceDocs: false,
+      salesforceDocuments: 3,
       videos: [
         { id: 'v1', title: 'Project walkthrough', url: 'https://www.youtube.com/watch?v=ScMzIvxBSi4', thumbnailUrl: 'https://img.youtube.com/vi/ScMzIvxBSi4/hqdefault.jpg' },
       ],
@@ -167,7 +169,7 @@ const projectMedia = new Map<string, ProjectMedia>([
   ],
 ]);
 const mediaFor = (id: string): ProjectMedia => {
-  const m = projectMedia.get(id) ?? { videos: [] };
+  const m = projectMedia.get(id) ?? { videos: [], showSalesforceDocs: false, salesforceDocuments: 3 };
   return { ...m, videos: m.videos.map((v) => ({ ...v })) };
 };
 const YT = /(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/;
@@ -892,6 +894,13 @@ export const mock = {
     requireAdmin();
     const m = mediaFor(id);
     projectMedia.set(id, { ...m, [kind === 'icon' ? 'iconUrl' : 'coverUrl']: undefined });
+    return mediaFor(id);
+  },
+
+  async setSalesforceDocs(id: string, show: boolean): Promise<ProjectMedia> {
+    await delay(300);
+    requireAdmin();
+    projectMedia.set(id, { ...mediaFor(id), showSalesforceDocs: show });
     return mediaFor(id);
   },
 

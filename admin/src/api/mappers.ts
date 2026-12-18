@@ -10,6 +10,8 @@ export const projectMediaFromApi = (m: SfRecord | undefined): ProjectMedia => ({
   iconUrl: mediaUrl(m?.iconUrl),
   coverUrl: mediaUrl(m?.coverUrl),
   salesforceImageUrl: m?.salesforceImageUrl ?? undefined,
+  showSalesforceDocs: m?.showSalesforceDocs === true,
+  salesforceDocuments: m?.salesforceDocuments ?? 0,
   videos: (m?.videos ?? []).map((v: SfRecord) => ({
     id: v.Id,
     title: v.Title,

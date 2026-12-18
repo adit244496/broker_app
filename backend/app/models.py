@@ -212,6 +212,8 @@ class ProjectMedia(Base):
     cover_file: Mapped[str | None] = mapped_column(String(64))
     # JSON list of {"id", "title", "url"}.
     videos: Mapped[str] = mapped_column(Text, default="[]")
+    # Whether brokers also see the documents and files Salesforce has for the project. Off until an admin or HOD turns it on.
+    show_salesforce_docs: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("admin_users.id"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 

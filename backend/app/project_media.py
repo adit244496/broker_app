@@ -81,6 +81,7 @@ def as_json(row: ProjectMedia | None) -> dict:
         "iconUrl": media_url(row.icon_file) if row else None,
         "coverUrl": media_url(row.cover_file) if row else None,
         "videos": [_video_out(v) for v in videos],
+        "showSalesforceDocs": bool(row and row.show_salesforce_docs),
     }
 
 
@@ -91,8 +92,11 @@ def media_by_project(db: Session) -> dict[str, ProjectMedia]:
 def with_media(project: Record, row: ProjectMedia | None) -> Record:
     """Adds the admin's media to a Salesforce project. An uploaded cover replaces Salesforce's image."""
     m = as_json(row)
+    # Salesforce's own documents and files stay hidden from brokers until the admin switches them on for the project.
+    hidden = {} if m["showSalesforceDocs"] else {"Documents": [], "Files": []}
     return {
         **project,
+        **hidden,
         "Icon_URL__c": m["iconUrl"],
         "Cover_Image_URL__c": m["coverUrl"] or project.get("Cover_Image_URL__c"),
         "Videos": m["videos"],
@@ -144,6 +148,14 @@ def remove_image(db: Session, project: Record, kind: str, admin: AdminUser) -> P
     _remove_file(getattr(row, f"{kind}_file"))
     setattr(row, f"{kind}_file", None)
     db.add(AuditLog(admin_id=admin.id, action=f"project_{kind}_remove", detail=project.get("Name")))
+    return row
+
+
+def set_show_salesforce_docs(db: Session, project: Record, show: bool, admin: AdminUser) -> ProjectMedia:
+    """Shows or hides Salesforce's documents and files for the project in the app. Caller commits."""
+    row = _row(db, project["Id"], admin)
+    row.show_salesforce_docs = show
+    db.add(AuditLog(admin_id=admin.id, action="project_salesforce_docs", detail=f"{project.get('Name')}: {'shown' if show else 'hidden'}"))
     return row
 
 

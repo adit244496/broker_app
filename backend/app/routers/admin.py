@@ -15,7 +15,7 @@ from app.metrics import broker_stats, monthly, pipeline
 from app.models import ADMIN, HEAD, SALES_MANAGER, STAFF, AdminUser, AuditLog, AuthSession, ProjectContent
 from app.notify import PushSender, get_push
 from app.project_access import Access, access_by_project, broker_json, brokers_given, set_access
-from app.project_media import MediaError, as_json as media_json, media_by_project, remove_image, save_image, set_videos
+from app.project_media import MediaError, as_json as media_json, media_by_project, remove_image, save_image, set_show_salesforce_docs, set_videos
 from app.ratelimit import admin_login_limit
 from app import account_form, broker_documents, brokerage, lead_approvals, metrics, privacy, project_content, registrations, rera, reviews, sales_managers
 from app.reviews import NotPending, decide, get_record
@@ -452,7 +452,12 @@ def list_projects(ctx: Reviewer, db: Db, sf: Salesforce):
                 "Location__c": p.get("Location__c"),
                 "Project_Type__c": p.get("Project_Type__c"),
                 "access": access.get(p["Id"], Access()).as_json(),
-                "media": {**media_json(media.get(p["Id"])), "salesforceImageUrl": p.get("Cover_Image_URL__c")},
+                "media": {
+                    **media_json(media.get(p["Id"])),
+                    "salesforceImageUrl": p.get("Cover_Image_URL__c"),
+                    # What Salesforce has for the project, shown to brokers only when showSalesforceDocs is on.
+                    "salesforceDocuments": len(p.get("Documents") or []) + len(p.get("Files") or []),
+                },
                 # The project's HODs and sales managers.
                 "salesManagers": [sales_managers.as_json(m) for m in managers.get(p["Id"], [])],
                 # Not for sales managers: brokerage is the HODs' and admins'.
@@ -525,6 +530,19 @@ def update_project_videos(project_id: str, body: VideosIn, ctx: Reviewer, db: Db
         set_videos(db, project, [v.model_dump() for v in body.videos], ctx.admin)
     except MediaError as e:
         raise HTTPException(400, str(e)) from None
+    db.commit()
+    return _media_response(db, project)
+
+
+class SalesforceDocsIn(BaseModel):
+    show: bool
+
+
+@router.put("/projects/{project_id}/salesforce-documents")
+def update_salesforce_documents(project_id: str, body: SalesforceDocsIn, ctx: Head, db: Db, sf: Salesforce):
+    """Whether brokers see the documents and files Salesforce holds for this project (off by default)."""
+    project = _my_project(db, sf, ctx, project_id)
+    set_show_salesforce_docs(db, project, body.show, ctx.admin)
     db.commit()
     return _media_response(db, project)
 

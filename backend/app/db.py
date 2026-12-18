@@ -51,6 +51,7 @@ def add_missing_columns() -> None:
         ("withdrawals", "rejected_at"): timestamp,
         ("withdrawals", "rejected_by"): "VARCHAR(255)",
         ("withdrawals", "reject_reason"): "TEXT",
+        ("project_media", "show_salesforce_docs"): "BOOLEAN NOT NULL DEFAULT FALSE",
     }
     with engine.begin() as conn:
         tables = inspect(conn).get_table_names()

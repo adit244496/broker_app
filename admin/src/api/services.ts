@@ -283,6 +283,12 @@ export const projectApi = {
     const res = await request<{ media: Record<string, any> }>(endpoints.projectImage(id, kind), { method: 'DELETE' });
     return map.projectMediaFromApi(res.media);
   },
+  /** Show brokers the documents and files Salesforce holds for the project, or not. */
+  async setSalesforceDocs(id: string, show: boolean): Promise<ProjectMedia> {
+    if (env.useMock) return mock.setSalesforceDocs(id, show);
+    const res = await request<{ media: Record<string, any> }>(endpoints.projectSalesforceDocs(id), { method: 'PUT', body: { show } });
+    return map.projectMediaFromApi(res.media);
+  },
   async setVideos(id: string, videos: Pick<ProjectVideo, 'id' | 'title' | 'url'>[]): Promise<ProjectMedia> {
     if (env.useMock) return mock.setProjectVideos(id, videos);
     const res = await request<{ media: Record<string, any> }>(endpoints.projectVideos(id), { method: 'PUT', body: { videos } });

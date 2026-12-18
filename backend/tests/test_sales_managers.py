@@ -302,3 +302,33 @@ def test_a_new_email_retires_the_links_sent_to_the_old_one(client):
     assert not used()
     client.put(f"/admin/settings/sales-managers/{rina}", json={**body, "email": "rina.sen@ambujaneotia.com"}, headers=admin)
     assert used()
+
+
+def test_salesforce_documents_stay_hidden_from_brokers_until_an_admin_switches_them_on(client, mail):
+    admin = bearer(admin_token(client))
+    _, rina = add_manager(client, admin)
+    broker = bearer(broker_token(client, mail, ABC_EMAIL))
+    upload(client, rina)  # the project's own upload is always shown
+
+    def seen(project=MINE):
+        p = client.get(f"/projects/{project}", headers=broker).json()
+        listed = next(r for r in client.get("/projects", headers=broker).json()["records"] if r["Id"] == project)
+        # The list (Brochures tab) and the project's page agree on Salesforce's own documents and files.
+        assert (len(p["Documents"]), len([f for f in p["Files"] if not f.get("Kind")])) == (len(listed["Documents"]), len(listed["Files"]))
+        return len(p["Documents"]), [f["Title"] for f in p["Files"] if not f.get("Kind")]
+
+    row = next(p for p in client.get("/admin/projects", headers=admin).json()["records"] if p["Id"] == MINE)
+    assert row["media"]["showSalesforceDocs"] is False and row["media"]["salesforceDocuments"] > 0
+    assert seen() == (0, []) and seen(OTHER) == (0, [])
+    assert [f["Title"] for f in client.get(f"/projects/{MINE}", headers=broker).json()["Files"]] == ["Price list"]
+
+    # On for one project only; a sales manager of it can't decide.
+    assert client.put(f"/admin/projects/{MINE}/salesforce-documents", json={"show": True}, headers=rina).status_code == 403
+    res = client.put(f"/admin/projects/{MINE}/salesforce-documents", json={"show": True}, headers=admin)
+    assert res.status_code == 200 and res.json()["media"]["showSalesforceDocs"] is True
+    shown_docs, shown_files = seen()
+    assert shown_docs > 0 and shown_files
+    assert seen(OTHER) == (0, [])
+
+    client.put(f"/admin/projects/{MINE}/salesforce-documents", json={"show": False}, headers=admin)
+    assert seen() == (0, [])

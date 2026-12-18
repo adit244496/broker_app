@@ -140,6 +140,10 @@ export interface ProjectMedia {
   videos: ProjectVideo[];
   /** Salesforce's own image, used as the cover when no cover is uploaded. */
   salesforceImageUrl?: string;
+  /** Brokers see the documents and files Salesforce holds for the project. Off until an admin or HOD turns it on. */
+  showSalesforceDocs: boolean;
+  /** How many documents and files Salesforce has for the project. */
+  salesforceDocuments: number;
 }
 
 export type MediaKind = 'icon' | 'cover';

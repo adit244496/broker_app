@@ -69,6 +69,7 @@ Errors are always `{ "message": "..." }`. Bearer tokens come from the login endp
 | admin | `POST /admin/auth/logout` | |
 | admin | `GET /admin/overview?from=`, `GET /admin/brokers?status=&search=&from=`, `GET /admin/brokers/{id}` | metrics are computed here from Salesforce data |
 | admin, HOD | `POST /admin/brokers/{id}/approve` `{ all, projectIds }`, `POST /admin/brokers/{id}/reject` `{ reason }` | The projects the broker will see, at least one ("Who sees which project"). Approve creates the account in Salesforce → `{ id, status, salesforceId }`, or `{ id, status: "Approved", syncError }` if Salesforce refused it. Reject never reaches Salesforce. Audited |
+| admin, HOD | `PUT /admin/projects/{id}/salesforce-documents` `{ show }` | Whether brokers see the documents and files Salesforce holds for the project in Brochures. Off by default; uploads made in the portal always show. The projects list carries `media.showSalesforceDocs` and `media.salesforceDocuments` |
 | admin, HOD | `PUT /admin/brokers/{id}/projects` `{ all, projectIds }` | Changes the projects an approved broker sees → `{ all, projectIds }`. An HOD changes only their own projects |
 | admin | `POST /admin/brokers/{id}/sync` | Retries creating an approved registration in Salesforce; 502 with Salesforce's message if it fails again |
 | admin | `GET /admin/enquiries?search=&status=&brokerId=&projectId=&from=&to=` | |

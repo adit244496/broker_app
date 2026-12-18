@@ -7,6 +7,7 @@ import { useAsync } from '@/hooks/useAsync';
 import type { BrokerageTerms, BrokerWithStats, ProjectAccess, ProjectMedia, ProjectWithAccess } from '@/types';
 import { brokerageLabel, ProjectBrokerageEditor } from './ProjectBrokerageEditor';
 import { ProjectMediaEditor } from './ProjectMediaEditor';
+import { SalesforceDocsSwitch } from './SalesforceDocsSwitch';
 import { ProjectContentEditor } from './ProjectContentEditor';
 
 /** "All brokers", "3 brokers", "Hidden from all brokers". */
@@ -118,6 +119,14 @@ export function ProjectsPage() {
 
       {contentProject ? (
         <Card title={`Schemes, photos, documents & videos: ${contentProject.name}`} note="Brokers see these on the project in the app" className="access-editor">
+          {canRun ? (
+            <SalesforceDocsSwitch
+              key={`sf-${contentProject.id}`}
+              projectId={contentProject.id}
+              media={contentProject.media}
+              onChange={(media) => setSavedMedia((m) => ({ ...m, [contentProject.id]: media }))}
+            />
+          ) : null}
           <ProjectContentEditor key={contentProject.id} projectId={contentProject.id} />
           <div className="settings-actions" style={{ marginTop: 16 }}>
             <button className="btn btn-ghost" onClick={() => setEditing(undefined)}>
