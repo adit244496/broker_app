@@ -302,9 +302,12 @@ function statsFor(list: Enquiry[]): BrokerStats {
   };
 }
 
+/** Brokers who deleted their account in the app, and when. */
+const deletedBrokers = new Map<string, string>([['001A4', new Date(Date.now() - 3 * 86400000).toISOString()]]);
+
 function brokersWithStats(from?: string, chosen: string[] = []): BrokerWithStats[] {
   const scoped = enquiries.filter((e) => inRange(e.createdDate, from) && (!chosen.length || chosen.includes(e.projectId)));
-  return brokers.map((b) => ({ ...b, stats: statsFor(scoped.filter((e) => e.brokerId === b.id)) }));
+  return brokers.map((b) => ({ ...b, deletedAt: deletedBrokers.get(b.id), stats: statsFor(scoped.filter((e) => e.brokerId === b.id)) }));
 }
 
 function monthKeys(from?: string): string[] {
@@ -515,7 +518,7 @@ export const mock = {
     };
   },
 
-  async listBrokers(q: { search?: string; status?: string; from?: string; projects?: string }): Promise<BrokerWithStats[]> {
+  async listBrokers(q: { search?: string; status?: string; from?: string; projects?: string; deleted?: boolean }): Promise<BrokerWithStats[]> {
     await delay();
     requireAdmin();
     const needle = q.search?.trim().toLowerCase();
@@ -524,6 +527,7 @@ export const mock = {
       (b) =>
         (!chosen.length || b.stats.enquiries > 0) &&
         (!q.status || b.status === q.status) &&
+        (!q.deleted || !!b.deletedAt) &&
         (!needle || [b.accountName, b.cpMobile, b.cpEmail, b.reraNo].some((f) => f.toLowerCase().includes(needle))),
     );
   },
@@ -534,6 +538,12 @@ export const mock = {
     const b = brokersWithStats().find((x) => x.id === id);
     if (!b) throw new Error('Broker not found');
     return { ...b, projectAccess: brokerAccess(id) };
+  },
+
+  async restoreBroker(id: string) {
+    await delay(300);
+    requireAdmin();
+    if (!deletedBrokers.delete(id)) throw new Error("This account isn't deleted.");
   },
 
   async setBrokerProjects(id: string, choice: BrokerProjectChoice): Promise<BrokerProjectChoice> {

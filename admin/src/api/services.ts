@@ -94,9 +94,10 @@ export const overviewApi = {
 export const brokerApi = {
   /** `from` limits the performance stats to enquiries created on or after that date. */
   /** `projects`: comma-separated project IDs, only brokers with leads in them. */
-  async list(q: { search?: string; status?: BrokerStatus; from?: string; projects?: string } = {}): Promise<BrokerWithStats[]> {
+  /** `deleted`: only brokers who deleted their account in the app. */
+  async list(q: { search?: string; status?: BrokerStatus; from?: string; projects?: string; deleted?: boolean } = {}): Promise<BrokerWithStats[]> {
     if (env.useMock) return mock.listBrokers(q);
-    const res = await request<ListResponse>(endpoints.listBrokers(), { query: q });
+    const res = await request<ListResponse>(endpoints.listBrokers(), { query: { ...q, deleted: q.deleted ? 'true' : undefined } });
     return res.records.map(map.brokerWithStatsFromSf);
   },
   async get(id: string): Promise<BrokerWithStats> {
@@ -128,6 +129,11 @@ export const brokerApi = {
   async openDocument(id: number): Promise<Blob> {
     if (env.useMock) return new Blob(['Demo document'], { type: 'text/plain' });
     return requestFile(endpoints.document(id));
+  },
+  /** Admins only: a broker who deleted their account in the app can log in to it again. They're emailed. */
+  async restore(id: string) {
+    if (env.useMock) return mock.restoreBroker(id);
+    await request(endpoints.restoreBroker(id), { method: 'POST' });
   },
   /** Retries creating an approved registration in Salesforce. */
   async sync(id: string) {

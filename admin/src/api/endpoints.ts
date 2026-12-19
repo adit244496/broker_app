@@ -14,6 +14,7 @@ export const endpoints = {
   recordRera: (id: string) => `/admin/brokers/${encodeURIComponent(id)}/rera`,
   reraPending: () => `/admin/rera-pending`,
   document: (id: number) => `/admin/documents/${id}`,
+  restoreBroker: (id: string) => `/admin/brokers/${encodeURIComponent(id)}/restore`,
   syncBroker: (id: string) => `/admin/brokers/${encodeURIComponent(id)}/sync`,
   listEnquiries: () => `/admin/enquiries`,
   listProjects: () => `/admin/projects`,

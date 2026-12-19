@@ -57,6 +57,8 @@ export interface Broker {
   documents: BrokerDocument[];
   /** Only a RERA application number so far: they can't submit leads until the RERA number is recorded. */
   reraPending: boolean;
+  /** The broker deleted their account in the app, at this time: they can't log in until an admin restores it. */
+  deletedAt?: string;
   /** Every field as Salesforce (or the pending registration) has it, by Account API name. */
   raw: Record<string, unknown>;
 }

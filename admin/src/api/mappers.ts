@@ -49,6 +49,7 @@ export const brokerFromSf = (r: SfRecord): Broker => ({
   syncError: r.syncError ?? undefined,
   documents: r.documents ?? [],
   reraPending: r.reraPending === true,
+  deletedAt: r.deletedAt ?? undefined,
   raw: r,
 });
 

@@ -259,10 +259,16 @@ def register(
         raise HTTPException(422, " ".join(errors))
 
     email, mobile = fields["CP_Email__c"], fields["CP_Mobile__c"]
-    if sf.find_partner_by_email(email) or registrations.find_active(db, email=email):
-        raise HTTPException(409, "An account with this email already exists. Please log in instead.")
-    if sf.find_partner_by_mobile(mobile) or registrations.find_active(db, mobile=mobile):
-        raise HTTPException(409, "An account with this mobile number already exists. Please log in instead.")
+    checks = (
+        ("email", sf.find_partner_by_email(email), registrations.find_active(db, email=email)),
+        ("mobile number", sf.find_partner_by_mobile(mobile), registrations.find_active(db, mobile=mobile)),
+    )
+    for by, partner, registration in checks:
+        # A deleted account comes back when an admin restores it; registering again would make a second partner.
+        if partner and account_deletion.is_deleted(db, partner["Id"]):
+            raise HTTPException(409, account_deletion.deleted_registration_message(by))
+        if partner or registration:
+            raise HTTPException(409, f"An account with this {by} already exists. Please log in instead.")
     # The push token stays with us: we send the "account ready" notification.
     reg = registrations.create(db, fields, push_token=push_token)
     db.flush()

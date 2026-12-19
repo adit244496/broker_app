@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { brokerApi, enquiryApi, projectApi } from '@/api/services';
+import { DeletedBadge } from './Brokers';
 import { useAuth } from '@/auth';
 import { AccountDetails } from '@/components/AccountDetails';
 import { BrokerProjects } from '@/components/BrokerProjects';
@@ -16,7 +17,8 @@ const RECENT_LIMIT = 15;
 export function BrokerDetailPage() {
   const { id = '' } = useParams();
   // Sales managers only look: registrations, RERA numbers and visibility are the HODs' and admins'.
-  const canDecide = useAuth().user?.role !== 'sales_manager';
+  const role = useAuth().user?.role;
+  const canDecide = role !== 'sales_manager';
   const broker = useAsync(() => brokerApi.get(id), id);
   const enquiries = useAsync(() => enquiryApi.list({ brokerId: id }), id);
 
@@ -44,7 +46,8 @@ export function BrokerDetailPage() {
         title={b.accountName}
         subtitle={
           <>
-            <BrokerStatusBadge status={b.status} /> &nbsp;Registered {formatDate(b.createdDate)}
+            <BrokerStatusBadge status={b.status} />
+            {b.deletedAt ? <DeletedBadge /> : null} &nbsp;Registered {formatDate(b.createdDate)}
           </>
         }
         actions={
@@ -55,6 +58,8 @@ export function BrokerDetailPage() {
           ) : null
         }
       />
+
+      {b.deletedAt ? <DeletedNotice broker={b} canRestore={role === 'admin'} onRestored={broker.reload} /> : null}
 
       {b.reraPending ? (
         <div className="alert alert-warning" role="status">
@@ -144,6 +149,39 @@ export function BrokerDetailPage() {
         )}
       </Card>
     </>
+  );
+}
+
+/** The broker deleted their account in the app; an admin can restore it. */
+function DeletedNotice({ broker: b, canRestore, onRestored }: { broker: BrokerWithStats; canRestore: boolean; onRestored: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const restore = async () => {
+    if (!window.confirm(`Restore ${b.accountName}'s account? They'll be able to log in to the app again with a code, and will be emailed that their account is restored.`)) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await brokerApi.restore(b.id);
+      onRestored();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="alert alert-error" role="status">
+      <div>
+        <strong>Deleted by the broker on {formatDate(b.deletedAt)}.</strong> They deleted their account in the app, so they can’t log in or register
+        again with the same email or mobile number. Their leads and history stay in Salesforce.
+        {canRestore ? ' If they want to use the app again, restore the account.' : ' An admin can restore it if they want to use the app again.'}
+      </div>
+      {error ? <div style={{ marginTop: 8 }}>{error}</div> : null}
+      {canRestore ? (
+        <button type="button" className="btn btn-primary btn-small" style={{ marginTop: 10 }} disabled={busy} onClick={restore}>
+          {busy ? 'Restoring…' : 'Restore account'}
+        </button>
+      ) : null}
+    </div>
   );
 }
 

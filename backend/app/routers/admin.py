@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 
@@ -13,11 +13,12 @@ from app.deps import Admin, Db, Head, Reviewer, Salesforce
 from app.lead_refresh import refresh_customers
 from app.metrics import broker_stats, monthly, pipeline
 from app.models import ADMIN, HEAD, SALES_MANAGER, STAFF, AdminUser, AuditLog, AuthSession, ProjectContent
-from app.notify import PushSender, get_push
+from app.email_settings import get_email
+from app.notify import EmailSender, PushSender, get_push
 from app.project_access import Access, access_by_project, broker_json, brokers_given, set_access
 from app.project_media import MediaError, as_json as media_json, media_by_project, remove_image, save_image, set_show_salesforce_docs, set_videos
 from app.ratelimit import admin_login_limit
-from app import account_form, broker_documents, brokerage, lead_approvals, metrics, privacy, project_content, registrations, rera, reviews, sales_managers
+from app import account_deletion, account_form, broker_documents, brokerage, lead_approvals, metrics, privacy, project_content, registrations, rera, reviews, sales_managers
 from app.reviews import NotPending, decide, get_record
 from app.salesforce.base import ACTIVE, APPROVED, PENDING, Record, SalesforceNotConnected
 from app.security import hash_password, new_token, verify_password
@@ -122,6 +123,13 @@ def _with_stats(partner: Record, enquiries: list[Record]) -> Record:
     return {**partner, "stats": broker_stats(mine)}
 
 
+def _mark_deleted(db: Db, rows: list[Record], only: bool = False) -> list[Record]:
+    """Adds `deletedAt` to brokers who deleted their account in the app. `only`: just those."""
+    when = account_deletion.deleted_at(db, [r["Id"] for r in rows if r.get("Id")])
+    rows = [{**r, "deletedAt": when[r["Id"]].isoformat() if r.get("Id") in when else None} for r in rows]
+    return [r for r in rows if r["deletedAt"]] if only else rows
+
+
 def _enquiries_if_connected(sf: Salesforce, **filters) -> list[Record]:
     """Broker lists and approvals must keep working while enquiries aren't connected; stats show zero."""
     try:
@@ -215,6 +223,7 @@ def list_brokers(
     status: StatusParam | None = None,
     from_: FromParam = None,
     projects: ProjectsParam = None,
+    deleted: Annotated[bool, Query(description="Only brokers who deleted their account in the app")] = False,
 ):
     mine = sales_managers.project_ids(db, ctx.admin)
     scope = _scope(db, ctx.admin, projects)
@@ -228,12 +237,12 @@ def list_brokers(
             known |= brokers_given(db, scope)  # also before their first lead, to change their projects
         partners = [p for p in sf.list_partners(status=status, search=search) if p["Id"] in known and p["Partner_Status__c"] != PENDING]
         shown = [e for e in sales_managers.leads_in(leads, scope) if not from_ or e["CreatedDate"][:10] >= from_]
-        return {"records": local + [_with_stats(p, shown) for p in partners]}
+        return {"records": _mark_deleted(db, local + [_with_stats(p, shown) for p in partners], deleted)}
     # Registrations not yet in Salesforce (pending, or approved but the Salesforce post failed) come first.
     local = [_registration_view(db, r) for r in registrations.list_open(db, status=status, search=search)]
     partners = sf.list_partners(status=status, search=search)
     enquiries = _enquiries_if_connected(sf, created_from=from_)
-    return {"records": local + [_with_stats(p, enquiries) for p in partners]}
+    return {"records": _mark_deleted(db, local + [_with_stats(p, enquiries) for p in partners], deleted)}
 
 
 def _may_see_broker(db: Db, sf: Salesforce, user: AdminUser, reg: registrations.Registration | None, account_id: str) -> bool:
@@ -257,7 +266,19 @@ def get_broker(account_id: str, ctx: Reviewer, db: Db, sf: Salesforce):
         raise HTTPException(404, "Broker not found")
     enquiries = sales_managers.leads_in(_enquiries_if_connected(sf, partner_id=account_id), sales_managers.project_ids(db, ctx.admin))
     view = _registration_view(db, reg, partner, enquiries) if reg else _with_stats(partner, enquiries)
+    [view] = _mark_deleted(db, [view])
     return {**view, "projectAccess": _broker_projects(db, sf, ctx.admin, account_id)}
+
+
+@router.post("/brokers/{account_id}/restore")
+def restore_broker(account_id: str, ctx: Admin, db: Db, tasks: BackgroundTasks, mailer: Annotated[EmailSender, Depends(get_email)]):
+    """Admins only: a broker who deleted their account in the app can use it again (log in with a code). Emails them."""
+    record = account_deletion.restore(db, account_id, ctx.admin)
+    if not record:
+        raise HTTPException(409, "This account isn't deleted.")
+    db.commit()
+    tasks.add_task(account_deletion.notify_restored, mailer, name=record.name, email=record.email)
+    return {"id": account_id, "deletedAt": None}
 
 
 def _broker_projects(db: Db, sf: Salesforce, user: AdminUser, account_id: str) -> dict:

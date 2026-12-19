@@ -27,20 +27,32 @@ const SORTS: Record<SortKey, (b: BrokerWithStats) => number | string> = {
   lastEnquiry: (b) => b.stats.lastEnquiryDate ?? '',
 };
 
+/** The broker deleted their account in the app. */
+export function DeletedBadge() {
+  return (
+    <span className="badge" style={{ color: '#B91C1C', background: '#FEE2E2', marginLeft: 6 }} title="The broker deleted their account in the app">
+      Deleted
+    </span>
+  );
+}
+
 export function BrokersPage() {
   const navigate = useNavigate();
   const role = useAuth().user?.role ?? 'admin';
   const [params, setParams] = useSearchParams();
   const period = parsePeriod(params.get('period'));
-  const status = (params.get('status') ?? '') as BrokerStatus | '';
+  // 'deleted' isn't a Salesforce status: brokers who deleted their account in the app.
+  const statusParam = params.get('status') ?? '';
+  const deleted = statusParam === 'deleted';
+  const status = (deleted ? '' : statusParam) as BrokerStatus | '';
   const [search, setSearch] = useState(params.get('q') ?? '');
   const q = useDebounced(search);
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'bookings', desc: true });
 
   const chosenProjects = (params.get('projects') ?? '').split(',').filter(Boolean);
   const brokers = useAsync(
-    () => brokerApi.list({ search: q || undefined, status: status || undefined, from: periodFrom(period), projects: chosenProjects.join(',') || undefined }),
-    `${q}|${status}|${period}|${chosenProjects.join(',')}`,
+    () => brokerApi.list({ search: q || undefined, status: status || undefined, deleted: deleted || undefined, from: periodFrom(period), projects: chosenProjects.join(',') || undefined }),
+    `${q}|${statusParam}|${period}|${chosenProjects.join(',')}`,
   );
   const projectList = useAsync(() => projectApi.list(), chosenProjects.length ? 'load' : 'skip');
 
@@ -129,13 +141,14 @@ export function BrokersPage() {
             }}
           />
         </div>
-        <select className="select" aria-label="Status" value={status} onChange={(e) => setParam('status', e.target.value)}>
+        <select className="select" aria-label="Status" value={statusParam} onChange={(e) => setParam('status', e.target.value)}>
           <option value="">All statuses</option>
           {STATUSES.filter((s) => role !== 'sales_manager' || s !== 'Pending Approval').map((s) => (
             <option key={s} value={s}>
               {s}
             </option>
           ))}
+          <option value="deleted">Deleted by the broker</option>
         </select>
         <PeriodSelect value={period} onChange={(p) => setParam('period', p)} />
       </div>
@@ -176,6 +189,7 @@ export function BrokersPage() {
                       </td>
                       <td>
                         <BrokerStatusBadge status={b.status} />
+                        {b.deletedAt ? <DeletedBadge /> : null}
                       </td>
                       <td className="num">{b.stats.enquiries}</td>
                       <td className="num">{b.stats.open}</td>
