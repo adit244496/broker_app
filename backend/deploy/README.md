@@ -11,6 +11,8 @@ hostname (`neocp.ambujaneotia.com`, DNS A record -> 4.224.153.24) with Let's Enc
 | API (mobile app + admin portal call it) | `https://neocp.ambujaneotia.com/api` (Nginx strips `/api` -> uvicorn on 127.0.0.1:8019) |
 | Admin portal | `https://neocp.ambujaneotia.com` |
 
+A second copy on the Salesforce sandbox (`/test/` and `/test-api`) is described in `TEST-SETUP.md`.
+
 This VM hosts other apps on ports 80, 8080, 8081 and more. Never remove or edit their files in
 `/etc/nginx/sites-enabled/`.
 

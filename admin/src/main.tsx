@@ -54,9 +54,23 @@ function App() {
   );
 }
 
+/** VITE_ENV_LABEL (e.g. TEST): a strip on every page, so nobody mistakes the test portal for the real one. */
+function EnvBanner() {
+  const label = import.meta.env.VITE_ENV_LABEL;
+  if (!label) return null;
+  return (
+    <div className="env-banner" role="note">
+      {label} portal: test data and the Salesforce sandbox, not the real one
+    </div>
+  );
+}
+
+if (import.meta.env.VITE_ENV_LABEL) document.title = `[${import.meta.env.VITE_ENV_LABEL}] ${document.title}`;
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <BrowserRouter>
+    <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/+$/, '')}>
+      <EnvBanner />
       <AuthProvider>
         <App />
       </AuthProvider>

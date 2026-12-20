@@ -34,7 +34,7 @@ export function LoginPage() {
     <div className="login">
       <div className="login-card">
         <div className="login-brand">
-          <img src="/logo.png" alt="Ambuja Neotia" />
+          <img src={`${import.meta.env.BASE_URL}logo.png`} alt="Ambuja Neotia" />
           <div className="login-pitch">
             <h2>Channel Partner Portal</h2>
             <p>Review registrations and leads, follow every project’s pipeline, and keep brokers up to date.</p>

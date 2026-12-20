@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     # Google Play listing. PRIVACY_EMAIL is where brokers write about their data; the pages ask for it until set.
     company_name: str = "Ambuja Neotia"
     app_name: str = "AmbujaNeotia Partner360"
+    # Put before every email subject, e.g. "[TEST]" on the test server, so staff can tell its emails apart.
+    email_subject_prefix: str = ""
     privacy_email: str = ""
     privacy_phone: str = ""
     review_link_days: int = 7

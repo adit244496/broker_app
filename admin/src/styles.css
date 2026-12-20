@@ -827,3 +827,6 @@ td.lead-no { padding-top: 14px; font-family: ui-monospace, SFMono-Regular, Conso
 /* Salesforce documents on/off, above a project's uploads */
 .sf-docs-switch { display: grid; gap: 6px; padding: 12px 14px; margin-bottom: 16px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--primary-soft); }
 .sf-docs-switch .field-help { margin: 0; font-weight: 400; }
+
+/* VITE_ENV_LABEL: the test portal's strip. */
+.env-banner { position: sticky; top: 0; z-index: 1000; background: #b45309; color: #fff; text-align: center; font-weight: 700; font-size: 13px; padding: 6px 12px; letter-spacing: 0.02em; }

@@ -14,7 +14,8 @@ export const env = {
 };
 
 // Kept in sessionStorage so closing the tab ends the admin session.
-const SESSION_KEY = 'admin_session';
+// The test portal (under /test/) keeps its own, so being signed in to one doesn't sign you in to the other.
+const SESSION_KEY = import.meta.env.BASE_URL === '/' ? 'admin_session' : `admin_session:${import.meta.env.BASE_URL}`;
 let currentToken: string | undefined;
 let onUnauthorized: (() => void) | undefined;
 

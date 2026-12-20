@@ -249,3 +249,26 @@ def test_an_email_whose_attachments_are_refused_is_sent_without_them(monkeypatch
     with pytest.raises(EmailError):
         mailer.send("to@example.com", "S", "t", "<p>t</p>", [bill])
     assert len(sent) == 3
+
+
+def test_the_test_server_marks_its_email_subjects(monkeypatch):
+    import smtplib
+
+    from app.config import get_settings
+
+    subjects = []
+
+    class Server:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def ehlo_or_helo_if_needed(self): pass
+        def has_extn(self, name): return False
+        def send_message(self, msg): subjects.append(msg["Subject"])
+
+    monkeypatch.setattr(smtplib, "SMTP", Server)
+    mailer = SmtpEmail(SmtpConfig("smtp.test", 25, "none", "", "", "from@example.com", "Partner360"))
+    mailer.send("to@example.com", "New lead", "t", "<p>t</p>")
+    monkeypatch.setattr(get_settings(), "email_subject_prefix", "[TEST]")
+    mailer.send("to@example.com", "New lead", "t", "<p>t</p>")
+    assert subjects == ["New lead", "[TEST] New lead"]

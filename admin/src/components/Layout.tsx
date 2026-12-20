@@ -66,8 +66,8 @@ export function Layout() {
     <div className={`shell${collapsed ? ' collapsed' : ''}`}>
       <aside className="sidebar">
         <div className="sidebar-brand">
-          <img className="logo-full" src="/logo.png" alt="Ambuja Neotia" />
-          <img className="logo-mark" src="/favicon.png" alt="Ambuja Neotia" />
+          <img className="logo-full" src={`${import.meta.env.BASE_URL}logo.png`} alt="Ambuja Neotia" />
+          <img className="logo-mark" src={`${import.meta.env.BASE_URL}favicon.png`} alt="Ambuja Neotia" />
           <span>{PORTAL_LABELS[role]}</span>
         </div>
         <button

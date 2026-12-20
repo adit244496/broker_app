@@ -87,7 +87,8 @@ class SmtpEmail:
         msg = EmailMessage()
         msg["From"] = formataddr((c.from_name, c.from_email))
         msg["To"] = to
-        msg["Subject"] = subject
+        prefix = get_settings().email_subject_prefix.strip()
+        msg["Subject"] = f"{prefix} {subject}" if prefix else subject
         msg["Message-ID"] = make_msgid(domain=c.from_email.split("@")[-1])
         msg.set_content(text)
         msg.add_alternative(html, subtype="html")

@@ -24,6 +24,19 @@
         "EXPO_PUBLIC_USE_MOCK": "false",
         "EXPO_PUBLIC_PRIVACY_URL": "https://neocp.ambujaneotia.com/api/privacy"
       }
+    },
+    "test": {
+      "distribution": "internal",
+      "channel": "test",
+      "env": {
+        "APP_VARIANT": "test",
+        "EXPO_PUBLIC_API_BASE_URL": "https://neocp.ambujaneotia.com/test-api",
+        "EXPO_PUBLIC_USE_MOCK": "false",
+        "EXPO_PUBLIC_PRIVACY_URL": "https://neocp.ambujaneotia.com/test-api/privacy"
+      },
+      "android": {
+        "buildType": "apk"
+      }
     }
   },
   "submit": {

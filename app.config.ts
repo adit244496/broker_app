@@ -6,10 +6,24 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
 const apiUrl = process.env.EXPO_PUBLIC_API_BASE_URL ?? '';
 const allowHttp = apiUrl.startsWith('http://');
 
-export default ({ config }: ConfigContext): ExpoConfig => ({
-  ...(config as ExpoConfig),
-  plugins: [
-    ...(config.plugins ?? []),
-    ['expo-build-properties', { android: { usesCleartextTraffic: allowHttp } }],
-  ],
-});
+// APP_VARIANT=test (eas.json profile "test"): the test app, on the test server and the Salesforce sandbox. Its own
+// name and package, so it installs next to the real app instead of replacing it.
+const IS_TEST = process.env.APP_VARIANT === 'test';
+
+export default ({ config }: ConfigContext): ExpoConfig => {
+  const base = config as ExpoConfig;
+  return {
+    ...base,
+    ...(IS_TEST
+      ? {
+          name: `${base.name} Test`,
+          ios: { ...base.ios, bundleIdentifier: `${base.ios?.bundleIdentifier}.test` },
+          android: { ...base.android, package: `${base.android?.package}.test` },
+        }
+      : {}),
+    plugins: [
+      ...(config.plugins ?? []),
+      ['expo-build-properties', { android: { usesCleartextTraffic: allowHttp } }],
+    ],
+  };
+};

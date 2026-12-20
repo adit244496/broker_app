@@ -1,0 +1,31 @@
+# systemd unit for the TEST copy of the backend API (TEST-SETUP.md): its own code, .env, database and port.
+# Install:  sudo cp deploy/broker-api-test.service /etc/systemd/system/
+#           sudo systemctl daemon-reload && sudo systemctl enable --now broker-api-test
+# Logs:     journalctl -u broker-api-test -f
+#
+# Paths assume the test code is at /home/srvadmin/broker_app/test-app and the virtualenv is backend/venv.
+# Change WorkingDirectory/ExecStart if yours differ. WorkingDirectory must be backend/: .env and media/ are
+# read relative to it.
+
+[Unit]
+Description=Ambuja Neotia Broker App API - TEST (Salesforce sandbox)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=srvadmin
+Group=srvadmin
+WorkingDirectory=/home/srvadmin/broker_app/test-app/backend
+# Only Nginx (same machine) talks to uvicorn; port 8020 stays closed to the internet.
+# Rate limits in app/ratelimit.py are per worker process, so keep the worker count small.
+ExecStart=/home/srvadmin/broker_app/test-app/backend/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8020 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
