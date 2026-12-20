@@ -162,6 +162,8 @@ class LiveSalesforce:
         self._record_type_id: str | None = None
         self._describes: dict[str, dict[str, Record]] = {}
         self._list_cache: tuple[float, dict[str, Record]] | None = None
+        # Accounts this gateway created, listed even before Salesforce's broker list (cached) has them.
+        self._created: set[str] = set()
         # Account fields from the admin's account form, read with every partner (set in get_salesforce).
         self.extra_partner_fields: Callable[[], list[str]] = lambda: []
         # Without the standard API: partner details we hold ourselves (app/partner_store.py, set in get_salesforce).
@@ -464,7 +466,10 @@ class LiveSalesforce:
             with self._lock:
                 self._list_cache = None
         listed = self._listed_partners()
-        return None if listed is None else set(listed)
+        if listed is None:
+            return None
+        with self._lock:
+            return set(listed) | self._created
 
     def list_partners(self, status: str | None = None, search: str | None = None) -> list[Record]:
         needle = (search or "").strip().lower()
@@ -473,10 +478,12 @@ class LiveSalesforce:
             if listed is None:
                 source = self.local.all()
             else:
-                ours = {p["Id"]: p for p in self.local.all()}
                 source = [p for p in (self._merged(listed[i], i) for i in listed) if p]
-                # Created moments ago and not in the cached list yet.
-                source += [p for i, p in ours.items() if i not in listed]
+                # Created moments ago and not in the cached list yet. Others we know that this org doesn't have belong
+                # to another org (the sandbox, say) and show when the server uses that one.
+                with self._lock:
+                    recent = set(self._created)
+                source += [p for p in self.local.all() if p["Id"] in recent and p["Id"] not in listed]
         else:
             source = self._partner_query()
         return [
@@ -502,7 +509,7 @@ class LiveSalesforce:
         with self._lock:
             self._list_cache = None  # the new account must show in the next list
         if self._s.salesforce_broker_accounts_endpoint:
-            return self._create_partner_via_endpoint(fields, endpoint_keys)
+            return self._remember(self._create_partner_via_endpoint(fields, endpoint_keys))
         allowed = self._createable("Account")
         dropped = sorted(k for k in fields if k not in allowed and k != "RecordTypeName")
         if dropped:
@@ -514,6 +521,11 @@ class LiveSalesforce:
         partner = self.get_partner(created["id"])
         if not partner:
             raise SalesforceError("Created partner could not be read back")
+        return self._remember(partner)
+
+    def _remember(self, partner: Record) -> Record:
+        with self._lock:
+            self._created.add(partner["Id"])
         return partner
 
     def _create_partner_via_endpoint(self, fields: Record, endpoint_keys: dict[str, str] | None = None) -> Record:
@@ -657,8 +669,17 @@ class LiveSalesforce:
 
     def list_enquiries(self, *, partner_id=None, status=None, project_id=None, created_from=None, created_to=None, search=None):
         if self._leads_endpoint:
-            return self.local_leads.list_leads(partner_id=partner_id, status=status, project_id=project_id,
-                                         created_from=created_from, created_to=created_to, search=search)
+            leads = self.local_leads.list_leads(partner_id=partner_id, status=status, project_id=project_id,
+                                                created_from=created_from, created_to=created_to, search=search)
+            if partner_id:
+                return leads
+            # Our copy holds every org's leads: only this org's brokers' (org_scope).
+            try:
+                org = self.partner_ids_in_salesforce()
+            except SalesforceError as e:
+                log.warning("Broker list unavailable, showing every lead: %s", e)
+                org = None
+            return leads if org is None else [e for e in leads if e.get("Channel_Partner__c") in org]
         project_field, partner_field = self._lead_lookups()
         # Only leads that came through a Channel Partner; other sources never show in either app.
         where = [f"{partner_field} != null"]

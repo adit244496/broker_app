@@ -19,7 +19,7 @@ from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import brokerage
+from app import brokerage, org_scope
 from app.broker_documents import MAX_MB, DocumentError, _content_type
 from app.db import as_utc, utcnow
 from app.models import AuditLog, Booking, LeadRecord, PartnerRecord, Withdrawal, WithdrawalBill
@@ -264,9 +264,12 @@ def _in_projects(q, projects: set[str] | None):
     return q.where(Withdrawal.lead_id.in_(select(Booking.lead_id).where(Booking.project_id.in_(projects))))
 
 
-def listing(db: Session, status: str = "open", projects: set[str] | None = None) -> list[tuple[Withdrawal, LeadRecord | None]]:
-    """Newest first; 'open' = waiting or approved but not paid, oldest first so the queue is worked in order."""
-    q = _in_projects(select(Withdrawal), projects)
+def listing(
+    db: Session, status: str = "open", projects: set[str] | None = None, partners: set[str] | None = None,
+) -> list[tuple[Withdrawal, LeadRecord | None]]:
+    """Newest first; 'open' = waiting or approved but not paid, oldest first so the queue is worked in order.
+    `partners`: only these brokers' (the connected org's, org_scope); None = all."""
+    q = _in_projects(select(Withdrawal), projects).where(org_scope.where(Withdrawal.partner_id, partners))
     if status == "open":
         return _with_leads(db, q.where(Withdrawal.status.in_(OPEN)).order_by(Withdrawal.created_at, Withdrawal.id))
     if status != "all":
@@ -274,8 +277,9 @@ def listing(db: Session, status: str = "open", projects: set[str] | None = None)
     return _with_leads(db, q.order_by(Withdrawal.created_at.desc(), Withdrawal.id.desc()))
 
 
-def count_waiting(db: Session, projects: set[str] | None = None) -> int:
-    return db.scalar(_in_projects(select(func.count()).select_from(Withdrawal).where(Withdrawal.status == REQUESTED), projects)) or 0
+def count_waiting(db: Session, projects: set[str] | None = None, partners: set[str] | None = None) -> int:
+    q = select(func.count()).select_from(Withdrawal).where(Withdrawal.status == REQUESTED, org_scope.where(Withdrawal.partner_id, partners))
+    return db.scalar(_in_projects(q, projects)) or 0
 
 
 def bill_response(b: Withdrawal | WithdrawalBill) -> Response:

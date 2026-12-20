@@ -38,8 +38,6 @@ function activityText(a: ActivityCounts) {
 function statusOf(s: SalesforceStatus): SectionStatus {
   if (s.mode === 'mock') return { label: 'Demo data', tone: 'warning' };
   if (!s.connected) return { label: 'Not connected', tone: 'warning' };
-  const old = (s.notInOrg?.brokers?.count ?? 0) + (s.notInOrg?.projects?.count ?? 0);
-  if (s.orgChanged || old) return { label: 'Old data found', tone: 'warning' };
   return { label: s.org?.sandbox ? 'Sandbox' : 'Production', tone: s.org?.sandbox ? 'warning' : 'success' };
 }
 
@@ -124,7 +122,8 @@ function SalesforceView({ initial, onStatus }: { initial: SalesforceStatus; onSt
             ) : null}
             {s.orgChanged ? (
               <div className="alert alert-warning" role="status" style={{ margin: 0 }}>
-                The server now uses a different Salesforce org from the one the app’s data was confirmed for. Remove the old data below.
+                The server now uses a different Salesforce org from the one confirmed earlier. Each org’s brokers and their data show only
+                while the server uses that org.
               </div>
             ) : null}
           </>
@@ -141,10 +140,12 @@ function SalesforceView({ initial, onStatus }: { initial: SalesforceStatus; onSt
 
         {s.connected && s.mode === 'live' ? (
           <>
-            <h3 className="settings-group">Data in the app that this org doesn’t have</h3>
+            <h3 className="settings-group">Data of the other org</h3>
             <p className="field-help" style={{ marginTop: 0 }}>
               The app keeps its own copy of brokers’ logins and registrations, the leads they submitted, bookings, withdrawals and each project’s
-              setup. In total: {activityText(s.totals)}, from {plural(s.brokersInDatabase, 'broker')}.
+              setup: {activityText(s.totals)} in total, from {plural(s.brokersInDatabase, 'broker')}. The portal and the app show only the
+              brokers of the org this server uses, with their leads, bookings and withdrawals. The ones below belong to the other org (the
+              sandbox, when this is production): they are kept, and show again when you switch to that org.
             </p>
 
             {brokers == null ? (
@@ -254,7 +255,10 @@ function CleanUp({ status: s, onDone }: { status: SalesforceStatus; onDone: (s: 
 
   return (
     <>
-      <h3 className="settings-group">Remove old data</h3>
+      <h3 className="settings-group">Remove data for good (optional)</h3>
+      <p className="field-help" style={{ marginTop: 0 }}>
+        Only if you won’t need it in the other org any more: switching already hides it.
+      </p>
       {error ? (
         <div className="alert alert-error" role="alert" style={{ margin: 0 }}>
           {error}

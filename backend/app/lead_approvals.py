@@ -24,7 +24,7 @@ from html import escape
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app import lead_form, lead_store, privacy, sales_managers
+from app import lead_form, lead_store, org_scope, privacy, sales_managers
 from app.config import get_settings
 from app.db import as_utc, utcnow
 from app.metrics import OPPORTUNITY_VISIT_CONFIRMED, OPPORTUNITY_VISIT_DONE, is_booked, visit_stage
@@ -119,8 +119,9 @@ def for_broker(db: Session, partner_id: str, search: str | None = None) -> list[
     return records
 
 
-def list_requests(db: Session, status: str | None = PENDING) -> list[LeadRequest]:
-    q = select(LeadRequest).order_by(LeadRequest.created_at.desc())
+def list_requests(db: Session, status: str | None = PENDING, partners: set[str] | None = None) -> list[LeadRequest]:
+    """`partners`: only these brokers' (the connected org's, org_scope); None = all."""
+    q = select(LeadRequest).where(org_scope.where(LeadRequest.partner_id, partners)).order_by(LeadRequest.created_at.desc())
     if status:
         q = q.where(LeadRequest.status == status)
     return list(db.scalars(q))

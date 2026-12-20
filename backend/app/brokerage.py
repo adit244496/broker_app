@@ -16,6 +16,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app import org_scope
 from app.db import as_utc, utcnow
 from app.metrics import OPPORTUNITY_BOOKED
 from app.models import AuditLog, Booking, LeadRecord, ProjectBrokerage, Withdrawal
@@ -202,9 +203,10 @@ def booking_json(b: Booking, lead: LeadRecord | None) -> dict:
     }
 
 
-def bookings(db: Session, *, partner_id: str | None = None, projects: set[str] | None = None) -> list[dict]:
-    """Newest first. `projects`: limit to these (a sales manager's); None = all."""
+def bookings(db: Session, *, partner_id: str | None = None, projects: set[str] | None = None, partners: set[str] | None = None) -> list[dict]:
+    """Newest first. `projects`: limit to these (a sales manager's); `partners`: to these brokers (org_scope). None = all."""
     q = select(Booking, LeadRecord).join(LeadRecord, LeadRecord.id == Booking.lead_id).order_by(Booking.booked_at.desc())
+    q = q.where(org_scope.where(Booking.partner_id, partners))
     if partner_id:
         q = q.where(Booking.partner_id == partner_id)
     if projects is not None:

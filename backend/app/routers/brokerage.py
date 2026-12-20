@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 
-from app import brokerage, sales_managers, staff_emails, withdrawals
+from app import brokerage, org_scope, sales_managers, staff_emails, withdrawals
 from app.deps import Broker, Db, Head, Salesforce
 from app.email_settings import get_email
 from app.lead_refresh import refresh_partner
@@ -105,11 +105,11 @@ StatusFilter = Literal["all", "on_hold", "released", "pending", "cancelled"]
 
 
 @router.get("/admin/brokerage")
-def list_bookings(ctx: Head, db: Db, status: Annotated[StatusFilter, Query()] = "all", projectId: str | None = None):
+def list_bookings(ctx: Head, db: Db, sf: Salesforce, status: Annotated[StatusFilter, Query()] = "all", projectId: str | None = None):
     """Bookings and their brokerage: every project for admins, their own for HODs. Not for sales managers."""
     if brokerage.backfill(db):
         db.commit()
-    rows = brokerage.bookings(db, projects=sales_managers.project_ids(db, ctx.admin))
+    rows = brokerage.bookings(db, projects=sales_managers.project_ids(db, ctx.admin), partners=org_scope.partner_ids(sf))
     if projectId:
         rows = [r for r in rows if r["projectId"] == projectId]
     totals = brokerage.summary(rows)
@@ -151,14 +151,15 @@ WithdrawalFilter = Literal["open", "requested", "acknowledged", "paid", "cancell
 
 
 @router.get("/admin/withdrawals")
-def list_withdrawals(ctx: Head, db: Db, status: Annotated[WithdrawalFilter, Query()] = "open"):
+def list_withdrawals(ctx: Head, db: Db, sf: Salesforce, status: Annotated[WithdrawalFilter, Query()] = "open"):
     """Brokers' requests to be paid. 'open' (the default): waiting, or approved but not paid, oldest first."""
     mine = sales_managers.project_ids(db, ctx.admin)
-    rows = withdrawals.listing(db, status, mine)
+    org = org_scope.partner_ids(sf)
+    rows = withdrawals.listing(db, status, mine, org)
     # The booking's own figures, to check the request against.
     left = {lid: withdrawals.booking_balance(db, db.get(Booking, lid)) for lid in {w.lead_id for w, _ in rows}}
     return {
-        "waiting": withdrawals.count_waiting(db, mine),
+        "waiting": withdrawals.count_waiting(db, mine, org),
         "records": [{**withdrawals.as_json(w, lead, admin=True), "booking": withdrawals.balance_json(left[w.lead_id])} for w, lead in rows],
     }
 

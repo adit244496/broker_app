@@ -18,7 +18,7 @@ from app.notify import EmailSender, PushSender, get_push
 from app.project_access import Access, access_by_project, broker_json, brokers_given, set_access
 from app.project_media import MediaError, as_json as media_json, media_by_project, remove_image, save_image, set_show_salesforce_docs, set_videos
 from app.ratelimit import admin_login_limit
-from app import account_deletion, account_form, broker_documents, brokerage, lead_approvals, metrics, privacy, project_content, registrations, rera, reviews, sales_managers
+from app import account_deletion, account_form, broker_documents, brokerage, lead_approvals, metrics, org_scope, privacy, project_content, registrations, rera, reviews, sales_managers
 from app.reviews import NotPending, decide, get_record
 from app.salesforce.base import ACTIVE, APPROVED, PENDING, Record, SalesforceNotConnected
 from app.security import hash_password, new_token, verify_password
@@ -660,7 +660,8 @@ def update_sales_managers(project_id: str, body: SalesManagersIn, ctx: Admin, db
 def list_lead_requests(ctx: Reviewer, db: Db, sf: Salesforce, status: Annotated[str, Query(pattern="^(Pending|Approved|Rejected)?$")] = "Pending"):
     """Leads waiting for approval (duplicates flagged, with the customer's history) or decided. `status` empty = all.
     HODs and sales managers get those of their projects."""
-    requests = [r for r in lead_approvals.list_requests(db, status or None) if lead_approvals.may_review(db, ctx.admin, r)]
+    org = org_scope.partner_ids(sf)
+    requests = [r for r in lead_approvals.list_requests(db, status or None, org) if lead_approvals.may_review(db, ctx.admin, r)]
     waiting = {r.mobile for r in requests if r.status == lead_approvals.PENDING}
     refresh_customers(db, sf, waiting)
     leads = sf.list_enquiries() if waiting else []

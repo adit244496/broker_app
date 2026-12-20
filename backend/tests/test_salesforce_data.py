@@ -234,3 +234,36 @@ def test_only_admins_see_credentials(client):
     _, hod = add_manager(client, admin, "Hari", role=HEAD)
     assert client.get("/admin/settings/salesforce/credentials", headers=hod).status_code == 401
     assert client.put("/admin/settings/salesforce/use", json={"env": None}, headers=hod).status_code == 401
+
+
+# ---------- Each org's data, by the org the server uses ----------
+
+def test_lists_show_the_connected_orgs_brokers_only(client, mail, sf, monkeypatch):
+    admin = bearer(admin_token(client))
+    broker = bearer(broker_token(client, mail, ABC_EMAIL))
+    abc_id = client.get("/me", headers=broker).json()["Id"]
+    seed(sf, abc_id)  # the sandbox broker has a booking and a waiting withdrawal
+    with SessionLocal() as db:
+        from app.models import LeadRequest
+        db.add(LeadRequest(id="LRQOLD000000000001", partner_id=OLD_BROKER, project_id=OLD_PROJECT, last_name="Sen", mobile="9830088888", fields="{}"))
+        db.commit()
+
+    def seen():
+        withdrawals = client.get("/admin/withdrawals?status=all", headers=admin).json()
+        bookings = client.get("/admin/brokerage", headers=admin).json()
+        requests = client.get("/admin/lead-requests", headers=admin).json()
+        return (
+            {w["partnerId"] for w in withdrawals["records"]} | {b["partnerId"] for b in bookings["records"]}
+            | {r["Channel_Partner__c"] for r in requests["records"]},
+            withdrawals["waiting"],
+        )
+
+    # Production: the mock org doesn't have the sandbox broker.
+    assert seen() == (set(), 0)
+    # Sandbox: it does.
+    real = sf.partner_ids_in_salesforce()
+    monkeypatch.setattr(sf, "partner_ids_in_salesforce", lambda fresh=False: real | {OLD_BROKER})
+    assert seen() == ({OLD_BROKER}, 1)
+    # Salesforce can't say: everything shows.
+    monkeypatch.setattr(sf, "partner_ids_in_salesforce", lambda fresh=False: None)
+    assert seen()[0] == {OLD_BROKER}

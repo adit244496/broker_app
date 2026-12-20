@@ -778,5 +778,28 @@ def test_partner_ids_in_salesforce_skip_the_ones_only_we_know(fake):
     assert sf.partner_ids_in_salesforce() is None  # no list endpoint: can't tell
     sf._s.salesforce_broker_list_endpoint = LIST["salesforce_broker_list_endpoint"]
     sf.local = type("Local", (), {"all": lambda self: [{"Id": "001OLDSANDBOX00AAA", "Partner_Status__c": "Active"}], "get": lambda self, i: None})()
-    assert "001OLDSANDBOX00AAA" in {p["Id"] for p in sf.list_partners()}  # the portal list still merges ours in
+    assert "001OLDSANDBOX00AAA" not in {p["Id"] for p in sf.list_partners()}  # another org's: not listed here
     assert sf.partner_ids_in_salesforce() == {"001C100000AAAA01AA", "001C100000AAAA02AA", "001C100000AAAA09AA"}
+
+
+def test_lists_show_the_connected_orgs_brokers_and_their_leads_only(fake):
+    sf = apex_only(fake)
+    sf._s.salesforce_broker_list_endpoint = LIST["salesforce_broker_list_endpoint"]
+    sf._s.salesforce_leads_endpoint = "/services/apexrest/v1/broker-app/leads"
+    sandbox = {"Id": "001OLDSANDBOX00AAA", "Partner_Status__c": "Active", "Name": "Sandbox broker"}
+    sf.local = type("Local", (), {"all": lambda self: [sandbox], "get": lambda self, i: None})()
+
+    class Leads:
+        def list_leads(self, **kw):
+            leads = [{"Id": "00QORG", "Channel_Partner__c": "001C100000AAAA01AA"}, {"Id": "00QOLD", "Channel_Partner__c": "001OLDSANDBOX00AAA"}]
+            return [e for e in leads if not kw.get("partner_id") or e["Channel_Partner__c"] == kw["partner_id"]]
+
+    sf.local_leads = Leads()
+    assert "001OLDSANDBOX00AAA" not in {p["Id"] for p in sf.list_partners()}
+    assert [e["Id"] for e in sf.list_enquiries()] == ["00QORG"]
+    assert [e["Id"] for e in sf.list_enquiries(partner_id="001OLDSANDBOX00AAA")] == ["00QOLD"]  # a broker's own, as asked
+
+    # Just created here: listed (and counted as this org's) before Salesforce's cached list has it.
+    sf._remember(sandbox)
+    assert "001OLDSANDBOX00AAA" in {p["Id"] for p in sf.list_partners()}
+    assert "001OLDSANDBOX00AAA" in sf.partner_ids_in_salesforce()
