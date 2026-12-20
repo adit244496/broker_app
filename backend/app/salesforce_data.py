@@ -24,6 +24,7 @@ from typing import Any
 from sqlalchemy import delete, false, func, or_, select, true
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db import utcnow
 from app.models import (
     AdminUser,
@@ -101,7 +102,7 @@ def _salesforce_ids(sf: Any) -> tuple[set[str] | None, set[str] | None, dict[str
         return None, None, {}, f"Couldn't read the projects: {e}"
     names = {p["Id"]: p.get("Name") or p["Id"] for p in projects}
     try:
-        partners = sf.partner_ids_in_salesforce()
+        partners = sf.partner_ids_in_salesforce(fresh=True)
     except Exception as e:  # noqa: BLE001
         return None, set(names), names, f"Couldn't read the broker accounts: {e}"
     return partners, set(names), names, None
@@ -357,3 +358,30 @@ def confirm_org(db: Session, sf: Any, admin: AdminUser) -> dict:
     db.add(AuditLog(admin_id=admin.id, action="salesforce_org_confirmed", detail=org.get("orgId")))
     return org
 
+
+
+# ---------- Test accounts ----------
+
+TEST_ACCOUNT_MESSAGE = "This is a test account. It can only be used in the Partner360 Test app."
+
+
+def is_test_account(sf: Any, account_id: str) -> bool:
+    """
+    On the test server (ENVIRONMENT_LABEL set, TEST-SETUP.md) every account is a test one. Elsewhere, an account the
+    connected org doesn't have: one created while the app used the sandbox. If Salesforce can't say, it isn't.
+    """
+    if get_settings().environment_label:
+        return True
+    ids = getattr(sf, "partner_ids_in_salesforce", None)
+    if ids is None or not account_id or account_id.startswith(REGISTRATION_PREFIX):
+        return False
+    try:
+        known = ids()
+    except Exception:  # noqa: BLE001 - never lock real brokers out because Salesforce is slow
+        return False
+    return known is not None and account_id not in known
+
+
+def refuse_test_login(sf: Any, account_id: str) -> bool:
+    """Production refuses logins to test accounts; the test server is where they work."""
+    return not get_settings().environment_label and is_test_account(sf, account_id)

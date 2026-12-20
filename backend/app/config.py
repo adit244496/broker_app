@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     app_name: str = "AmbujaNeotia Partner360"
     # Put before every email subject, e.g. "[TEST]" on the test server, so staff can tell its emails apart.
     email_subject_prefix: str = ""
+    # Set on the test server (e.g. "TEST", TEST-SETUP.md): it logs in any account its Salesforce org has. Empty on
+    # production, which also refuses accounts the org doesn't have (test accounts from the sandbox).
+    environment_label: str = ""
     privacy_email: str = ""
     privacy_phone: str = ""
     review_link_days: int = 7
@@ -170,11 +173,17 @@ class Settings(BaseSettings):
         problems = []
         if self.secret_key == DEV_SECRET or len(self.secret_key) < 32:
             problems.append("SECRET_KEY must be a random value of at least 32 characters")
-        if self.salesforce_mode != "live":
+        # Credentials entered in the portal (Settings -> Salesforce) count as well.
+        from app.salesforce_settings import has_active_set
+
+        in_portal = has_active_set()
+        if in_portal:
+            pass
+        elif self.salesforce_mode != "live":
             problems.append("SALESFORCE_MODE must be 'live'")
         elif not (self.salesforce_client_id and self.salesforce_client_secret):
             problems.append("SALESFORCE_CLIENT_ID and SALESFORCE_CLIENT_SECRET are required")
-        if not self.salesforce_webhook_secret:
+        if not self.salesforce_webhook_secret and not in_portal:
             problems.append("SALESFORCE_WEBHOOK_SECRET is required")
         if problems:
             raise RuntimeError("Not ready for production: " + "; ".join(problems))

@@ -16,6 +16,10 @@ import type {
   LeadRules,
   RecordedOrg,
   SalesforceCleanInput,
+  SalesforceCredentials,
+  SalesforceCredentialsInput,
+  SalesforceEnv,
+  SalesforceTestResult,
   SalesforceOrg,
   SalesforceRemoved,
   SalesforceStatus,
@@ -450,6 +454,24 @@ let sfOld = {
 };
 let sfTotals = { leads: 9, leadRequests: 2, bookings: 1, withdrawals: 1 };
 
+let sfCredentials: SalesforceCredentials = {
+  active: 'production',
+  sets: {
+    production: {
+      saved: true,
+      loginUrl: 'https://login.salesforce.com',
+      clientId: '3MVG9prodClientId',
+      partnerRecordTypeId: '',
+      partnerOwnerId: '',
+      hasClientSecret: true,
+      hasWebhookSecret: true,
+      updatedAt: new Date(Date.now() - 86400000).toISOString(),
+      updatedBy: 'Portal Admin',
+    },
+    sandbox: { saved: false, loginUrl: 'https://test.salesforce.com' },
+  },
+};
+
 function salesforceView(): SalesforceStatus {
   const none = { leads: 0, leadRequests: 0, bookings: 0, withdrawals: 0 };
   return {
@@ -790,6 +812,53 @@ export const mock = {
     }
     sfRecorded = { orgId: sfOrg.orgId, instanceUrl: sfOrg.instanceUrl, sandbox: false, since: new Date().toISOString(), by: session?.user.name };
     return { removed, status: salesforceView() };
+  },
+
+  async getSalesforceCredentials(): Promise<SalesforceCredentials> {
+    await delay(200);
+    requireAdmin();
+    return structuredClone(sfCredentials);
+  },
+
+  async saveSalesforceCredentials(which: SalesforceEnv, input: SalesforceCredentialsInput): Promise<SalesforceCredentials> {
+    await delay(400);
+    requireAdmin();
+    const before = sfCredentials.sets[which];
+    if (!input.clientId.trim()) throw new Error('Enter the client ID.');
+    if (!input.clientSecret && !before.hasClientSecret) throw new Error('Enter the client secret.');
+    sfCredentials.sets[which] = {
+      saved: true,
+      loginUrl: input.loginUrl || before.loginUrl,
+      clientId: input.clientId,
+      partnerRecordTypeId: input.partnerRecordTypeId,
+      partnerOwnerId: input.partnerOwnerId,
+      hasClientSecret: true,
+      hasWebhookSecret: !!input.webhookSecret || !!before.hasWebhookSecret,
+      updatedAt: new Date().toISOString(),
+      updatedBy: session?.user.name,
+    };
+    return structuredClone(sfCredentials);
+  },
+
+  async testSalesforceCredentials(which: SalesforceEnv, input: SalesforceCredentialsInput): Promise<SalesforceTestResult> {
+    await delay(600);
+    requireAdmin();
+    const sandbox = (input.loginUrl || sfCredentials.sets[which].loginUrl).includes('test.salesforce.com');
+    return {
+      orgId: sandbox ? '00DC6000000SbxAAA' : '00D5j000000AbCdEAK',
+      instanceUrl: sandbox ? 'https://ambujaneotia--amnpartial.sandbox.my.salesforce.com' : 'https://ambujaneotia.my.salesforce.com',
+      loginUrl: input.loginUrl,
+      sandbox,
+      ...(sandbox !== (which === 'sandbox') ? { warning: `These details reach a ${sandbox ? 'sandbox' : 'production org'}.` } : {}),
+    };
+  },
+
+  async useSalesforceCredentials(which: SalesforceEnv | null): Promise<SalesforceCredentials> {
+    await delay(500);
+    requireAdmin();
+    if (which && !sfCredentials.sets[which].saved) throw new Error('Save these credentials first.');
+    sfCredentials = { ...sfCredentials, active: which, changedAt: new Date().toISOString(), changedBy: session?.user.name };
+    return structuredClone(sfCredentials);
   },
 
   async confirmSalesforceOrg(): Promise<SalesforceStatus> {

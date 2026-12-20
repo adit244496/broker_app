@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.salesforce_settings import effective_settings
 from app.db import utcnow
 from app.models import Registration
 from app.notify import PushSender
@@ -116,8 +117,9 @@ def account_fields(reg: Registration, form: list[AccountField] | None = None) ->
             "Approval_Status__c": APPROVED,
         }
     )
-    if settings.salesforce_partner_owner_id:
-        body["OwnerId"] = settings.salesforce_partner_owner_id
+    owner = effective_settings().salesforce_partner_owner_id  # the org's own user: the portal's credentials may set it
+    if owner:
+        body["OwnerId"] = owner
     return body
 
 

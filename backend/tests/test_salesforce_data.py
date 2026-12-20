@@ -102,7 +102,7 @@ def test_refuses_when_salesforce_says_it_has_nothing(client, mail, sf, monkeypat
     admin = bearer(admin_token(client))
     broker = bearer(broker_token(client, mail, ABC_EMAIL))
     seed(sf, client.get("/me", headers=broker).json()["Id"])
-    monkeypatch.setattr(sf, "partner_ids_in_salesforce", lambda: set())
+    monkeypatch.setattr(sf, "partner_ids_in_salesforce", lambda fresh=False: set())
     res = client.post("/admin/settings/salesforce/clean", json={"brokers": True, "confirm": "DELETE"}, headers=admin)
     assert res.status_code == 409 and "no broker accounts" in res.json()["message"]
 
@@ -131,3 +131,106 @@ def test_admins_only(client):
     assert client.get("/admin/settings/salesforce").status_code == 401
     assert client.get("/admin/settings/salesforce", headers=hod).status_code == 401
     assert client.post("/admin/settings/salesforce/clean", json={"allActivity": True, "confirm": "DELETE"}, headers=hod).status_code == 401
+
+
+# ---------- Test accounts ----------
+
+def test_production_refuses_test_accounts(client, mail, sf, monkeypatch):
+    from app.config import get_settings
+
+    from conftest import ABC_MOBILE
+
+    broker = bearer(broker_token(client, mail, ABC_EMAIL))  # logged in while the account was in the org
+    assert client.post("/auth/password", json={"newPassword": "Kolkata#2026"}, headers=broker).status_code == 204
+
+    # Now the connected org doesn't have it: a sandbox account.
+    monkeypatch.setattr(sf, "partner_ids_in_salesforce", lambda fresh=False: {"001SOMEONEELSE0AAA"})
+    mail.sent.clear()
+    res = client.post("/auth/otp/request", json={"email": ABC_EMAIL})
+    assert res.status_code == 403 and "test account" in res.json()["message"] and mail.sent == []
+    res = client.post("/auth/password-login", json={"mobile": ABC_MOBILE, "password": "Kolkata#2026"})
+    assert res.status_code == 403 and "test account" in res.json()["message"]
+    # Already logged in: still works.
+    assert client.get("/me", headers=broker).status_code == 200
+
+    # Salesforce can't say: nobody is locked out.
+    monkeypatch.setattr(sf, "partner_ids_in_salesforce", lambda fresh=False: None)
+    assert client.post("/auth/otp/request", json={"email": ABC_EMAIL}).status_code == 200
+
+    # The test server lets them in.
+    monkeypatch.setattr(sf, "partner_ids_in_salesforce", lambda fresh=False: set())
+    monkeypatch.setattr(get_settings(), "environment_label", "TEST")
+    assert broker_token(client, mail, ABC_EMAIL)
+
+
+# ---------- Credentials in the portal ----------
+
+def test_admins_save_test_and_use_salesforce_credentials(client, monkeypatch):
+    from app.config import get_settings
+    from app.salesforce import live
+    from app.salesforce_settings import effective_settings
+    from conftest import signed
+
+    admin = bearer(admin_token(client))
+    logins = []
+
+    def fake_info(self):
+        logins.append((self._s.salesforce_token_url, self._s.salesforce_client_id, self._s.salesforce_client_secret))
+        sandbox = "test.salesforce.com" in self._s.salesforce_token_url
+        return {"orgId": "00DSANDBOX" if sandbox else "00DPROD", "instanceUrl": "https://x", "loginUrl": "", "sandbox": sandbox}
+
+    monkeypatch.setattr(live.LiveSalesforce, "connection_info", fake_info)
+    url = "/admin/settings/salesforce/credentials"
+
+    view = client.get(url, headers=admin).json()
+    assert view["active"] is None and view["sets"]["sandbox"] == {"saved": False, "loginUrl": "https://test.salesforce.com"}
+
+    # Only Salesforce's own login hosts get the secret.
+    bad = client.put(f"{url}/production", json={"loginUrl": "https://evil.example.com", "clientId": "id", "clientSecret": "s"}, headers=admin)
+    assert bad.status_code == 422
+    assert client.put(f"{url}/production", json={"clientId": "id"}, headers=admin).status_code == 400  # no secret yet
+    assert client.put("/admin/settings/salesforce/use", json={"env": "sandbox"}, headers=admin).status_code == 400  # not saved
+
+    body = {"loginUrl": "https://test.salesforce.com/", "clientId": "sandbox-id", "clientSecret": "sandbox-secret", "webhookSecret": "portal-hook"}
+    res = client.put(f"{url}/sandbox", json=body, headers=admin)
+    assert res.status_code == 200, res.text
+    saved = res.json()["sets"]["sandbox"]
+    assert saved["clientId"] == "sandbox-id" and saved["hasClientSecret"] and saved["hasWebhookSecret"]
+    assert "sandbox-secret" not in res.text and "portal-hook" not in res.text
+
+    # A blank secret keeps the saved one; the check says when the details reach the other kind of org.
+    res = client.post(f"{url}/production/test", json={"loginUrl": "https://test.salesforce.com", "clientId": "x", "clientSecret": "y"}, headers=admin)
+    assert res.json()["orgId"] == "00DSANDBOX" and "sandbox" in res.json()["warning"]
+    res = client.post(f"{url}/sandbox/test", json={"clientId": "sandbox-id", "loginUrl": "https://test.salesforce.com"}, headers=admin)
+    assert res.status_code == 200 and "warning" not in res.json()
+    assert logins[-1] == ("https://test.salesforce.com/services/oauth2/token", "sandbox-id", "sandbox-secret")
+
+    # In use from the next request: login, webhook secret.
+    assert effective_settings().salesforce_client_id == get_settings().salesforce_client_id
+    res = client.put("/admin/settings/salesforce/use", json={"env": "sandbox"}, headers=admin)
+    assert res.status_code == 200 and res.json()["active"] == "sandbox"
+    used = effective_settings()
+    assert used.salesforce_mode == "live" and used.salesforce_client_secret == "sandbox-secret"
+    body_bytes, headers = signed({"leadId": "00Q000000000001AAA", "status": "Working"})
+    assert client.post("/webhooks/salesforce/lead-updated", content=body_bytes, headers=headers).status_code == 401  # .env's secret
+    from app.security import webhook_signature
+    headers["X-Signature"] = webhook_signature(body_bytes, "portal-hook")
+    assert client.post("/webhooks/salesforce/lead-updated", content=body_bytes, headers=headers).status_code != 401
+
+    # A set that can't log in isn't switched to.
+    monkeypatch.setattr(live.LiveSalesforce, "connection_info", lambda self: (_ for _ in ()).throw(RuntimeError("invalid_client")))
+    client.put(f"{url}/production", json={"clientId": "p", "clientSecret": "q"}, headers=admin)
+    res = client.put("/admin/settings/salesforce/use", json={"env": "production"}, headers=admin)
+    assert res.status_code == 400 and "invalid_client" in res.json()["message"]
+    assert client.get(url, headers=admin).json()["active"] == "sandbox"
+
+    # Back to .env.
+    assert client.put("/admin/settings/salesforce/use", json={"env": None}, headers=admin).json()["active"] is None
+    assert effective_settings() is get_settings()
+
+
+def test_only_admins_see_credentials(client):
+    admin = bearer(admin_token(client))
+    _, hod = add_manager(client, admin, "Hari", role=HEAD)
+    assert client.get("/admin/settings/salesforce/credentials", headers=hod).status_code == 401
+    assert client.put("/admin/settings/salesforce/use", json={"env": None}, headers=hod).status_code == 401

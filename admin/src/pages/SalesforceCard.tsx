@@ -5,6 +5,7 @@ import { ErrorState, Loading } from '@/components/ui';
 import { useAsync } from '@/hooks/useAsync';
 import type { ActivityCounts, SalesforceStatus } from '@/types';
 import { formatDate } from '@/utils/format';
+import { SalesforceCredentialsSection } from './SalesforceCredentials';
 
 const TITLE = 'Salesforce';
 const DESCRIPTION = 'Which Salesforce org the app is connected to, and data in the app that this org doesn’t have.';
@@ -73,15 +74,17 @@ function SalesforceView({ initial, onStatus }: { initial: SalesforceStatus; onSt
       <div className="settings-form" style={{ maxWidth: 860 }}>
         <Notice notice={notice} />
 
+        <SalesforceCredentialsSection onSwitched={check} />
+
         <h3 className="settings-group">Connection</h3>
         {s.mode === 'mock' ? (
           <div className="alert alert-warning" role="status" style={{ margin: 0 }}>
-            The server uses built-in demo data (SALESFORCE_MODE=mock), not Salesforce.
+            The server uses built-in demo data (SALESFORCE_MODE=mock), not Salesforce. Save credentials above and switch to them.
           </div>
         ) : !s.connected ? (
           <div className="alert alert-error" role="alert" style={{ margin: 0 }}>
-            Can’t connect to Salesforce: {s.error}. Check SALESFORCE_TOKEN_URL, SALESFORCE_CLIENT_ID and SALESFORCE_CLIENT_SECRET in the server’s
-            .env, then restart the server.
+            Can’t connect to Salesforce: {s.error}. Check the credentials above (or, if the server uses its .env file, SALESFORCE_TOKEN_URL,
+            SALESFORCE_CLIENT_ID and SALESFORCE_CLIENT_SECRET there).
           </div>
         ) : (
           <>
@@ -127,8 +130,8 @@ function SalesforceView({ initial, onStatus }: { initial: SalesforceStatus; onSt
           </>
         )}
         <p className="field-help" style={{ marginTop: 0 }}>
-          Projects and broker accounts are read from Salesforce on every request, so after changing the credentials they come from the new org
-          as soon as the server restarts.
+          Projects and broker accounts are read from Salesforce on every request, so after switching credentials they come from the new org
+          straight away.
         </p>
         <div className="settings-actions" style={{ justifyContent: 'flex-start' }}>
           <button className="btn" type="button" onClick={check} disabled={checking}>

@@ -1,5 +1,6 @@
 """Admin settings: the SMTP, Gupshup SMS and Gupshup WhatsApp accounts login codes are sent from, and the sales managers who approve registrations."""
 
+import re
 from functools import partial
 from typing import Literal
 
@@ -11,7 +12,7 @@ from app.config import get_settings
 from app.deps import Admin, Db, Reviewer, Salesforce
 from app.email_settings import PRESETS, Provider, SavedSmtp, Security, active_config, load_saved, save
 from app.db import utcnow
-from app import account_form, lead_form, lead_rules, project_content, salesforce_data, sales_managers, sample_emails, sms_delivery, sms_settings, status_visibility, whatsapp_settings
+from app import account_form, lead_form, lead_rules, project_content, salesforce_data, salesforce_settings, sales_managers, sample_emails, sms_delivery, sms_settings, status_visibility, whatsapp_settings
 from app.partners import MOBILE_RE, normalize_mobile
 from app.sms import SmsError
 from app.whatsapp import WhatsAppError, client_for
@@ -807,7 +808,7 @@ def save_lead_rules(body: LeadRulesIn, ctx: Admin, db: Db):
 
 @router.get("/salesforce")
 def get_salesforce_status(ctx: Admin, db: Db, sf: Salesforce):
-    return salesforce_data.status(db, sf, get_settings().salesforce_mode)
+    return salesforce_data.status(db, sf, salesforce_settings.effective_settings().salesforce_mode)
 
 
 class SalesforceCleanIn(BaseModel):
@@ -831,7 +832,7 @@ def clean_salesforce_data(body: SalesforceCleanIn, ctx: Admin, db: Db, sf: Sales
     db.commit()
     for name in files:
         project_content.delete_file(name)
-    return {"removed": counts, "status": salesforce_data.status(db, sf, get_settings().salesforce_mode)}
+    return {"removed": counts, "status": salesforce_data.status(db, sf, salesforce_settings.effective_settings().salesforce_mode)}
 
 
 @router.post("/salesforce/confirm-org")
@@ -842,4 +843,95 @@ def confirm_salesforce_org(ctx: Admin, db: Db, sf: Salesforce):
     except salesforce_data.CleanupRefused as e:
         raise HTTPException(409, str(e)) from e
     db.commit()
-    return salesforce_data.status(db, sf, get_settings().salesforce_mode)
+    return salesforce_data.status(db, sf, salesforce_settings.effective_settings().salesforce_mode)
+
+
+# ---------- Salesforce credentials (production and sandbox), and which this server uses ----------
+
+class SalesforceCredentialsIn(BaseModel):
+    loginUrl: str = Field(default="", max_length=200)
+    clientId: str = Field(default="", max_length=300)
+    clientSecret: str | None = Field(default=None, max_length=300)  # empty = keep the saved one
+    webhookSecret: str | None = Field(default=None, max_length=300)  # empty = keep the saved one
+    partnerRecordTypeId: str = Field(default="", max_length=18)
+    partnerOwnerId: str = Field(default="", max_length=18)
+
+    @field_validator("loginUrl")
+    @classmethod
+    def salesforce_only(cls, v: str) -> str:
+        # The client secret is sent to it: only Salesforce's own login hosts.
+        v = v.strip()
+        if not v:
+            return v
+        from urllib.parse import urlparse
+
+        url = urlparse(v)
+        host = (url.hostname or "").lower()
+        if url.scheme != "https" or not (host == "login.salesforce.com" or host == "test.salesforce.com" or host.endswith(".salesforce.com")):
+            raise ValueError("Use the org's Salesforce login address, e.g. https://login.salesforce.com or https://yourcompany.my.salesforce.com")
+        return v
+
+    @field_validator("partnerRecordTypeId", "partnerOwnerId")
+    @classmethod
+    def salesforce_id(cls, v: str) -> str:
+        v = v.strip()
+        if v and not re.fullmatch(r"[A-Za-z0-9]{15}([A-Za-z0-9]{3})?", v):
+            raise ValueError("A Salesforce ID has 15 or 18 letters and digits.")
+        return v
+
+
+class SalesforceActiveIn(BaseModel):
+    env: salesforce_settings.Env | None  # None = the SALESFORCE_* values in .env
+
+
+def _try_credentials(plain: dict) -> dict:
+    from app.salesforce.live import LiveSalesforce
+
+    if not (plain["clientId"] and plain["clientSecret"]):
+        raise HTTPException(400, "Enter the client ID and client secret.")
+    try:
+        return LiveSalesforce(salesforce_settings.settings_for(get_settings(), plain)).connection_info()
+    except Exception as e:  # noqa: BLE001 - shown to the admin
+        raise HTTPException(400, f"Couldn't log in to Salesforce with these details: {e}") from None
+
+
+@router.get("/salesforce/credentials")
+def get_salesforce_credentials(ctx: Admin, db: Db):
+    return salesforce_settings.view(db)
+
+
+@router.put("/salesforce/credentials/{env}")
+def save_salesforce_credentials(env: salesforce_settings.Env, body: SalesforceCredentialsIn, ctx: Admin, db: Db):
+    if not body.clientId.strip():
+        raise HTTPException(400, "Enter the client ID.")
+    plain = salesforce_settings.merged_set(db, env, body.model_dump())
+    if not plain["clientSecret"]:
+        raise HTTPException(400, "Enter the client secret.")
+    salesforce_settings.save_set(db, env, body.model_dump(), ctx.admin)
+    db.add(AuditLog(admin_id=ctx.admin.id, action="salesforce_credentials_saved", detail=f"{env}: {plain['loginUrl']}"))
+    db.commit()
+    return salesforce_settings.view(db)
+
+
+@router.post("/salesforce/credentials/{env}/test")
+def test_salesforce_credentials(env: salesforce_settings.Env, body: SalesforceCredentialsIn, ctx: Admin, db: Db):
+    """Logs in with these details (blank secrets: the saved ones) without saving or using them."""
+    org = _try_credentials(salesforce_settings.merged_set(db, env, body.model_dump()))
+    if org.get("sandbox") != (env == "sandbox"):
+        org["warning"] = f"These details reach a {'sandbox' if org.get('sandbox') else 'production org'}, not {'a sandbox' if env == 'sandbox' else 'production'}."
+    return org
+
+
+@router.put("/salesforce/use")
+def use_salesforce_credentials(body: SalesforceActiveIn, ctx: Admin, db: Db):
+    """Switches this server to a saved set (after checking it logs in), or back to .env."""
+    if body.env:
+        saved = salesforce_settings.view(db)["sets"][body.env]
+        if not saved["saved"]:
+            raise HTTPException(400, "Save these credentials first.")
+        _try_credentials(salesforce_settings.merged_set(db, body.env, {**saved, "clientSecret": "", "webhookSecret": ""}))
+    salesforce_settings.set_active(db, body.env, ctx.admin)
+    db.add(AuditLog(admin_id=ctx.admin.id, action="salesforce_credentials_used", detail=body.env or ".env"))
+    db.commit()
+    salesforce_settings.reset_cache()
+    return salesforce_settings.view(db)

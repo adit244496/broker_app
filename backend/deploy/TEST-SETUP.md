@@ -52,10 +52,12 @@ nano .env
 |---|---|
 | `DATABASE_URL` | same, but ending in `/broker_app_test` |
 | `PUBLIC_BASE_URL` | `https://neocp.ambujaneotia.com/test-api` |
-| `SALESFORCE_TOKEN_URL`, `SALESFORCE_CLIENT_ID`, `SALESFORCE_CLIENT_SECRET` | the **sandbox** values (e.g. from `.env.sandbox-backup`) |
-| `SALESFORCE_PARTNER_RECORD_TYPE_ID`, `SALESFORCE_PARTNER_OWNER_ID` | the sandbox values, or empty |
-| `SALESFORCE_WEBHOOK_SECRET` | the secret the sandbox signs its webhooks with |
+| `ENVIRONMENT_LABEL` | `TEST`: this server logs in accounts that only the sandbox has |
 | `EMAIL_SUBJECT_PREFIX` | `[TEST]`, so staff can tell its emails apart |
+
+The Salesforce credentials don't need to be in `.env`: enter both sets in the portal (Settings -> Salesforce ->
+Credentials) and choose which one each server uses: **Production** on the production portal, **Sandbox** on the
+test portal (`/test/`), after step 6. The copied database already holds whatever was saved before the copy.
 
 Keep `SECRET_KEY` the same as production: the SMTP and SMS passwords saved in the portal are encrypted with it, and
 the copied database holds them. With another key they must be entered again in the test portal.
@@ -92,8 +94,16 @@ sudo mkdir -p /var/www/broker-admin-test/test
 sudo rsync -a --delete dist/ /var/www/broker-admin-test/test/
 ```
 
-Open `https://neocp.ambujaneotia.com/test/`, log in with the same admin account, and check
-Settings -> Salesforce says **Sandbox** and the old brokers and leads are there.
+Open `https://neocp.ambujaneotia.com/test/`, log in with the same admin account, go to Settings -> Salesforce ->
+Credentials, set **This server uses** to **Sandbox** (save the sandbox set first if it isn't there) and check the
+connection says **Sandbox** and the old brokers and leads are there.
+
+## Test accounts on production
+
+Production (no `ENVIRONMENT_LABEL`) refuses to log in an account its Salesforce org doesn't have: "This is a test
+account. It can only be used in the Partner360 Test app." Brokers who were already logged in stay logged in until the
+old data is removed (Settings -> Salesforce -> Remove old data). Brokers see no difference between the two: what they
+see follows the org the server is switched to.
 
 ## 7. Test mobile app (Android)
 

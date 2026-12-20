@@ -453,12 +453,16 @@ class LiveSalesforce:
             "sandbox": ".sandbox." in host or "test.salesforce.com" in self._s.salesforce_token_url.lower() or "--" in host.split(".")[0],
         }
 
-    def partner_ids_in_salesforce(self) -> set[str] | None:
-        """The Channel Partner accounts Salesforce itself has (not the ones only we know). None = can't tell."""
+    def partner_ids_in_salesforce(self, fresh: bool = False) -> set[str] | None:
+        """
+        The Channel Partner accounts Salesforce itself has (not the ones only we know). None = can't tell.
+        `fresh`: not from the minute-long cache (Settings -> Salesforce); logins use the cache.
+        """
         if not self._apex_only:
             return {p["Id"] for p in self._partner_query()}
-        with self._lock:
-            self._list_cache = None
+        if fresh:
+            with self._lock:
+                self._list_cache = None
         listed = self._listed_partners()
         return None if listed is None else set(listed)
 

@@ -830,3 +830,8 @@ td.lead-no { padding-top: 14px; font-family: ui-monospace, SFMono-Regular, Conso
 
 /* VITE_ENV_LABEL: the test portal's strip. */
 .env-banner { position: sticky; top: 0; z-index: 1000; background: #b45309; color: #fff; text-align: center; font-weight: 700; font-size: 13px; padding: 6px 12px; letter-spacing: 0.02em; }
+
+/* Settings -> Salesforce: credentials. */
+.sf-use { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.sf-set { border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; }
+.sf-set > summary { cursor: pointer; font-weight: 700; display: flex; align-items: center; gap: 8px; }

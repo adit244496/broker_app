@@ -83,7 +83,9 @@ def webhook_signature(body: bytes, secret: str) -> str:
 
 
 def valid_webhook_signature(body: bytes, signature: str | None) -> bool:
-    secret = get_settings().salesforce_webhook_secret
+    from app.salesforce_settings import effective_settings
+
+    secret = effective_settings().salesforce_webhook_secret
     if not secret or not signature:
         return False
     return hmac.compare_digest(webhook_signature(body, secret), signature.strip().lower())

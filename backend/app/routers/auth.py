@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import as_utc, utcnow
 from app.deps import Broker, Db, Salesforce
-from app import account_deletion, account_form, broker_documents, registrations
+from app import account_deletion, account_form, broker_documents, registrations, salesforce_data
 from app.account_form import AccountField
 from app.models import AuthSession, BrokerCredential, OtpCode, Registration
 from app.email_settings import get_email
@@ -159,7 +159,13 @@ def _active_partner(sf: SalesforceGateway, login: LoginIn) -> Record:
     partner = _find_partner(sf, login)
     if not partner or not can_log_in(partner):
         raise HTTPException(403, NOT_ACTIVE)
+    _refuse_test_account(sf, partner["Id"])
     return partner
+
+
+def _refuse_test_account(sf: SalesforceGateway, account_id: str) -> None:
+    if salesforce_data.refuse_test_login(sf, account_id):
+        raise HTTPException(403, salesforce_data.TEST_ACCOUNT_MESSAGE)
 
 
 def _refuse_deleted(db: Session, account_id: str) -> None:
@@ -395,6 +401,7 @@ def password_login(body: PasswordLoginIn, db: Db, sf: Salesforce):
         raise HTTPException(403, NOT_ACTIVE)
     cred.failed_logins = 0
     cred.locked_until = None
+    _refuse_test_account(sf, partner["Id"])
     return _start_session(db, partner, "password")
 
 

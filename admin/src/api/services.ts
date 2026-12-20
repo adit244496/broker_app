@@ -14,6 +14,10 @@ import type {
   StatusVisibilityInput,
   LeadRules,
   SalesforceCleanInput,
+  SalesforceCredentials,
+  SalesforceCredentialsInput,
+  SalesforceEnv,
+  SalesforceTestResult,
   SalesforceRemoved,
   SalesforceStatus,
   SmsSettingsInput,
@@ -208,6 +212,22 @@ export const settingsApi = {
   async cleanSalesforce(input: SalesforceCleanInput): Promise<{ removed: SalesforceRemoved; status: SalesforceStatus }> {
     if (env.useMock) return mock.cleanSalesforce(input);
     return request(endpoints.salesforceClean(), { method: 'POST', body: input });
+  },
+  async getSalesforceCredentials(): Promise<SalesforceCredentials> {
+    if (env.useMock) return mock.getSalesforceCredentials();
+    return request<SalesforceCredentials>(endpoints.salesforceCredentials());
+  },
+  async saveSalesforceCredentials(which: SalesforceEnv, input: SalesforceCredentialsInput): Promise<SalesforceCredentials> {
+    if (env.useMock) return mock.saveSalesforceCredentials(which, input);
+    return request<SalesforceCredentials>(endpoints.salesforceCredentialSet(which), { method: 'PUT', body: input });
+  },
+  async testSalesforceCredentials(which: SalesforceEnv, input: SalesforceCredentialsInput): Promise<SalesforceTestResult> {
+    if (env.useMock) return mock.testSalesforceCredentials(which, input);
+    return request<SalesforceTestResult>(endpoints.salesforceCredentialTest(which), { method: 'POST', body: input });
+  },
+  async useSalesforceCredentials(which: SalesforceEnv | null): Promise<SalesforceCredentials> {
+    if (env.useMock) return mock.useSalesforceCredentials(which);
+    return request<SalesforceCredentials>(endpoints.salesforceUse(), { method: 'PUT', body: { env: which } });
   },
   async confirmSalesforceOrg(): Promise<SalesforceStatus> {
     if (env.useMock) return mock.confirmSalesforceOrg();

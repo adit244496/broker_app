@@ -692,3 +692,38 @@ export interface SalesforceCleanInput {
 }
 
 export type SalesforceRemoved = ActivityCounts & { brokers: number; projects: number };
+
+export type SalesforceEnv = 'production' | 'sandbox';
+
+export interface SalesforceCredentialSet {
+  saved: boolean;
+  loginUrl: string;
+  clientId?: string;
+  partnerRecordTypeId?: string;
+  partnerOwnerId?: string;
+  hasClientSecret?: boolean;
+  hasWebhookSecret?: boolean;
+  secretsUnreadable?: boolean;
+  updatedAt?: string | null;
+  updatedBy?: string | null;
+}
+
+export interface SalesforceCredentials {
+  /** The set this server uses; null = the SALESFORCE_* values in the server's .env. */
+  active: SalesforceEnv | null;
+  sets: Record<SalesforceEnv, SalesforceCredentialSet>;
+  changedAt?: string | null;
+  changedBy?: string | null;
+}
+
+export interface SalesforceCredentialsInput {
+  loginUrl: string;
+  clientId: string;
+  /** Empty = keep the saved one. */
+  clientSecret?: string;
+  webhookSecret?: string;
+  partnerRecordTypeId: string;
+  partnerOwnerId: string;
+}
+
+export type SalesforceTestResult = SalesforceOrg & { warning?: string };
