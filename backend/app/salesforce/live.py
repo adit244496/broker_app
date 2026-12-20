@@ -32,6 +32,7 @@ from app.salesforce.base import (
     PartnerExists,
     SalesforceError,
     SalesforceNotConnected,
+    SalesforceUnreachable,
 )
 
 log = logging.getLogger("broker_app.salesforce")
@@ -187,7 +188,7 @@ class LiveSalesforce:
                     },
                 )
             except httpx.HTTPError as e:
-                raise SalesforceError(f"Salesforce login failed: {e}") from e
+                raise SalesforceUnreachable(f"Salesforce login failed: {e}") from e
             if res.status_code != 200:
                 raise SalesforceError(f"Salesforce login failed ({res.status_code}): {res.text[:200]}")
             body = res.json()
@@ -207,7 +208,7 @@ class LiveSalesforce:
             try:
                 res = self._client.request(method, url, params=params, json=json, headers={**(headers or {}), "Authorization": f"Bearer {token}"})
             except httpx.HTTPError as e:
-                raise SalesforceError(f"Salesforce request failed: {e}") from e
+                raise SalesforceUnreachable(f"Salesforce request failed: {e}") from e
             if res.status_code == 401 and attempt == 1:
                 continue  # session expired early: log in again once
             return res

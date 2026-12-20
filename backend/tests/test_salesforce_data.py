@@ -267,3 +267,26 @@ def test_lists_show_the_connected_orgs_brokers_only(client, mail, sf, monkeypatc
     # Salesforce can't say: everything shows.
     monkeypatch.setattr(sf, "partner_ids_in_salesforce", lambda fresh=False: None)
     assert seen()[0] == {OLD_BROKER}
+
+
+def test_salesforce_errors_say_what_happened(client, sf, monkeypatch):
+    from app.salesforce.base import SalesforceError, SalesforceUnreachable
+
+    def refused(*a, **k):
+        raise SalesforceError("Account record type 'Channel Partner' not found")
+
+    def down(*a, **k):
+        raise SalesforceUnreachable("Salesforce request failed: timed out")
+
+    monkeypatch.setattr(sf, "find_partner_by_mobile", refused)
+    res = client.post("/auth/otp/request", json={"mobile": "8796545044"})
+    assert res.status_code == 502 and "contact your Ambuja Neotia sales manager" in res.json()["message"]
+    assert "not responding" not in res.json()["message"]
+
+    monkeypatch.setattr(sf, "find_partner_by_mobile", down)
+    assert "Salesforce is not responding" in client.post("/auth/otp/request", json={"mobile": "8796545044"}).json()["message"]
+
+    # Staff see Salesforce's reason.
+    monkeypatch.setattr(sf, "list_partners", refused)
+    res = client.get("/admin/brokers", headers=bearer(admin_token(client)))
+    assert res.status_code == 502 and "record type 'Channel Partner' not found" in res.json()["message"]

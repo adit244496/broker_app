@@ -12,7 +12,7 @@ from app.db import Base, SessionLocal, add_missing_columns, engine
 from app.project_media import media_dir
 from app.sales_managers import merge_contacts
 from app.routers import admin, auth, broker, brokerage, dev, hod, lead_review, settings as settings_router, public, sms_reports, webhooks, withdrawal_review
-from app.salesforce.base import SalesforceError, SalesforceNotConnected
+from app.salesforce.base import SalesforceError, SalesforceNotConnected, SalesforceUnreachable
 
 log = logging.getLogger("broker_app")
 
@@ -66,9 +66,17 @@ def create_app() -> FastAPI:
         return JSONResponse({"message": f"{field}: {message}" if field else message}, status_code=422)
 
     @app.exception_handler(SalesforceError)
-    async def salesforce_error(_: Request, exc: SalesforceError):
-        log.error("Salesforce error: %s", exc)
-        return JSONResponse({"message": "Salesforce is not responding. Please try again shortly."}, status_code=502)
+    async def salesforce_error(request: Request, exc: SalesforceError):
+        log.error("Salesforce error on %s %s: %s", request.method, request.url.path, exc)
+        if isinstance(exc, SalesforceUnreachable):
+            message = "Salesforce is not responding. Please try again shortly."
+        elif request.url.path.startswith("/admin"):
+            # Staff can act on the reason (credentials, record type, permissions): Settings -> Salesforce.
+            message = f"Salesforce refused the request: {exc}"
+        else:
+            # Salesforce answered but refused: a setup problem on our side, not something the broker can fix.
+            message = "We couldn't check this with Ambuja Neotia right now. Please try again later, or contact your Ambuja Neotia sales manager."
+        return JSONResponse({"message": message}, status_code=502)
 
     @app.exception_handler(SalesforceNotConnected)
     async def salesforce_not_connected(_: Request, exc: SalesforceNotConnected):

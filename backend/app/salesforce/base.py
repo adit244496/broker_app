@@ -29,6 +29,10 @@ class SalesforceError(Exception):
     """Salesforce is unreachable or answered with an error."""
 
 
+class SalesforceUnreachable(SalesforceError):
+    """No answer from Salesforce at all (network error, timeout); other SalesforceErrors are refusals."""
+
+
 class SalesforceNotConnected(Exception):
     """This part of Salesforce isn't available to the integration user yet (e.g. leads)."""
 
