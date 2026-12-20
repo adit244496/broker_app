@@ -13,6 +13,9 @@ import type {
   StatusVisibility,
   StatusVisibilityInput,
   LeadRules,
+  SalesforceCleanInput,
+  SalesforceRemoved,
+  SalesforceStatus,
   SmsSettingsInput,
   SmsProvider,
   WhatsAppSettings,
@@ -197,6 +200,18 @@ export const settingsApi = {
   async saveLeadRules(blockAfterVisitDays: number): Promise<LeadRules> {
     if (env.useMock) return mock.saveLeadRules(blockAfterVisitDays);
     return request<LeadRules>(endpoints.leadRules(), { method: 'PUT', body: { blockAfterVisitDays } });
+  },
+  async getSalesforce(): Promise<SalesforceStatus> {
+    if (env.useMock) return mock.getSalesforce();
+    return request<SalesforceStatus>(endpoints.salesforce());
+  },
+  async cleanSalesforce(input: SalesforceCleanInput): Promise<{ removed: SalesforceRemoved; status: SalesforceStatus }> {
+    if (env.useMock) return mock.cleanSalesforce(input);
+    return request(endpoints.salesforceClean(), { method: 'POST', body: input });
+  },
+  async confirmSalesforceOrg(): Promise<SalesforceStatus> {
+    if (env.useMock) return mock.confirmSalesforceOrg();
+    return request<SalesforceStatus>(endpoints.salesforceConfirmOrg(), { method: 'POST' });
   },
   async getWhatsapp(): Promise<WhatsAppSettings> {
     if (env.useMock) return mock.getWhatsappSettings();

@@ -11,7 +11,7 @@ from app.config import get_settings
 from app.deps import Admin, Db, Reviewer, Salesforce
 from app.email_settings import PRESETS, Provider, SavedSmtp, Security, active_config, load_saved, save
 from app.db import utcnow
-from app import account_form, lead_form, lead_rules, sales_managers, sample_emails, sms_delivery, sms_settings, status_visibility, whatsapp_settings
+from app import account_form, lead_form, lead_rules, project_content, salesforce_data, sales_managers, sample_emails, sms_delivery, sms_settings, status_visibility, whatsapp_settings
 from app.partners import MOBILE_RE, normalize_mobile
 from app.sms import SmsError
 from app.whatsapp import WhatsAppError, client_for
@@ -801,3 +801,45 @@ def save_lead_rules(body: LeadRulesIn, ctx: Admin, db: Db):
                     detail=f"After a site visit, new leads blocked for {days} days" if days else "A site visit doesn't block new leads"))
     db.commit()
     return _lead_rules_view(db)
+
+
+# ---------- Salesforce: the org connected, and data it doesn't have ----------
+
+@router.get("/salesforce")
+def get_salesforce_status(ctx: Admin, db: Db, sf: Salesforce):
+    return salesforce_data.status(db, sf, get_settings().salesforce_mode)
+
+
+class SalesforceCleanIn(BaseModel):
+    brokers: bool = False  # brokers this org doesn't have, with their leads and withdrawals
+    projects: bool = False  # setup of projects this org doesn't list for the app, with their leads
+    allActivity: bool = False  # every lead, lead request, booking and withdrawal
+    confirm: str  # must be "DELETE"
+
+
+@router.post("/salesforce/clean")
+def clean_salesforce_data(body: SalesforceCleanIn, ctx: Admin, db: Db, sf: Salesforce):
+    if body.confirm.strip().upper() != "DELETE":
+        raise HTTPException(400, "Type DELETE to confirm.")
+    if not (body.brokers or body.projects or body.allActivity):
+        raise HTTPException(400, "Choose what to remove.")
+    try:
+        counts, files = salesforce_data.clean(db, sf, ctx.admin, brokers=body.brokers, projects=body.projects, all_activity=body.allActivity)
+    except salesforce_data.CleanupRefused as e:
+        db.rollback()
+        raise HTTPException(409, str(e)) from e
+    db.commit()
+    for name in files:
+        project_content.delete_file(name)
+    return {"removed": counts, "status": salesforce_data.status(db, sf, get_settings().salesforce_mode)}
+
+
+@router.post("/salesforce/confirm-org")
+def confirm_salesforce_org(ctx: Admin, db: Db, sf: Salesforce):
+    """Records the connected org as the data's own, removing nothing (e.g. after checking the data is right)."""
+    try:
+        salesforce_data.confirm_org(db, sf, ctx.admin)
+    except salesforce_data.CleanupRefused as e:
+        raise HTTPException(409, str(e)) from e
+    db.commit()
+    return salesforce_data.status(db, sf, get_settings().salesforce_mode)

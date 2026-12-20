@@ -157,6 +157,7 @@ class LiveSalesforce:
         self._lock = threading.Lock()
         self._token: str | None = None
         self._instance_url = ""
+        self._org_id = ""
         self._token_expires = 0.0
         self._record_type_id: str | None = None
         self._describes: dict[str, dict[str, Record]] = {}
@@ -189,6 +190,9 @@ class LiveSalesforce:
                 raise SalesforceError(f"Salesforce login failed ({res.status_code}): {res.text[:200]}")
             body = res.json()
             self._token, self._instance_url = body["access_token"], body["instance_url"]
+            # The identity URL ends in /id/<org id>/<user id>: which org these credentials belong to.
+            parts = str(body.get("id") or "").rstrip("/").split("/")
+            self._org_id = parts[-2] if len(parts) >= 2 and parts[-3:-2] == ["id"] else ""
             # Refresh well inside Salesforce's default 2-hour session.
             self._token_expires = time.monotonic() + 50 * 60
             return self._token, self._instance_url
@@ -437,6 +441,26 @@ class LiveSalesforce:
             return self._merged(self._listed(account_id), account_id)
         rows = self._partner_query(f" AND Id = '{_require_id(account_id)}'")
         return rows[0] if rows else None
+
+    def connection_info(self) -> Record:
+        """Logs in afresh and says which org the credentials reach (Settings -> Salesforce)."""
+        self._login(force=True)
+        host = self._instance_url.lower()
+        return {
+            "orgId": self._org_id or None,
+            "instanceUrl": self._instance_url,
+            "loginUrl": self._s.salesforce_token_url.split("/services/")[0],
+            "sandbox": ".sandbox." in host or "test.salesforce.com" in self._s.salesforce_token_url.lower() or "--" in host.split(".")[0],
+        }
+
+    def partner_ids_in_salesforce(self) -> set[str] | None:
+        """The Channel Partner accounts Salesforce itself has (not the ones only we know). None = can't tell."""
+        if not self._apex_only:
+            return {p["Id"] for p in self._partner_query()}
+        with self._lock:
+            self._list_cache = None
+        listed = self._listed_partners()
+        return None if listed is None else set(listed)
 
     def list_partners(self, status: str | None = None, search: str | None = None) -> list[Record]:
         needle = (search or "").strip().lower()

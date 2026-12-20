@@ -164,6 +164,12 @@ class MockSalesforce:
             and (not needle or any(needle in (p.get(f) or "").lower() for f in ("Name", "CP_Mobile__c", "CP_Email__c", "RERA_NO__c")))
         ]
 
+    def connection_info(self) -> Record:
+        return {"orgId": "00DMOCK0000000000A", "instanceUrl": "https://mock.salesforce.local", "loginUrl": "mock", "sandbox": True}
+
+    def partner_ids_in_salesforce(self) -> set[str] | None:
+        return set(self._partners)
+
     def account_field_names(self) -> set[str] | None:
         return None  # any field name goes: the mock stores whatever it's given
 

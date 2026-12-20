@@ -348,6 +348,9 @@ td .sub { display: block; color: var(--text-muted); font-size: 12px; font-weight
 .field-help { margin: -6px 0 0; color: var(--text-muted); font-size: 12.5px; }
 .settings-form textarea.input { height: auto; min-height: 84px; padding: 10px 12px; resize: vertical; line-height: 1.45; }
 .settings-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.kv-list { display: grid; grid-template-columns: 170px 1fr; gap: 8px 16px; margin: 0; font-size: 14px; }
+.kv-list dt { color: var(--text-muted); font-weight: 600; }
+.kv-list dd { margin: 0; overflow-wrap: anywhere; }
 .settings-check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
 .settings-check input { margin-top: 3px; width: 16px; height: 16px; flex: none; accent-color: var(--primary); }
 .settings-check > span { display: flex; flex-direction: column; gap: 2px; }

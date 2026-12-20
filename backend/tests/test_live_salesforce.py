@@ -754,3 +754,29 @@ def test_opportunities_endpoint_down_still_returns_the_leads(fake):
     fake.opportunities_error = "Unable to retrieve Opportunities: boom"
     [lead] = live(fake, **LEADS).broker_lead_statuses(PARTNER_ID)
     assert lead["opportunityId"] == "006C1000000AAA01AA" and "opportunityStage" not in lead
+
+
+# ---------- Settings -> Salesforce: which org, and the accounts Salesforce itself has ----------
+
+def test_connection_info_names_the_org(fake):
+    sf = live(fake, salesforce_token_url="https://login.salesforce.com/services/oauth2/token")
+    assert sf.connection_info() == {"orgId": None, "instanceUrl": "https://org.example.com", "loginUrl": "https://login.salesforce.com", "sandbox": False}
+
+    def token(org_url, login="https://login.salesforce.com/services/oauth2/token"):
+        def handler(request):
+            return httpx.Response(200, json={"access_token": "t", "instance_url": org_url, "id": "https://login.salesforce.com/id/00D5j000000AbCdEAK/0055j000001XyZ1AAK"})
+        return LiveSalesforce(Settings(salesforce_client_id="i", salesforce_client_secret="s", salesforce_token_url=login), transport=httpx.MockTransport(handler))
+
+    prod = token("https://ambujaneotia.my.salesforce.com").connection_info()
+    assert prod["orgId"] == "00D5j000000AbCdEAK" and prod["sandbox"] is False
+    assert token("https://ambujaneotia--amnpartial.sandbox.my.salesforce.com").connection_info()["sandbox"] is True
+    assert token("https://x.my.salesforce.com", "https://test.salesforce.com/services/oauth2/token").connection_info()["sandbox"] is True
+
+
+def test_partner_ids_in_salesforce_skip_the_ones_only_we_know(fake):
+    sf = apex_only(fake)
+    assert sf.partner_ids_in_salesforce() is None  # no list endpoint: can't tell
+    sf._s.salesforce_broker_list_endpoint = LIST["salesforce_broker_list_endpoint"]
+    sf.local = type("Local", (), {"all": lambda self: [{"Id": "001OLDSANDBOX00AAA", "Partner_Status__c": "Active"}], "get": lambda self, i: None})()
+    assert "001OLDSANDBOX00AAA" in {p["Id"] for p in sf.list_partners()}  # the portal list still merges ours in
+    assert sf.partner_ids_in_salesforce() == {"001C100000AAAA01AA", "001C100000AAAA02AA", "001C100000AAAA09AA"}

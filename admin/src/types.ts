@@ -638,3 +638,57 @@ export interface AdminSession {
   token: string;
   user: AdminUser;
 }
+
+/** Settings -> Salesforce. */
+export interface SalesforceOrg {
+  orgId: string | null;
+  instanceUrl: string;
+  loginUrl: string;
+  sandbox: boolean;
+}
+
+export interface RecordedOrg {
+  orgId: string | null;
+  instanceUrl?: string;
+  sandbox: boolean;
+  since: string;
+  by?: string;
+}
+
+export interface ActivityCounts {
+  leads: number;
+  leadRequests: number;
+  bookings: number;
+  withdrawals: number;
+}
+
+export interface NotInOrg<T> {
+  count: number;
+  items: T[];
+  activity: ActivityCounts;
+}
+
+export interface SalesforceStatus {
+  mode: 'live' | 'mock';
+  connected: boolean;
+  error?: string | null;
+  org?: SalesforceOrg | null;
+  recordedOrg?: RecordedOrg | null;
+  orgChanged: boolean;
+  totals: ActivityCounts;
+  brokersInDatabase: number;
+  salesforce?: { brokers: number | null; projects: number | null };
+  notInOrg?: {
+    brokers: NotInOrg<{ id: string; name?: string | null; mobile?: string | null; leads: number }> | null;
+    projects: NotInOrg<{ id: string; name?: string | null; leads: number; hasSetup: boolean }> | null;
+  };
+}
+
+export interface SalesforceCleanInput {
+  brokers: boolean;
+  projects: boolean;
+  allActivity: boolean;
+  confirm: string;
+}
+
+export type SalesforceRemoved = ActivityCounts & { brokers: number; projects: number };

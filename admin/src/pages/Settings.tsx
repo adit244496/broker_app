@@ -6,6 +6,7 @@ import { AccountFormCard } from './AccountFormCard';
 import { EmailSettingsCard } from './EmailSettingsCard';
 import { LeadFormCard } from './LeadFormCard';
 import { LeadRulesCard } from './LeadRulesCard';
+import { SalesforceCard } from './SalesforceCard';
 import { SalesManagersCard } from './SalesManagersCard';
 import { SmsSettingsCard } from './SmsSettingsCard';
 import { StatusVisibilityCard } from './StatusVisibilityCard';
@@ -21,6 +22,7 @@ const GROUPS = [
       { id: 'whatsapp', label: 'WhatsApp' },
     ],
   },
+  { title: 'Salesforce', items: [{ id: 'salesforce', label: 'Salesforce' }] },
   {
     title: 'Broker app',
     items: [
@@ -49,6 +51,7 @@ export function SettingsPage() {
   const onLeadForm = useCallback((s?: SectionStatus) => report('lead-form', s), [report]);
   const onLeadRules = useCallback((s: SectionStatus) => report('lead-rules', s), [report]);
   const onStatuses = useCallback((s: SectionStatus) => report('statuses', s), [report]);
+  const onSalesforce = useCallback((s: SectionStatus) => report('salesforce', s), [report]);
 
   const content: Record<SectionId, ReactNode> = {
     email: <EmailSettingsCard onStatus={onEmail} onReady={setEmailReady} />,
@@ -59,6 +62,7 @@ export function SettingsPage() {
     'lead-form': <LeadFormCard onStatus={onLeadForm} />,
     'lead-rules': <LeadRulesCard onStatus={onLeadRules} />,
     statuses: <StatusVisibilityCard onStatus={onStatuses} />,
+    salesforce: <SalesforceCard onStatus={onSalesforce} />,
   };
 
   if (!section || !Object.hasOwn(content, section)) return <Navigate to={`/settings/${GROUPS[0].items[0].id}`} replace />;
@@ -67,7 +71,7 @@ export function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="Settings" subtitle="Who runs the projects, how the app sends messages, and what brokers see" />
+      <PageHeader title="Settings" subtitle="Who runs the projects, how the app sends messages, the Salesforce connection, and what brokers see" />
       <nav className="page-tabs" aria-label="Settings">
         {GROUPS.map((g) => (
           <Link key={g.title} to={`/settings/${g.items[0].id}`} className={g === group ? 'active' : undefined} aria-current={g === group ? 'true' : undefined}>

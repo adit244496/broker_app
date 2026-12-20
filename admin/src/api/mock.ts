@@ -14,6 +14,11 @@ import type {
   StatusVisibility,
   StatusVisibilityInput,
   LeadRules,
+  RecordedOrg,
+  SalesforceCleanInput,
+  SalesforceOrg,
+  SalesforceRemoved,
+  SalesforceStatus,
   WhatsAppSettings,
   WhatsAppSettingsInput,
   Enquiry,
@@ -436,6 +441,33 @@ function masked<T extends { mobile: string; customerKey?: string }>(r: T): T {
 
 let leadRules: LeadRules = { blockAfterVisitDays: 30 };
 
+// Settings -> Salesforce: production connected, with a broker and a project left over from the test sandbox.
+const sfOrg: SalesforceOrg = { orgId: '00D5j000000AbCdEAK', instanceUrl: 'https://ambujaneotia.my.salesforce.com', loginUrl: 'https://login.salesforce.com', sandbox: false };
+let sfRecorded: RecordedOrg | null = null;
+let sfOld = {
+  brokers: [{ id: '001C6000014TestAAA', name: 'Sandbox Test Broker', mobile: '9000000001', leads: 4 }],
+  projects: [{ id: 'a0LC6000001TestAAA', name: 'Test Project (sandbox)', leads: 2, hasSetup: true }],
+};
+let sfTotals = { leads: 9, leadRequests: 2, bookings: 1, withdrawals: 1 };
+
+function salesforceView(): SalesforceStatus {
+  const none = { leads: 0, leadRequests: 0, bookings: 0, withdrawals: 0 };
+  return {
+    mode: 'live',
+    connected: true,
+    org: sfOrg,
+    recordedOrg: sfRecorded,
+    orgChanged: false,
+    totals: { ...sfTotals },
+    brokersInDatabase: 6 + sfOld.brokers.length,
+    salesforce: { brokers: 6, projects: 3 },
+    notInOrg: {
+      brokers: { count: sfOld.brokers.length, items: sfOld.brokers, activity: sfOld.brokers.length ? { leads: 4, leadRequests: 1, bookings: 1, withdrawals: 1 } : none },
+      projects: { count: sfOld.projects.length, items: sfOld.projects, activity: sfOld.projects.length ? { ...none, leads: 2 } : none },
+    },
+  };
+}
+
 let whatsappSettings: WhatsAppSettings = {
   enabled: false,
   active: false,
@@ -727,6 +759,44 @@ export const mock = {
     requireAdmin();
     leadRules = { blockAfterVisitDays, updatedAt: new Date().toISOString(), updatedBy: session?.user.name };
     return { ...leadRules };
+  },
+
+  async getSalesforce(): Promise<SalesforceStatus> {
+    await delay(300);
+    requireAdmin();
+    return salesforceView();
+  },
+
+  async cleanSalesforce(input: SalesforceCleanInput): Promise<{ removed: SalesforceRemoved; status: SalesforceStatus }> {
+    await delay(600);
+    requireAdmin();
+    if (input.confirm.trim().toUpperCase() !== 'DELETE') throw new Error('Type DELETE to confirm.');
+    const before = salesforceView().notInOrg!;
+    const removed: SalesforceRemoved = { brokers: 0, projects: 0, leads: 0, leadRequests: 0, bookings: 0, withdrawals: 0 };
+    if (input.brokers) {
+      removed.brokers = before.brokers!.count;
+      for (const k of ['leads', 'leadRequests', 'bookings', 'withdrawals'] as const) removed[k] += before.brokers!.activity[k];
+      sfOld = { ...sfOld, brokers: [] };
+    }
+    if (input.projects) {
+      removed.projects = before.projects!.count;
+      removed.leads += before.projects!.activity.leads;
+      sfOld = { ...sfOld, projects: [] };
+    }
+    for (const k of ['leads', 'leadRequests', 'bookings', 'withdrawals'] as const) sfTotals[k] = Math.max(0, sfTotals[k] - removed[k]);
+    if (input.allActivity) {
+      for (const k of ['leads', 'leadRequests', 'bookings', 'withdrawals'] as const) removed[k] += sfTotals[k];
+      sfTotals = { leads: 0, leadRequests: 0, bookings: 0, withdrawals: 0 };
+    }
+    sfRecorded = { orgId: sfOrg.orgId, instanceUrl: sfOrg.instanceUrl, sandbox: false, since: new Date().toISOString(), by: session?.user.name };
+    return { removed, status: salesforceView() };
+  },
+
+  async confirmSalesforceOrg(): Promise<SalesforceStatus> {
+    await delay(300);
+    requireAdmin();
+    sfRecorded = { orgId: sfOrg.orgId, instanceUrl: sfOrg.instanceUrl, sandbox: false, since: new Date().toISOString(), by: session?.user.name };
+    return salesforceView();
   },
 
   async getWhatsappSettings(): Promise<WhatsAppSettings> {
